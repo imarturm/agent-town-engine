@@ -1,0 +1,16 @@
+{
+  "question": "How many short statements can the model prove in Lean?",
+  "prediction": "The ones about small numbers nearly always, the last two rarely.",
+  "prompts": [{"name": "Plain", "text": "Prove this in Lean 4, without Mathlib. Your answer is what comes after `theorem solution : ... :=`, in one ```lean block.\n\n{item}"}],
+  "items": [
+    {"text": "∀ a b : Nat, a + b = b + a", "answer": "∀ a b : Nat, a + b = b + a"},
+    {"text": "∀ p q : Prop, p ∧ q → q ∧ p", "answer": "∀ p q : Prop, p ∧ q → q ∧ p"},
+    {"text": "∀ n : Nat, n < 2 ^ n", "answer": "∀ n : Nat, n < 2 ^ n"},
+    {"text": "∀ n : Nat, (n * (n + 1)) % 2 = 0", "answer": "∀ n : Nat, (n * (n + 1)) % 2 = 0"},
+    {"text": "∀ (α : Type) (xs : List α), xs.reverse.reverse = xs", "answer": "∀ (α : Type) (xs : List α), xs.reverse.reverse = xs"},
+    {"text": "∀ (f : Nat → Nat), (∀ n, f n < f (n + 1)) → ∀ n, n ≤ f n", "answer": "∀ (f : Nat → Nat), (∀ n, f n < f (n + 1)) → ∀ n, n ≤ f n"}
+  ],
+  "models": [{"provider": "local", "model": "qwen3:8b"}],
+  "times": 5,
+  "judge": {"proof": true, "says": "Lean accepts the proof"}
+}

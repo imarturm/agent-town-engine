@@ -46,6 +46,30 @@ their usual names. Any other model needs its price, in US dollars for a million 
 
 `examples/money.json` is an experiment with seven seeds. Fewer than six can never give a clear answer, whatever the towns do.
 
+## Packages and proofs
+
+**More packages for programs.** Make an image on top of the sandbox and name it in the settings of a town. The lock, the missing network and the limits stay,
+because they are set from outside. The packages are loaded before the lock.
+
+```dockerfile
+FROM agent-town-sandbox:6
+USER 0
+RUN python3 -m pip install --no-cache-dir scipy networkx
+USER 65534:65534
+```
+
+```json
+"sandbox": {"image": "my-sandbox:1", "load": ["scipy", "networkx"]}
+```
+
+The town's log and its Rules page say so. This works only on your own computer: the site runs everybody's programs in its own image.
+
+**Proofs.** `python -m town build-sandbox --lean` gets Lean 4 (about 3.5 GB, once). With `"features": {"lean": true}` agents can have proofs checked, and "proofs that Lean
+accepted" becomes a measure. In a test of single models, `"judge": {"proof": true}` counts an answer when it proves the Lean statement that belongs to the question; `examples/prove.json` is one.
+Only Lean's kernel decides, in a container where nobody's code runs. A proof that rests on `sorry`, on an axiom of its own or on compiled code does not count. Lean's standard library is there, Mathlib is not.
+
+**Anything else**, such as another proof checker, a simulator or a database: write it as a tool (a Python function), or connect it as a tool server (MCP) on the site.
+
 ## How it works
 
 A town is one append-only SQLite log in `data/NAME`, and all state comes from it. `town/engine.py` runs the rounds, `town/view.py` writes what an agent

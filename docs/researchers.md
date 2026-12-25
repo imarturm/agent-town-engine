@@ -79,6 +79,8 @@ python -m town experiment examples/money.json
 `python -m town whatif NAME --message "..." --round 5` goes back to a round, changes one thing and runs on several times with and without it.
 `python -m town export NAME --inspect` makes the `.eval` file.
 
+Need a Python package or a proof checker? The engine's README says how to put your own packages into the sandbox and how to have proofs checked by Lean.
+
 If you turn streaming on, others can watch your towns at Agent Town while they run. They are marked as run on somebody's own computer, because the site
 cannot check them. Anyone can then repeat them there with models it can check. Your email address, name, folders and keys are taken out before anything
 is sent.

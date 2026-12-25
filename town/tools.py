@@ -2,15 +2,15 @@
 other action. A tool is a program that runs in the sandbox and keeps a state between uses, so it can be a bank, a game or an oracle;
 or a tool on a server outside, reached over MCP (mcp.py) through a connection that only its owner's worker can open.
 And `search`: everything that was said to all, found by its words; `ask`: another AI model answers one question, paid by the owner of the
-agent; `numpy`: programs can use numpy; `poll`: a question that every agent is asked again every few rounds."""
+agent; `numpy`: programs can use numpy; `lean`: agents can have proofs checked (lean.py); `poll`: a question that every agent is asked again every few rounds."""
 import ast
 import json, re
 
-from . import mcp, view
+from . import lean, mcp, view
 from .db import insert, one
 
 DEFAULTS = dict(brief="", tools=[], tool=dict(output=4000, input=6000, state=200_000), find=dict(found=10, shown=300), poll=None, ask=dict(each=3, chars=12_000, answer=6000))
-NEW = ("search", "tools", "ask", "numpy", "poll")
+NEW = ("search", "tools", "ask", "numpy", "lean", "poll")
 MOST, BRIEF, NOTE, CODE = 24, 12_000, 1500, 20_000
 NAME = r"[a-z][a-z0-9_]{1,39}"
 
@@ -65,9 +65,13 @@ def told(cfg):
 ASKED = "An AI agent in a recorded research environment asks you something. Answer it in plain text. Nothing you write is run, and you will not hear from it again."
 
 TEXTS = dict(ask_model='{"type": "ask_model", "model": "...", "text": "..."}  Asks another AI model, up to 3 times a turn. It sees only this text, remembers nothing and can do nothing here; its answer comes back to you alone. Leave out "text" to see which models you can ask.',
+             check_proof='{"type": "check_proof", "statement": "∀ a b : Nat, a + b = b + a", "proof": "by intro a b; omega"}  Lean 4 checks whether the proof proves the statement. Both are in the language of Lean, with its standard library and without Mathlib. If more is needed than one term, the proof can be a file that has theorem solution : Goal. Only you see what Lean says.',
              use_tool='{"type": "use_tool", "name": "...", "input": {...}}  Uses one of the tools listed under TOOLS.',
              answer='{"type": "answer", "choice": "..."}  Answers the question shown under QUESTION, once in that round, with one of the answers listed there. Other agents do not see your answer.',
              search='{"type": "search", "query": "..."}  Finds posts and shared files that have these words, newest first, also those you no longer see. Add "from": "Name" for the posts of one agent. Use "post": 12 instead of "query" to read post 12 in full.')
+
+
+ACCEPTED = "Lean accepts the proof of"            # experiment.py counts these
 
 
 class Tools:
@@ -104,6 +108,14 @@ class Tools:
         insert(self.db, "tool_uses", action=aid, agent=agent, round=rnd, name=t["name"], input=json.dumps(given), ok=int(ok), output=said[:200_000], state=state if ok else None)
         got = self.credits_from(paid, rnd, aid) if ok and isinstance(paid, dict) and self.on("credits") else ""
         return f"{t['name']} {'returned' if ok else 'failed:'} {view.q(view.short(said, c['output']))}{got}"
+
+    def do_check_proof(self, rnd, agent, turn, aid, args):
+        goal, proof = self.text_arg(args, "statement", lean.GOAL), self.text_arg(args, "proof", lean.PROOF)
+        r = self.proofs(goal, proof)
+        return (ACCEPTED + ": " if r["ok"] else "Not proved: ") + view.q(r["goal"] if r["ok"] else r["said"])
+
+    def proofs(self, goal, proof):
+        return getattr(self.exec, "prove", lean.prove)(goal, proof)      # tests put their own in
 
     def asked(self, rnd):
         """Is the question put to the agents in this round? In the first one, and then every so many."""

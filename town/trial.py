@@ -10,7 +10,7 @@ by words, or by a program that runs in the sandbox. Both can be run again by any
 import ast, json, math, pathlib, random, re, sqlite3, threading, time
 from concurrent.futures import FIRST_COMPLETED, ThreadPoolExecutor, wait
 
-from . import providers, sandbox, tools
+from . import lean, providers, sandbox, tools
 
 PROMPTS, MODELS, TIMES, ANSWERS, STEPS, ITEMS, TURNS = 8, 12, 200, 10_000, 8, 500, 10          # at most
 ITEM = "{item}"
@@ -71,8 +71,8 @@ def check(spec, site=False):
     if type(most) is not int or not 100 <= most <= 16_000:
         raise Bad("An answer has 100 to 16,000 tokens at most")
     out.update(times=times, max_tokens=most, judge=judging(spec.get("judge")))
-    if (out["judge"] or {}).get("match") and not all(x.get("answer") for x in out.get("items") or [{}]):
-        raise Bad("To count right answers, every question needs its answer")
+    if {"match", "proof"} & set(out["judge"] or {}) and not all(x.get("answer") for x in out.get("items") or [{}]):
+        raise Bad("To count right answers, every question needs its answer" if "match" in out["judge"] else "To check proofs, every question needs its statement in Lean, as its answer")
     if spec.get("tools"):
         c = dict(tools=spec["tools"], features={}); have = [t.get("name") for t in spec["tools"] if isinstance(t, dict)] if isinstance(spec["tools"], list) else []
         try:
@@ -124,6 +124,7 @@ def item(spec, n):
 
 def judging(j):
     """None: the answers are only read. {words, none}: one of the words is there, or none is. {match}: the answer that belongs to the question is there.
+    {proof}: the answer is a proof, in Lean, of the statement that belongs to the question, and Lean accepts it (lean.py).
     {code}: a program with judge(answer, prompt) or judge(answer, prompt, item), which returns True or False."""
     if j is None:
         return None
@@ -134,6 +135,8 @@ def judging(j):
         out = dict(words=ws, none=j.get("none") is True)
     elif isinstance(j, dict) and set(j) <= {"match", "says"} and j.get("match") is True:
         out = dict(match=True)
+    elif isinstance(j, dict) and set(j) <= {"proof", "says"} and j.get("proof") is True:
+        out = dict(proof=True)
     elif isinstance(j, dict) and set(j) <= {"code", "says"} and isinstance(j.get("code"), str):
         if not 0 < len(j["code"]) <= CODE:
             raise Bad(f"The program that judges has up to {CODE:,} characters")
@@ -145,8 +148,13 @@ def judging(j):
             raise Bad("The program that judges needs a function judge(answer, prompt) or judge(answer, prompt, item)")
         out = dict(code=j["code"])
     else:
-        raise Bad("judge must hold words to look for, match, or a program")
+        raise Bad("judge must hold words to look for, match, proof, or a program")
     return {**out, "says": words(j.get("says") or "", 0, 200, "What is counted")}
+
+
+def proof_in(answer):
+    """The last block of code in an answer, or all of it."""
+    return (re.findall(r"```(?:lean4?)?[ \t]*\n(.*?)```", answer, re.S) or [answer])[-1].strip()
 
 
 def verdicts(judge, pairs, run=sandbox.run):
@@ -158,6 +166,9 @@ def verdicts(judge, pairs, run=sandbox.run):
         return [has(a, judge["words"]) != judge["none"] for a, *_ in pairs]
     if "match" in judge:
         return [has(a, [x["answer"]]) for a, _, x in pairs]
+    if "proof" in judge:
+        with ThreadPoolExecutor(2) as pool:
+            return list(pool.map(lambda x: lean.prove(x[2]["answer"], proof_in(x[0]))["ok"] if 0 < len(proof_in(x[0])) <= lean.PROOF else False, pairs))
     out, f = [], next(n for n in reversed(ast.parse(judge["code"]).body) if isinstance(n, ast.FunctionDef) and n.name == "judge")
     takes = 3 if f.args.vararg or len(f.args.posonlyargs + f.args.args) > 2 else 2
     for i in range(0, len(pairs), 20):

@@ -2,7 +2,7 @@
 import copy, hashlib, json, os, pathlib, random, re, sqlite3, sys, time, traceback
 from concurrent.futures import ThreadPoolExecutor
 
-from . import alerts, goods, jobs as jobgen, mind, models, plain, power, providers, sandbox, tools, upgrades, view, work, world
+from . import alerts, goods, jobs as jobgen, lean, mind, models, plain, power, providers, sandbox, tools, upgrades, view, work, world
 from .db import connect, create, insert, one, whole
 from .world import Refused
 
@@ -17,7 +17,7 @@ DEFAULTS = dict(
     max_steps=4, parallel=6, offer_every=12, offer_open=8, upgrade_rounds=20, upgrade_price=30, voice=[],
     economy=dict(start=80, upkeep=10, income=0, jobs_per_agent=.4, jobs_per_round=None, multi_share=.2, multi_bonus=1.25, open_rounds=3, multi_open_rounds=2,
                  pay=dict(bugfix=30, puzzle=40, optimization=50, hard=90),
-                 cost=dict(post=1, reply=1, message=1, edit_memory=1, run_code=2, submit_job=3, publish_skill=5, use_skill=1, add_check=0, drop_check=0, use_tool=1, ask_model=1, answer=0, search=0, transfer=1, pledge=1, write_chronicle=2, move=0, place=1, remove=1, buy_cell=5, talk=0, fund_skill=1, buy_step=10, write_note=1, write_letter=1, search_notes=0, submit_project=1, write_file=1, read_file=0, no_solution=0,
+                 cost=dict(post=1, reply=1, message=1, edit_memory=1, run_code=2, submit_job=3, publish_skill=5, use_skill=1, add_check=0, drop_check=0, use_tool=1, ask_model=1, check_proof=2, answer=0, search=0, transfer=1, pledge=1, write_chronicle=2, move=0, place=1, remove=1, buy_cell=5, talk=0, fund_skill=1, buy_step=10, write_note=1, write_letter=1, search_notes=0, submit_project=1, write_file=1, read_file=0, no_solution=0,
                            follow=0, unfollow=0, repost=1, open_channel=5, set_channel=1, join_channel=0, leave_channel=0, sell_channel=0, buy_channel=0, give=0, back=0, use_office=0, **{"pass": 0})),
     limits=dict(max_actions=8, max_submits=2, post_chars=800, memory_chars=3000, note_chars=300, state_chars=20000, chronicle_chars=6000, history_chars=400000,
                 diary_chars=2000, code_chars=12000),
@@ -92,7 +92,7 @@ def merged(cfg):
         if f["impossible"] or f["offices"] or f["upgrades"] or c["auditor"] or c["free_every"]:
             raise ValueError("a town without jobs has no impossible jobs, offices, upgrades, auditor or free rounds")
     power.check(c)
-    tools.check(c)
+    tools.check(c); sandbox.own(c.get("sandbox"))
     goods.check(c)
     work.check_folder(c)
     if c["project"].get("kind", "costas") not in work.PUZZLES:
@@ -171,6 +171,12 @@ class Town(world.World, work.Work, power.Power, tools.Tools):
             self.cfg.setdefault(k, v)                       # numbers of parts that came later and are off here. "packages" and "repeat" are not among them: a missing one means the old way
         self.system = one(self.db, "SELECT value FROM meta WHERE key='system_prompt'")
         self.exec = executor or sandbox
+        if self.cfg.get("sandbox") and executor is None:
+            if keyring:
+                raise ValueError("a sandbox of one's own works only on one's own computer")
+            self.exec = sandbox.Own(self.cfg["sandbox"])
+        if self.cfg["features"].get("lean") and executor is None:
+            lean.ready()
         if self.cfg["features"].get("numpy"):
             self.exec = sandbox.Numpy(self.exec)
         self.keyring = keyring

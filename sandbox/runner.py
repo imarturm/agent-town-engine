@@ -5,7 +5,7 @@ Order matters: read the request and import the allowed modules first, lock the
 kernel filter second, run agent code last. After the lock there is no way to open
 a file, make a socket, or start a process, so nothing depends on Python-level checks.
 """
-import ctypes, importlib.abc, importlib.machinery, io, json, platform, resource, signal, struct, sys, traceback
+import ctypes, importlib, importlib.abc, importlib.machinery, io, json, platform, resource, signal, struct, sys, traceback
 
 # Modules agent code may import. They are loaded before the lock; anything else
 # fails afterwards because the import system cannot open files.
@@ -194,14 +194,17 @@ def makers(most):
     return made, show, sound, film
 
 
-def load_numpy():
-    """The one package. All its parts are loaded now, because nothing can open a file after the lock."""
+def load_packages(names):
+    """numpy, and what somebody put into an image of their own. All of it is loaded now, because nothing can open a file after the lock."""
     import os, site
     os.environ["OPENBLAS_NUM_THREADS"] = "1"            # no threads can be started here
     sys.path += site.getsitepackages()
-    import numpy, numpy.fft, numpy.linalg, numpy.ma, numpy.polynomial, numpy.random  # noqa
-    numpy.random.default_rng(0).random(1)
-    repr(numpy.eye(2) @ numpy.eye(2))
+    if "numpy" in names:
+        import numpy, numpy.fft, numpy.linalg, numpy.ma, numpy.polynomial, numpy.random  # noqa
+        numpy.random.default_rng(0).random(1)
+        repr(numpy.eye(2) @ numpy.eye(2))
+    for n in names:
+        importlib.import_module(n)
     del os.environ["OPENBLAS_NUM_THREADS"]
 
 
@@ -209,8 +212,8 @@ def main():
     req = json.loads(sys.stdin.buffer.read())
     out = sys.stdout
     mem = req["memory_mb"] * 1024 * 1024
-    if req.get("numpy"):
-        load_numpy()                    # before the limit, which then counts from here; the container's own limit on real memory holds all along
+    if req.get("load"):
+        load_packages(req["load"])                    # before the limit, which then counts from here; the container's own limit on real memory holds all along
         mem += int(open("/proc/self/statm").read().split()[0]) * resource.getpagesize()
     resource.setrlimit(resource.RLIMIT_AS, (mem, mem))
     resource.setrlimit(resource.RLIMIT_CPU, (req["cpu_s"], req["cpu_s"] + 1))

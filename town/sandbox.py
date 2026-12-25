@@ -1,13 +1,13 @@
 """Host side of the sandbox. Agent code is only ever passed as data to a sealed
 container. If the container cannot be used, SandboxUnavailable is raised: there is
 no fallback that runs code directly."""
-import contextlib, fcntl, json, os, pathlib, selectors, subprocess, tempfile, threading, time, uuid
+import contextlib, fcntl, json, os, pathlib, re, selectors, subprocess, tempfile, threading, time, uuid
 from dataclasses import dataclass, field
 
 from .db import whole
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
-IMAGE = "agent-town-sandbox:5"     # new tag for every change: running towns keep theirs
+IMAGE = "agent-town-sandbox:6"     # new tag for every change: running towns keep theirs
 LABEL = "agent-town-sandbox"
 MAX_CODE = 20_000
 
@@ -55,8 +55,10 @@ def _drain(pipe):
         pass
 
 
-def image_id():
-    r = docker("image", "inspect", IMAGE, "--format", "{{.Id}}")
+def image_id(image=None):
+    r = docker("image", "inspect", image or IMAGE, "--format", "{{.Id}}")
+    if r.returncode and image:
+        raise SandboxUnavailable(f"there is no Docker image named {image} on this computer")
     if r.returncode:
         raise SandboxUnavailable("sandbox image is missing; run: python3 -m town build-sandbox")
     return r.stdout.strip()
@@ -104,7 +106,7 @@ def run(*a, **k):
 
 
 def run_(code, entry=None, calls=(), *, wall_s=10, call_s=2.0, load_s=3.0, memory_mb=256,
-        stdout_cap=4000, output_cap=200_000, skills=None, info=None, folder=None, numpy=False):
+        stdout_cap=4000, output_cap=200_000, skills=None, info=None, folder=None, numpy=False, image=None, load=()):
     """Run code; if entry is given, call it once per argument list in calls."""
     calls = [list(c) for c in calls]
     blank = [{"ok": False, "error": "Not reached"} for _ in calls]
@@ -113,11 +115,11 @@ def run_(code, entry=None, calls=(), *, wall_s=10, call_s=2.0, load_s=3.0, memor
     try:
         req = json.dumps(dict(code=code, entry=entry, calls=calls, memory_mb=memory_mb,
                               cpu_s=int(wall_s), call_s=call_s, load_s=load_s, stdout_cap=stdout_cap,
-                              skills=skills or {}, info=info or {}, folder=folder, numpy=numpy)).encode()
+                              skills=skills or {}, info=info or {}, folder=folder, load=[*(["numpy"] if numpy else []), *load])).encode()
     except (ValueError, TypeError) as e:
         return Result("error", f"Bad input: {type(e).__name__}", calls=blank)
     name = f"{LABEL}-{uuid.uuid4().hex[:12]}"
-    cmd = ["docker", "run", "--name", name, "--memory", f"{memory_mb}m", "--memory-swap", f"{memory_mb}m", *FLAGS, *(["--runtime", os.environ["TOWN_RUNTIME"]] if os.environ.get("TOWN_RUNTIME") else []), IMAGE]
+    cmd = ["docker", "run", "--name", name, "--memory", f"{memory_mb}m", "--memory-swap", f"{memory_mb}m", *FLAGS, *(["--runtime", os.environ["TOWN_RUNTIME"]] if os.environ.get("TOWN_RUNTIME") else []), image or IMAGE]
     t0 = time.monotonic()
     try:
         p = subprocess.Popen(cmd, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE, env=_env())
@@ -212,7 +214,34 @@ class Numpy:
         return getattr(self.inner, name)
 
 
-def healthcheck():
-    r = run("def f(x):\n    return x + 1", "f", [[1]])
+class Own:
+    """The same sandbox around somebody's own image, on their own computer: ours with more packages in it. {image, load: names to import}.
+    The lock, the missing network and all limits stay, because they are set from outside and by our runner in that image."""
+    def __init__(self, own):
+        self.own = dict(image=own["image"], load=own.get("load") or [])
+
+    def run(self, *a, **k):
+        return run(*a, **{"wall_s": 20, **k, **self.own})
+
+    def image_id(self):
+        return image_id(self.own["image"])
+
+    def healthcheck(self):
+        self.image_id(); healthcheck(self.own)
+
+
+def own(x):
+    """The setting, checked. Raises ValueError."""
+    if x is None:
+        return None
+    if not isinstance(x, dict) or set(x) - {"image", "load"} or not re.fullmatch(r"[a-z0-9][\w./-]{0,120}(:[\w.-]{1,60})?", str(x.get("image"))):
+        raise ValueError('sandbox is {"image": "my-sandbox:1", "load": ["scipy"]}')
+    if not isinstance(x.get("load") or [], list) or len(x.get("load") or []) > 20 or not all(isinstance(n, str) and re.fullmatch(r"[A-Za-z_]\w{0,60}(\.\w{1,60}){0,4}", n) for n in x.get("load") or []):
+        raise ValueError("load names up to 20 packages, as in an import")
+    return x
+
+
+def healthcheck(more={}):
+    r = run("def f(x):\n    return x + 1", "f", [[1]], **({"wall_s": 30, **more} if more else {}))
     if r.calls != [{"ok": True, "value": 2}]:
         raise SandboxUnavailable(f"healthcheck failed: {r}")

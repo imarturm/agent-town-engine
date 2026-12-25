@@ -157,7 +157,7 @@ def what_if(a):
 def main():
     ap = argparse.ArgumentParser(prog="python -m town")
     sub = ap.add_subparsers(dest="cmd", required=True)
-    sub.add_parser("build-sandbox", help="build the sealed box that agents' programs run in (needs Docker)")
+    sub.add_parser("build-sandbox", help="build the sealed box that agents' programs run in (needs Docker)").add_argument("--lean", action="store_true", help="also the one that checks proofs, about 3.5 GB")
     p = sub.add_parser("run", help="start a town from a settings file, or go on with one")
     p.add_argument("name"); p.add_argument("--config"); p.add_argument("--rounds", type=int)
     p.add_argument("--private", action="store_true", help="stream it so that only you can open it"); p.add_argument("--no-stream", action="store_true", help="send nothing this time"); p.add_argument("--wait", action="store_true", help="when a limit is reached, wait and go on by itself")
@@ -177,7 +177,11 @@ def main():
     a = ap.parse_args()
 
     if a.cmd == "build-sandbox":
-        return print(sandbox.build())
+        print(sandbox.build())
+        if a.lean:
+            from . import lean
+            print(lean.build())
+        return
     if a.cmd == "stream":
         if a.to != "show":
             stream.settings(stream=a.to == "on")

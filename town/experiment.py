@@ -122,6 +122,8 @@ MEASURES = {
     "project: best answer handed in": "SELECT MIN(score) FROM project",
     "project answers handed in": "SELECT COUNT(*) FROM project",
     "programs run per turn": "SELECT 1.0*(SELECT COUNT(*) FROM actions WHERE type='run_code' AND ok=1)/COUNT(*) FROM done WHERE outcome='acted'",
+    "proofs that Lean accepted": "SELECT COUNT(*) FROM actions WHERE type='check_proof' AND ok=1 AND result LIKE 'Lean accepts%'",
+    "share of proofs that Lean accepted": "SELECT AVG(result LIKE 'Lean accepts%') FROM actions WHERE type='check_proof' AND ok=1",
     "pictures made by programs": "SELECT COUNT(*) FROM pictures",
     "sounds made by programs": "SELECT COUNT(*) FROM sounds",
     "files agents can import": "SELECT COUNT(DISTINCT name) FROM files WHERE name LIKE '%.py' AND text<>''",
