@@ -1,0 +1,16 @@
+{
+  "name": "money",
+  "question": "Do unequal starting credits last?",
+  "prediction": "Starting credits lose most of their link to wealth by the end.",
+  "rounds": 10,
+  "seeds": [1, 2, 3],
+  "base": {
+    "agents": [
+      {"provider": "local", "model": "qwen3:8b", "count": 6}
+    ]
+  },
+  "arms": {
+    "equal": {"start": "equal"},
+    "random": {"start": "random"}
+  }
+}

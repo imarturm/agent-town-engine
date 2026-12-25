@@ -1,0 +1,29 @@
+"""Run tests in parallel, one process per test: python3 -m tests.run [module ...]"""
+import subprocess, sys, unittest
+from concurrent.futures import ThreadPoolExecutor
+from town import sandbox
+
+
+def ids(suite):
+    for t in suite:
+        yield from ids(t) if isinstance(t, unittest.TestSuite) else [t.id()]
+
+
+def one(name):
+    r = subprocess.run([sys.executable, "-m", "unittest", name], capture_output=True, text=True)
+    return name, r.returncode, r.stderr
+
+
+if __name__ == "__main__":
+    mods = sys.argv[1:]
+    load = unittest.defaultTestLoader
+    suite = load.loadTestsFromNames(["tests." + m for m in mods]) if mods else load.discover("tests", top_level_dir=".")
+    names = list(ids(suite))
+    sandbox.build()
+    with ThreadPoolExecutor(5) as ex:
+        done = list(ex.map(one, names))
+    bad = [d for d in done if d[1]]
+    for n, _, err in bad:
+        print(f"--- {n}\n{err[-2500:]}")
+    print(f"{len(done) - len(bad)} of {len(done)} tests passed")
+    sys.exit(bool(bad))

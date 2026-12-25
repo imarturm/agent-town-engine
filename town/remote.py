@@ -1,0 +1,427 @@
+"""Real models. Each call is one question and one answer: no tools, no session, no files."""
+import base64, json, logging, os, re, time, urllib.parse
+
+import httpx2
+
+from . import models
+from .providers import Down, LimitReached, Provider, Response, Unavailable
+
+MAX_TOKENS = 16_000      # reasoning and answer together
+EFFORT = "medium"        # the same for every model, or the nearest level it has; a config may override it
+SECONDS = 600
+MAX_BYTES = 8_000_000
+USUAL_PROMPT = "x" * 120_000       # assumed when a caller asks for a worst case without the prompt
+# Refused content, reported as an error: the agent loses the turn, the town goes on.
+REFUSED = {"safety", "recitation", "language", "prohibited_content", "spii", "blocklist", "content_blocked", "content_filter", "invalid_prompt", "1301"}
+OVERLOADED = {"engine_overloaded_error", "1305"}       # sent as 429, but an outage and not the user's limit
+
+for name in ("httpx2", "httpcore2"):
+    logging.getLogger(name).setLevel(logging.WARNING)      # below this they write out addresses and headers
+
+
+class KeyRejected(LimitReached):
+    """The provider does not accept this key."""
+
+
+class Secret:
+    __slots__ = ("value",)
+    def __init__(self, value): self.value = value
+    def __repr__(self): return "***"
+    def __reduce__(self): raise TypeError("a key is never serialized")
+
+
+def fail(kind, why, cost=0.0):
+    """cost: what the provider may bill although no answer arrived. It counts against the cap."""
+    e = kind(why[:300])
+    e.cost_usd = cost
+    return e
+
+
+def plain(model):
+    """Drop a snapshot date: gpt-5.2-2025-12-11 is gpt-5.2."""
+    return re.sub(r"-20\d\d-?\d\d-?\d\d$", "", str(model or "").removeprefix("models/"))
+
+
+class KeyedAPI(Provider):
+    """One provider's official endpoint over plain HTTPS. Subclasses give the wire format: body() and read()."""
+    real_money = True
+    id = env = base = path = ""
+    listing, longest = "/models", 1000
+
+    def __init__(self, cfg, key=None, _base=None):       # _base is for tests alone
+        for a in cfg.get("agents", []):
+            if a["provider"] == self.id:
+                models.find(self.id, a["model"])
+        self.label = models.CATALOG[self.id]["label"]
+        self._key = Secret((os.environ.get(self.env, "") if key is None else key).strip())
+        self._base = _base or self.base
+        # trust_env=False: no proxy, .netrc or certificate settings from the environment.
+        self._http = httpx2.Client(trust_env=False, follow_redirects=False, timeout=httpx2.Timeout(SECONDS, connect=20))
+
+    def auth(self, key):
+        return {"authorization": f"Bearer {key}"}
+
+    def worst_case_usd(self, model=None, prompt=""):
+        """Pass the system text and the prompt joined. With no model: the dearest in the catalog."""
+        return max(models.worst_case(self.id, m, prompt or USUAL_PROMPT, MAX_TOKENS) for m in ([model] if model else models.CATALOG[self.id]["models"]))
+
+    def verify(self, key=None):
+        """The catalog models this key can use. Listing models is free."""
+        listed = self.listed(self._send("GET", self.listing, None, 0, Secret(key.strip()) if key else self._key))
+        return {m for m in models.CATALOG[self.id]["models"] if m in listed}
+
+    def listed(self, reply):
+        return {plain(m.get("id") or m.get("name")) for m in reply.get("data") or reply.get("models") or []}
+
+    def complete(self, model, settings, system, prompt, meta=None):
+        if model not in models.CATALOG[self.id]["models"]:
+            raise fail(LimitReached, f"{model} is not in the {self.label} catalog")
+        most = min(settings.get("max_tokens", MAX_TOKENS), MAX_TOKENS)
+        effort = models.effort(self.id, model, settings.get("effort", EFFORT))
+        seen = (meta or {}).get("pictures") if self.sees(model) else None
+        risk = models.worst_case(self.id, model, system + prompt + " " * (2000 * len(seen or ())), most)      # a picture of ours is well under 2,000 tokens
+        body = self.body(model, effort, most, system, prompt)
+        if seen:
+            self.show(body, prompt, seen)
+        reply = self._send("POST", self.where(model), body, risk, self._key)
+        if "refused" in reply:
+            return Response("", "", "none", "", {"stop_reason": f"refusal: {reply['refused']}", "effort": effort}, risk, json.dumps(reply))
+        try:
+            text, think, usage, stop = self.read(reply)
+            said = str(reply.get("model") or "").split("/")[-1]
+            cost = self.price(model, usage, reply) if usage.get("output_tokens") is not None else risk
+        except (KeyError, IndexError, TypeError, ValueError, AttributeError):
+            text = None
+        if text is None:
+            raise fail(Down, f"{self.label}: unreadable answer", risk)
+        if stop in ("failed", "cancelled", "network_error", "insufficient_system_resource", "aborted"):
+            raise fail(Down, f"{self.label}: the answer ended with {stop}", cost)
+        if plain(said) != model and plain(said) in models.CATALOG[self.id]["models"]:
+            raise fail(LimitReached, f"{self.label} answered with {plain(said)} instead of {model}", cost)
+        self.check(reply, cost)
+        usage = {**usage, "stop_reason": stop, "effort": effort}
+        return Response(text, think, self.kind(model, reply) if think else "none", said, usage, cost, json.dumps(reply))
+
+    def where(self, model):
+        return self.path
+
+    def sees(self, model):
+        """Can this model be sent pictures here? If not, it only reads their numbers, and the rules say so."""
+        return False
+
+    def check(self, reply, cost):
+        """Raises if somebody else could have changed the prompt or the answer on the way."""
+
+    def price(self, model, usage, reply):
+        return models.cost(self.id, model, usage)
+
+    def kind(self, model, reply):
+        return models.find(self.id, model)["reasoning"]
+
+    def judge(self, status, err, reply=None):
+        """(kind of exception, words) or {"refused": ...} for an error that means something else at this provider."""
+
+    def _send(self, method, path, body, risk, secret):
+        """Errors are raised outside the except block: the HTTP library's own exceptions hold the request, key
+        included, and Python would attach them to ours."""
+        if not re.fullmatch(rf"[\w.~+/=-]{{8,{self.longest}}}", secret.value, re.ASCII):
+            raise fail(KeyRejected, f"no usable {self.label} key" + ("" if secret.value else f"; set {self.env}"))
+        data, status, broke, end = bytearray(), 0, None, time.monotonic() + SECONDS
+        try:
+            with self._http.stream(method, self._base + path, content=json.dumps(body).encode() if body else None,
+                                   headers={"content-type": "application/json", "accept-encoding": "identity", **self.auth(secret.value)}) as r:
+                status = r.status_code
+                for chunk in r.iter_raw():
+                    data += chunk
+                    if len(data) > MAX_BYTES or time.monotonic() > end:
+                        broke = "answer too long" if len(data) > MAX_BYTES else "timed out"
+                        break
+        except (httpx2.ConnectError, httpx2.ConnectTimeout, httpx2.PoolTimeout) as e:
+            broke, risk = type(e).__name__, 0
+        except Exception as e:
+            broke = type(e).__name__
+        self._http.cookies.clear()
+        if broke:
+            raise fail(Down, f"{self.label}: {broke}", risk)
+        try:
+            reply = scrub(json.loads(data), secret.value)
+            if isinstance(reply, list) and len(reply) == 1:      # Gemini wraps some errors in a list
+                reply = reply[0]
+        except (ValueError, RecursionError):
+            reply = None
+        if status == 200 and isinstance(reply, dict) and not (reply.get("error") and len(reply) == 1):
+            return reply
+        if 300 <= status < 400:
+            raise fail(Down, f"{self.label}: redirect refused")
+        if status == 200:
+            raise fail(Down, f"{self.label}: unreadable answer", risk)
+        err = reply.get("error") if isinstance(reply, dict) else None
+        err = err if isinstance(err, dict) else {}
+        codes = {str(err.get(k)) for k in ("code", "type") if err.get(k)}
+        own = self.judge(status, err, reply)
+        if isinstance(own, dict):
+            return own
+        if own:
+            raise fail(own[0], blur(own[1]))
+        if status in (401, 403) or "API_KEY_INVALID" in str(err) or "API key not valid" in str(err):     # Gemini may say 400
+            raise fail(KeyRejected, f"{self.label} does not accept this key ({status})")
+        if codes & REFUSED:
+            return {"refused": (codes & REFUSED).pop(), "error": err}
+        why = f"{self.label} {status} " + blur(f"{' '.join(sorted(codes))}: {err.get('message', '')}")
+        if status in (408, 504):
+            raise fail(Down, why, risk)
+        raise fail(Down if status >= 500 or codes & OVERLOADED else LimitReached, why)
+
+
+def scrub(x, key):
+    """Take the key out of everything a provider sends back, in any form it may be echoed."""
+    if isinstance(x, dict):
+        return {scrub(k, key): scrub(v, key) for k, v in x.items()}
+    if isinstance(x, list):
+        return [scrub(v, key) for v in x]
+    if isinstance(x, str):
+        for form in (key, urllib.parse.quote(key, safe=""), base64.b64encode(key.encode()).decode(), *(p for p in key.split(".") if len(p) >= 16)):
+            x = x.replace(form, "[key]")
+    return x
+
+
+def blur(text):
+    """For error messages: also anything shaped like a key, half-masked ones included (sk-ab***yz)."""
+    return re.sub(r"\b(sk-|AIza|AQ\.)[\w.*…-]{4,}|\S*\*{3,}\S*", "[key]", text)
+
+
+def blocks(prompt, pictures=None):
+    """Each step of a turn in a block of its own, so that the next step or turn reads the earlier ones from the cache. The words stay the same."""
+    parts = re.split(r"(?=\n\nYOUR ANSWER IN (?:STEP|QUICK TURN) \d+\n|\n\n(?:ROUND|TURN) \d+(?:, TALK)?\nYou are )", prompt)
+    out, left = [], dict(pictures or {})
+    for p in parts:
+        at = 0
+        for m in re.finditer(r"\[picture (\d{1,9})\]", p) if left else ():      # a picture stands right after the place that names it first
+            if png := left.pop(int(m[1]), None):
+                out += [{"type": "text", "text": p[at:m.end()]}, {"type": "image", "source": {"type": "base64", "media_type": "image/png", "data": png}}]
+                at = m.end()
+        if p[at:].strip():
+            out.append({"type": "text", "text": p[at:]})
+    return out
+
+
+class AnthropicAPI(KeyedAPI):
+    id, env = "anthropic", "ANTHROPIC_API_KEY"
+    base, path, listing = "https://api.anthropic.com", "/v1/messages", "/v1/models?limit=1000"
+
+    def auth(self, key):
+        return {"x-api-key": key, "anthropic-version": "2026-10-21"}
+
+    def body(self, model, effort, most, system, prompt):
+        old = models.find(self.id, model).get("budget")        # models before 4.6 take a token budget instead
+        think = {"type": "enabled", "budget_tokens": max(1024, most // 2)} if old else {"type": "adaptive"}
+        return {"model": model, "max_tokens": most, "system": [{"type": "text", "text": system, "cache_control": {"type": "ephemeral"}}],
+                "thinking": {**think, "display": "summarized"}, **({"output_config": {"effort": effort}} if effort else {}),
+                "messages": [{"role": "user", "content": prompt}]}
+
+    def sees(self, model):
+        return True
+
+    def show(self, body, prompt, pictures):
+        body["messages"][0]["content"] = blocks(prompt, pictures)
+
+    def read(self, r):
+        # A refusal or a cut-off answer comes back as is; the engine logs the turn as lost.
+        return ("".join(b["text"] for b in r["content"] if b["type"] == "text"),
+                "\n\n".join(b["thinking"] for b in r["content"] if b["type"] == "thinking" and b["thinking"]), r.get("usage") or {}, r["stop_reason"])
+
+
+class OpenAIAPI(KeyedAPI):
+    """The Responses API."""
+    id, env = "openai", "OPENAI_API_KEY"
+    base, path = "https://api.openai.com/v1", "/responses"
+
+    def body(self, model, effort, most, system, prompt):
+        m = models.find(self.id, model)
+        b = {"model": model, "store": False, "service_tier": "default", "max_output_tokens": most}      # "default" is the normal price
+        first = {"type": "input_text", "text": system}
+        if effort:
+            b["reasoning"] = {"effort": effort, "summary": "auto"}
+        if m["cache_write"] > m["in"]:                         # writes cost extra, so cache only the part that repeats
+            b["prompt_cache_options"] = {"mode": "explicit"}
+            first["prompt_cache_breakpoint"] = {"mode": "explicit"}
+        return {**b, "input": [{"role": "developer", "content": [first]}, {"role": "user", "content": prompt}]}
+
+    def read(self, r):
+        parts = [c for o in r["output"] if o["type"] == "message" for c in o["content"]]
+        stop = (r.get("incomplete_details") or {}).get("reason") or r["status"]
+        if any(c["type"] == "refusal" for c in parts) or (r.get("error") or {}).get("code") in REFUSED:
+            stop = "refusal"
+        u = r.get("usage") or {}
+        d = u.get("input_tokens_details") or {}
+        return ("".join(c["text"] for c in parts if c["type"] == "output_text"),
+                "\n\n".join(s["text"] for o in r["output"] if o["type"] == "reasoning" for s in o.get("summary") or []),
+                split(u.get("input_tokens"), d.get("cached_tokens"), d.get("cache_write_tokens"), u.get("output_tokens"),
+                      (u.get("output_tokens_details") or {}).get("reasoning_tokens")), stop)
+
+
+class GeminiAPI(KeyedAPI):
+    """The Interactions API."""
+    id, env = "gemini", "GEMINI_API_KEY"
+    base, path, listing = "https://generativelanguage.googleapis.com/v1beta", "/interactions", "/models?pageSize=1000"
+
+    def auth(self, key):
+        return {"x-goog-api-key": key, "api-revision": "2026-05-20"}
+
+    def body(self, model, effort, most, system, prompt):
+        return {"model": model, "store": False, "system_instruction": system, "input": prompt,
+                "generation_config": {"max_output_tokens": most, "thinking_level": effort, "thinking_summaries": "auto"}}
+
+    def read(self, r):
+        def text(kind, part):
+            return [c["text"] for s in r.get("steps") or [] if s["type"] == kind for c in s.get(part) or [] if c["type"] == "text"]
+        stop = r["status"]
+        if (r.get("error") or {}).get("code") in REFUSED:
+            stop = "refusal"
+        u = r.get("usage") or {}
+        out = u.get("total_output_tokens")
+        return ("".join(text("model_output", "content")), "\n\n".join(text("thought", "summary")),
+                split(u.get("total_input_tokens"), u.get("total_cached_tokens"), 0,
+                      None if out is None else out + (u.get("total_thought_tokens") or 0), u.get("total_thought_tokens")), stop)
+
+
+class ChatAPI(KeyedAPI):
+    """The chat format the open-weight makers share. None of them offers a switch against storage."""
+    path, limit = "/chat/completions", "max_tokens"
+    thinking = {"thinking": {"type": "enabled"}}
+
+    def body(self, model, effort, most, system, prompt):
+        return {"model": model, self.limit: most, **self.thinking, **({"reasoning_effort": effort} if effort else {}),
+                "messages": [{"role": "system", "content": system}, {"role": "user", "content": prompt}]}
+
+    def read(self, r):
+        c, u = r["choices"][0], r.get("usage") or {}
+        d = u.get("prompt_tokens_details") or {}
+        return (c["message"].get("content") or "", c["message"].get("reasoning_content") or "",
+                split(u.get("prompt_tokens"), d.get("cached_tokens"), d.get("cache_write_tokens"), u.get("completion_tokens"),
+                      (u.get("completion_tokens_details") or {}).get("reasoning_tokens")), c["finish_reason"])
+
+
+class DeepSeekAPI(ChatAPI):
+    id, env, base = "deepseek", "DEEPSEEK_API_KEY", "https://api.deepseek.com"
+
+
+class MoonshotAPI(ChatAPI):
+    id, env, base = "moonshot", "MOONSHOT_API_KEY", "https://api.moonshot.ai/v1"
+    limit, thinking = "max_completion_tokens", {}          # K3 always reasons and rejects the switch
+
+
+class ZaiAPI(ChatAPI):
+    id, env, base = "zai", "ZAI_API_KEY", "https://api.z.ai/api/paas/v4"
+
+    def verify(self, key=None):
+        # Z.ai does not document its model list. It checks the key before the address, so 404 means the key is good.
+        try:
+            return super().verify(key)
+        except LimitReached as e:
+            if isinstance(e, KeyRejected) or f"{self.label} 404" not in str(e):
+                raise
+        return set(models.CATALOG[self.id]["models"])
+
+
+# The maker's name at OpenRouter, and its own servers there. Models that the maker does not serve there itself are left out.
+OPENROUTER = {"openai": ("openai", "openai"), "gemini": ("google", "google-ai-studio"), "deepseek": ("deepseek", "deepseek"), "moonshot": ("moonshotai", "moonshotai"), "zai": ("z-ai", "z-ai")}
+ELSEWHERE = {"deepseek-v4-pro", "glm-5.1", "glm-5", "glm-4.7", "glm-4.6"}        # 24 Dec 2026
+SLUGS = {"deepseek-flash": "deepseek-v4.1-flash-1214"}
+
+
+class OpenRouterAPI(ChatAPI):
+    """Another company's models through OpenRouter, for people who linked their account there. Always the maker's own servers, at most the
+    maker's own price, and never another model instead."""
+    base = "https://openrouter.ai/api/v1"
+
+    def __init__(self, company, cfg, key, _base=None):
+        self.id, self.env = company, "no OpenRouter key"
+        self.maker, self.server = OPENROUTER[company]
+        super().__init__(cfg, key=key, _base=_base)
+        self.label = "OpenRouter"
+
+    def auth(self, key):
+        return {**super().auth(key), "x-openrouter-metadata": "enabled"}
+
+    def check(self, reply, cost):
+        """The owner of an account can set filters, plugins and keys of their own there, and these could change what an agent reads or says.
+        OpenRouter reports them with every answer; one that comes without the report is not used either."""
+        how = reply.get("openrouter_metadata")
+        why = ("OpenRouter did not say how it handled the call" if not isinstance(how, dict) or how.get("is_byok") not in (True, False) else
+               "The linked OpenRouter account used a provider key of its own. Turn it off there for this site's key" if how["is_byok"] else
+               "The linked OpenRouter account has a filter or plugin that can change messages. Turn it off there for this site's key" if how.get("pipeline") else "")
+        if why:
+            raise fail(LimitReached, why, cost)
+
+    def slug(self, model):
+        return f"{self.maker}/{SLUGS.get(model, model)}"
+
+    def verify(self, key=None):
+        listed = {m.get("id") for m in self._send("GET", self.listing, None, 0, self._key).get("data") or []}
+        return {m for m in models.CATALOG[self.id]["models"] if m not in ELSEWHERE and self.slug(m) in listed}
+
+    def body(self, model, effort, most, system, prompt):
+        m = models.find(self.id, model)
+        return {"model": self.slug(model), "max_tokens": most, "service_tier": "default", **({"reasoning": {"effort": effort}} if effort else {"reasoning": {"enabled": True}} if m["reasoning"] != "none" else {}),
+                "provider": {"only": [self.server], "allow_fallbacks": False, "max_price": {"prompt": m["in"], "completion": m["out"]}},
+                "plugins": [{"id": x, "enabled": False} for x in ("web", "response-healing", "context-compression")],       # an account can turn them on for every call
+                "messages": [{"role": "system", "content": system}, {"role": "user", "content": prompt}]}
+
+    def read(self, r):
+        text, _, usage, stop = super().read(r)
+        return text, r["choices"][0]["message"].get("reasoning") or "", usage, stop
+
+    def sees(self, model):
+        return self.id == "gemini" or self.id == "openai" and "oss" not in model
+
+    def show(self, body, prompt, pictures):
+        body["messages"][1]["content"] = [b if b["type"] == "text" else {"type": "image_url", "image_url": {"url": "data:image/png;base64," + b["source"]["data"]}} for b in blocks(prompt, pictures)]
+
+    def price(self, model, usage, reply):
+        paid = reply["usage"].get("cost")
+        return float(paid) if type(paid) in (int, float) and paid >= 0 else super().price(model, usage, reply)
+
+    def kind(self, model, reply):
+        """Raw only if the maker says that it gives raw reasoning and OpenRouter does not call it a summary."""
+        shown = {d.get("type") for d in reply["choices"][0]["message"].get("reasoning_details") or []}
+        return "raw" if super().kind(model, reply) == "raw" and "reasoning.summary" not in shown else "summary"
+
+    def judge(self, status, err, reply=None):
+        if status == 402 or status == 403 and "limit" in str(err.get("message", "")).lower():
+            return LimitReached, "The linked OpenRouter account has no credit left, or its limit for this site is reached"
+        if status == 403 and ((reply or {}).get("openrouter_metadata") or {}).get("pipeline"):       # their filter, not the model's refusal
+            return LimitReached, "A filter in the linked OpenRouter account blocked the call. Turn it off there for this site's key"
+        if status == 403:
+            return {"refused": "moderation", "error": err}
+
+
+class OpenRouterFree(OpenRouterAPI):
+    """Models that cost nothing there, each at one server that stores nothing. OpenRouter allows 50 such calls a day, or 1,000 after a payment."""
+    AT = {"glm-5.3-free": ("z-ai/glm-5.3:free", "decart")}
+
+    def __init__(self, cfg, key, _base=None):
+        self.id, self.env, self.maker, self.server = "openrouter-free", "no OpenRouter key", None, None
+        ChatAPI.__init__(self, cfg, key=key, _base=_base)
+        self.label = "OpenRouter"
+
+    def slug(self, model):
+        return self.AT[model][0]
+
+    def body(self, model, effort, most, system, prompt):
+        self.server = self.AT[model][1]
+        b = super().body(model, effort, most, system, prompt)
+        b["provider"].update(only=[self.AT[model][1]], zdr=True, data_collection="deny")
+        return b
+
+
+def split(total, read, write, out, reasoning):
+    """Token counts under Anthropic's names; the others count cached tokens inside the total."""
+    if total is None or out is None:
+        return {}
+    read, write = read or 0, write or 0
+    return {"input_tokens": max(0, total - read - write), "cache_read_input_tokens": read, "cache_creation_input_tokens": write,
+            "output_tokens": out, "reasoning_tokens": reasoning}
+
+
+PROVIDERS = {c.id: c for c in (AnthropicAPI, OpenAIAPI, GeminiAPI, DeepSeekAPI, MoonshotAPI, ZaiAPI)}

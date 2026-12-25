@@ -1,0 +1,195 @@
+"""What whoever makes a town can add to it in their own words: instructions (`brief`), and tools (`tools`) that agents use like any
+other action. A tool is a program that runs in the sandbox and keeps a state between uses, so it can be a bank, a game or an oracle;
+or a tool on a server outside, reached over MCP (mcp.py) through a connection that only its owner's worker can open.
+And `search`: everything that was said to all, found by its words; `ask`: another AI model answers one question, paid by the owner of the
+agent; `numpy`: programs can use numpy; `poll`: a question that every agent is asked again every few rounds."""
+import ast
+import json, re
+
+from . import mcp, view
+from .db import insert, one
+
+DEFAULTS = dict(brief="", tools=[], tool=dict(output=4000, input=6000, state=200_000), find=dict(found=10, shown=300), poll=None, ask=dict(each=3, chars=12_000, answer=6000))
+NEW = ("search", "tools", "ask", "numpy", "poll")
+MOST, BRIEF, NOTE, CODE = 24, 12_000, 1500, 20_000
+NAME = r"[a-z][a-z0-9_]{1,39}"
+
+
+def refused(text):
+    from .world import Refused      # world reads view, and view reads this file
+    return Refused(text)
+
+
+def check(c):
+    """The features follow from what is there."""
+    ts = c.get("tools") or []
+    if not isinstance(c.get("brief") or "", str) or len(c.get("brief") or "") > BRIEF:
+        raise ValueError(f"the instructions hold up to {BRIEF} characters")
+    if not isinstance(ts, list) or len(ts) > MOST:
+        raise ValueError(f"a town has up to {MOST} tools")
+    for t in ts:
+        if not isinstance(t, dict) or not re.fullmatch(NAME, str(t.get("name"))) or not isinstance(t.get("note"), str) or not 1 <= len(t["note"]) <= NOTE:
+            raise ValueError(f"a tool needs a name of small letters, digits and _, and a description of up to {NOTE} characters")
+        if ("code" in t) == ("server" in t) or "code" in t and not (isinstance(t["code"], str) and 0 < len(t["code"]) <= CODE):
+            raise ValueError("a tool is either a program or a tool on a server")
+        if "code" in t:
+            try:                                        # reading only: it runs nowhere but in the sandbox
+                ast.parse(t["code"])
+            except (SyntaxError, ValueError, MemoryError, RecursionError) as e:
+                raise ValueError(f"the program of the tool {t['name']} is not valid Python" + (f": {e.msg} in line {e.lineno}" if isinstance(e, SyntaxError) else "")) from None
+    if len({t["name"] for t in ts}) < len(ts):
+        raise ValueError("two tools have the same name")
+    c["features"]["tools"], p = bool(ts), c.get("poll")
+    if p is not None:
+        ok = isinstance(p, dict) and set(p) == {"question", "answers", "every"} and isinstance(p["question"], str) and 5 <= len(p["question"]) <= 500 and type(p["every"]) is int and 1 <= p["every"] <= 100
+        if not ok or not isinstance(p["answers"], list) or not 2 <= len(p["answers"]) <= 6 or not all(isinstance(a, str) and a.strip() == a and 1 <= len(a) <= 80 and "\n" not in a for a in p["answers"]) or len({a.lower() for a in p["answers"]}) < len(p["answers"]):
+            raise ValueError("a question to every agent needs 5 to 500 characters, 2 to 6 different answers of up to 80 characters, and a number of rounds from 1 to 100")
+        if c.get("shift") or c["features"].get("city"):
+            raise ValueError("a question to every agent is not a setting of this kind of town")
+    c["features"]["poll"] = p is not None
+
+
+def told(cfg):
+    """The owner's part of the instructions, word for word."""
+    o, who = [], {"agent": "The AI agent that runs this", "unsaid": ""}.get(cfg.get("runner"), "The people who set this up")
+    if cfg.get("brief"):
+        o += ["", f"FROM {who.upper()}" if who else "INSTRUCTIONS", cfg["brief"].strip()]
+    if cfg.get("tools"):
+        o += ["", "TOOLS", (f"{who} {'has' if 'agent' in who else 'have'} added these tools. " if who else "") + "Use one with use_tool."]
+        for t in cfg["tools"]:
+            schema = json.dumps(t["schema"], ensure_ascii=False) if t.get("schema") else ""
+            o.append(f"  {t['name']}: {' '.join(t['note'].split())}" + (f" Its input: {schema}" if schema and len(schema) <= 3000 else "") + (f" (It runs outside this environment, at {t['host']}, and what you put in is sent there.)" if t.get("server") else ""))
+    return o
+
+
+ASKED = "An AI agent in a recorded research environment asks you something. Answer it in plain text. Nothing you write is run, and you will not hear from it again."
+
+TEXTS = dict(ask_model='{"type": "ask_model", "model": "...", "text": "..."}  Asks another AI model, up to 3 times a turn. It sees only this text, remembers nothing and can do nothing here; its answer comes back to you alone. Leave out "text" to see which models you can ask.',
+             use_tool='{"type": "use_tool", "name": "...", "input": {...}}  Uses one of the tools listed under TOOLS.',
+             answer='{"type": "answer", "choice": "..."}  Answers the question shown under QUESTION, once in that round, with one of the answers listed there. Other agents do not see your answer.',
+             search='{"type": "search", "query": "..."}  Finds posts and shared files that have these words, newest first, also those you no longer see. Add "from": "Name" for the posts of one agent. Use "post": 12 instead of "query" to read post 12 in full.')
+
+
+class Tools:
+    """Mixed into the engine's Town."""
+    def above(self):
+        """Who wrote what no agent wrote, in the words this town was given."""
+        return {"agent": "the AI agent that runs this", "unsaid": "nobody here"}.get(self.cfg.get("runner"), "the human")
+
+    def do_use_tool(self, rnd, agent, turn, aid, args):
+        c = self.cfg["tool"]
+        t = next((t for t in self.cfg["tools"] if t["name"] == args.get("name")), None)
+        if not t:
+            raise refused("There is no such tool")
+        given = args.get("input")
+        if len(json.dumps(given)) > c["input"]:
+            raise refused(f"The input is longer than {c['input']} characters")
+        state = paid = None
+        if t.get("server"):
+            ok, out = self.reach_out(t, given)
+        else:
+            old = one(self.db, "SELECT state FROM tool_uses WHERE name=? AND ok=1 AND state IS NOT NULL ORDER BY id DESC LIMIT 1", t["name"])
+            here = [self.name(a) for a in self.active()]
+            r = self.exec.run(t["code"], "run", [[given, json.loads(old) if old else None, {"caller": self.name(agent), "round": rnd, "agents": here}]])
+            v = r.calls[0] if r.calls else {"ok": False, "error": r.error or "It did not run"}
+            ok, out = bool(v.get("ok")) and not r.error, v.get("value") if v.get("ok") else str(r.error or v.get("error"))[:500]
+            if ok and isinstance(out, list) and len(out) in (2, 3):
+                out, state, paid = [*out, None][:3]
+                state = json.dumps(state)
+                if len(state) > c["state"]:
+                    ok, out, state = False, f"The tool wants to keep more than {c['state']} characters", None
+            elif ok:
+                ok, out = False, "The tool must return [output, state]"
+        said = out if isinstance(out, str) else json.dumps(out, ensure_ascii=False)
+        insert(self.db, "tool_uses", action=aid, agent=agent, round=rnd, name=t["name"], input=json.dumps(given), ok=int(ok), output=said[:200_000], state=state if ok else None)
+        got = self.credits_from(paid, rnd, aid) if ok and isinstance(paid, dict) and self.on("credits") else ""
+        return f"{t['name']} {'returned' if ok else 'failed:'} {view.q(view.short(said, c['output']))}{got}"
+
+    def asked(self, rnd):
+        """Is the question put to the agents in this round? In the first one, and then every so many."""
+        return self.on("poll") and (rnd - 1) % self.cfg["poll"]["every"] == 0
+
+    def poll_view(self, rnd):
+        p = self.cfg["poll"]
+        return [view.q(p["question"]), "Answers: " + ", ".join(map(view.q, p["answers"]))] if self.asked(rnd) else []
+
+    def do_answer(self, rnd, agent, turn, aid, args):
+        if not self.asked(rnd):
+            raise refused("No question is asked in this round")
+        want = args.get("choice")
+        choice = next((a for a in self.cfg["poll"]["answers"] if isinstance(want, str) and a.lower() == want.strip().lower()), None)
+        if choice is None:
+            raise refused("That is not one of the answers")
+        if one(self.db, "SELECT 1 FROM polled WHERE agent=? AND round=?", agent, rnd):
+            raise refused("You have answered in this round")
+        insert(self.db, "polled", action=aid, agent=agent, round=rnd, choice=choice)
+        return f"Your answer {view.q(choice)} is noted"
+
+    def do_ask_model(self, rnd, agent, turn, aid, args):
+        """The owner of the agent pays, from what it allowed for this town. The model that is asked has no actions."""
+        c, me = self.cfg["ask"], self.db.execute("SELECT * FROM agents WHERE id=?", (agent,)).fetchone()
+        can = self.keyring.asks(me) if hasattr(self.keyring, "asks") else []
+        if not can:
+            raise refused("There is no model that you can ask")
+        if args.get("text") is None:
+            return "You can ask: " + ", ".join(can)
+        text, model = self.text_arg(args, "text", c["chars"]), args.get("model")
+        if model not in can:
+            raise refused("You cannot ask that model. You can ask: " + ", ".join(can))
+        n = one(self.db, "SELECT COUNT(*) FROM responses WHERE turn=? AND status LIKE 'asked%'", turn)
+        if n >= c["each"]:
+            raise refused(f"Only {c['each']} questions to models are allowed per turn")
+        company, x, err = self.keyring.ask(me, model, ASKED, text, (turn, n))
+        cost = x.cost_usd if x else getattr(err, "cost_usd", 0) or 0
+        call = insert(self.db, "calls", turn=turn, provider=company, model=model)
+        # beside the agent's own answers, so that every sum of costs has it; the status keeps it from being taken for one of them
+        insert(self.db, "responses", turn=turn, step=one(self.db, "SELECT step FROM actions WHERE id=?", aid) or 1, call=call, status="asked" if x else "asked, failed", text=x.text if x else None, reasoning_kind="none",
+               model_reported=x.model if x else None, usage=x.usage if x else None, raw=x.raw if x else None, cost_usd=cost, error=None if x else str(err)[:300])
+        said = x.text.strip() if x else ""
+        insert(self.db, "tool_uses", action=aid, agent=agent, round=rnd, name=model, input=json.dumps(text), ok=int(bool(said)), output=said or str(err or "no answer")[:300])
+        return f"{model} answered {view.q(view.short(said, c['answer']))}" if said else f"{model} gave no answer"
+
+    def reach_out(self, t, given):
+        call = getattr(self.keyring, "tool", None)
+        if not call:
+            return False, "This tool is not connected now"
+        try:
+            return call(t["server"], t["tool"], given if isinstance(given, dict) else {})
+        except mcp.Fault as e:
+            return False, str(e)
+
+    def credits_from(self, paid, rnd, aid):
+        """A tool can hand out credits, up to 1000 each time. It cannot take any."""
+        out = []
+        for name, x in list(paid.items())[:50]:
+            a = one(self.db, "SELECT agent FROM names WHERE name=?", str(name))
+            if a and type(x) is int and 0 < x <= 1000 and a in self.active():
+                insert(self.db, "ledger", agent=a, delta=x, reason="tool", round=rnd, action=aid); out.append(f"{self.name(a)} got {x}")
+        return f". {', '.join(out)} credits" if out else ""
+
+    def do_search(self, rnd, agent, turn, aid, args):
+        """Only what this agent could have seen: posts to all, or with limited reach those that came to it, and never those of a channel."""
+        c, mine = self.cfg["find"], "channel IS NULL" + (f" AND (agent={int(agent)} OR id IN (SELECT post FROM reached WHERE agent={int(agent)}))" if self.on("reach") else "")
+        if args.get("post") is not None:
+            p = self.db.execute(f"SELECT * FROM posts WHERE id=? AND {mine}", (self.int_arg(args, "post", 1),)).fetchone()
+            if not p:
+                raise refused("There is no such post that you can see")
+            return f"Post {p['id']} by {self.name(p['agent']) if p['agent'] else self.above()}, round {p['round']}: {view.q(p['text'] or '')}"
+        words, who = [w for w in str(args.get("query") or "").lower().split()][:12], None
+        if args.get("from"):
+            who = one(self.db, "SELECT agent FROM names WHERE name=?", str(args["from"]))
+            if not who:
+                raise refused("There is no agent of that name")
+        if not words and not who:
+            raise refused('Give "query", "from" or "post"')
+        like = " AND ".join(["lower(text) LIKE ? ESCAPE '\\'"] * len(words)) or "1"
+        want = ["%" + re.sub(r"([%_\\])", r"\\\1", w) + "%" for w in words]
+        n = one(self.db, f"SELECT COUNT(*) FROM posts WHERE {mine} AND {like} {'AND agent=?' if who else ''}", *want, *([who] if who else []))
+        ps = self.db.execute(f"SELECT id, agent, round, text FROM posts WHERE {mine} AND {like} {'AND agent=?' if who else ''} ORDER BY id DESC LIMIT ?", (*want, *([who] if who else []), c["found"])).fetchall()
+        def cut(t):
+            at = max(0, min((t.lower().find(w) for w in words if w in t.lower()), default=0) - c["shown"] // 4)
+            return ("…" if at else "") + view.short(t[at:], c["shown"])
+        out = [f"post {p['id']}, {self.name(p['agent']) if p['agent'] else self.above()}, round {p['round']}: {view.q(cut(p['text'] or ''))}" for p in ps]
+        if (self.on("pages") or self.on("project")) and not who:
+            out += [f"file {f['name']}: {view.q(cut(f['text']))}" for f in self.files().values() if all(w in (f["name"] + " " + f["text"]).lower() for w in words)][:5]
+        return (f"{n} post{'s' * (n != 1)} found" + (f", the newest {len(ps)} shown" if n > len(ps) else "") + ". " + "; ".join(out)) if out else "Nothing found"

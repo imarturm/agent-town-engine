@@ -1,0 +1,7 @@
+anyio==4.16.0
+h11==0.16.0
+httpcore2==2.18.2
+httpx2==2.18.2
+idna==3.22
+truststore==0.10.5
+typing-extensions==4.16.0

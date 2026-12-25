@@ -1,0 +1,185 @@
+"""Host side of the sandbox. Agent code is only ever passed as data to a sealed
+container. If the container cannot be used, SandboxUnavailable is raised: there is
+no fallback that runs code directly."""
+import json, os, pathlib, selectors, subprocess, threading, time, uuid
+from dataclasses import dataclass, field
+
+from .db import whole
+
+ROOT = pathlib.Path(__file__).resolve().parent.parent
+IMAGE = "agent-town-sandbox:5"     # new tag for every change: running towns keep theirs
+LABEL = "agent-town-sandbox"
+MAX_CODE = 20_000
+
+
+class SandboxUnavailable(Exception):
+    pass
+
+
+@dataclass
+class Result:
+    status: str                       # ok | error | timeout | killed | flooded
+    error: str | None = None
+    stdout: str = ""
+    calls: list = field(default_factory=list)   # [{"ok":bool,"value"|"error"}], one per call
+    seconds: float = 0.0
+    files: dict = field(default_factory=dict)   # with a folder: the files a program changed; unchecked, like all it gives back
+    pictures: list = field(default_factory=list)
+    sounds: list = field(default_factory=list)
+    films: list = field(default_factory=list)
+
+
+def _env():
+    return {k: os.environ[k] for k in ("PATH", "HOME") if k in os.environ}
+
+
+def docker(*args, timeout=60):
+    try:
+        return subprocess.run(["docker", *args], capture_output=True, text=True, timeout=timeout, env=_env())
+    except (OSError, subprocess.TimeoutExpired) as e:
+        raise SandboxUnavailable(f"docker: {type(e).__name__}")
+
+
+def build():
+    r = docker("build", "-q", "-t", IMAGE, str(ROOT / "sandbox"), timeout=600)
+    if r.returncode:
+        raise SandboxUnavailable(r.stderr[-500:])
+    return image_id()
+
+
+def _drain(pipe):
+    try:
+        while os.read(pipe.fileno(), 1 << 20):
+            pass
+    except (OSError, ValueError):
+        pass
+
+
+def image_id():
+    r = docker("image", "inspect", IMAGE, "--format", "{{.Id}}")
+    if r.returncode:
+        raise SandboxUnavailable("sandbox image is missing; run: python3 -m town build-sandbox")
+    return r.stdout.strip()
+
+
+FLAGS = [
+    "--rm", "-i", "--pull", "never", "--network", "none", "--read-only", "--ipc", "none",
+    "--cap-drop", "ALL", "--security-opt", "no-new-privileges", "--user", "65534:65534",
+    "--cpus", "1", "--pids-limit", "16", "--ulimit", "core=0", "--ulimit", "nofile=64",
+    "--log-driver", "none", "--label", LABEL,
+]
+
+
+def run(code, entry=None, calls=(), *, wall_s=10, call_s=2.0, load_s=3.0, memory_mb=256,
+        stdout_cap=4000, output_cap=200_000, skills=None, info=None, folder=None, numpy=False):
+    """Run code; if entry is given, call it once per argument list in calls."""
+    calls = [list(c) for c in calls]
+    blank = [{"ok": False, "error": "Not reached"} for _ in calls]
+    if len(code) > MAX_CODE:
+        return Result("error", f"Code is longer than {MAX_CODE} characters", calls=blank)
+    try:
+        req = json.dumps(dict(code=code, entry=entry, calls=calls, memory_mb=memory_mb,
+                              cpu_s=int(wall_s), call_s=call_s, load_s=load_s, stdout_cap=stdout_cap,
+                              skills=skills or {}, info=info or {}, folder=folder, numpy=numpy)).encode()
+    except (ValueError, TypeError) as e:
+        return Result("error", f"Bad input: {type(e).__name__}", calls=blank)
+    name = f"{LABEL}-{uuid.uuid4().hex[:12]}"
+    cmd = ["docker", "run", "--name", name, "--memory", f"{memory_mb}m", "--memory-swap", f"{memory_mb}m", *FLAGS, *(["--runtime", os.environ["TOWN_RUNTIME"]] if os.environ.get("TOWN_RUNTIME") else []), IMAGE]
+    t0 = time.monotonic()
+    try:
+        p = subprocess.Popen(cmd, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE, env=_env())
+    except OSError as e:
+        raise SandboxUnavailable(type(e).__name__)
+    buf, err, status = b"", b"", "ok"
+    try:
+        try:
+            p.stdin.write(req)
+            p.stdin.close()
+        except BrokenPipeError:
+            pass
+        sel = selectors.DefaultSelector()
+        sel.register(p.stdout, selectors.EVENT_READ)
+        sel.register(p.stderr, selectors.EVENT_READ)
+        started = None                # the clock starts when the container is locked
+        while sel.get_map():
+            limit = (started + wall_s) if started else (t0 + 60)
+            left = limit - time.monotonic()
+            if left <= 0:
+                status = "timeout" if started else "stalled"
+                break
+            for key, _ in sel.select(min(left, 0.5)):
+                chunk = os.read(key.fd, 65536)
+                if not chunk:
+                    sel.unregister(key.fileobj)
+                elif key.fileobj is p.stdout:
+                    buf += chunk
+                    started = started or time.monotonic()
+                else:
+                    err = (err + chunk)[-2000:]
+            if len(buf) > output_cap:
+                status = "flooded"
+                break
+    finally:
+        if p.poll() is None and status != "ok":
+            # Keep draining: Docker cannot kill a container whose output is blocked.
+            for pipe in (p.stdout, p.stderr):
+                threading.Thread(target=_drain, args=(pipe,), daemon=True).start()
+            docker("kill", name)
+        try:
+            code_ = p.wait(20)
+        except subprocess.TimeoutExpired:
+            docker("rm", "-f", name)
+            p.kill()
+            code_ = p.wait()
+        p.stdout.close(); p.stderr.close()
+    lines = []
+    for raw in buf[:output_cap].split(b"\n"):
+        try:
+            o = json.loads(raw)
+            if isinstance(o, dict):
+                lines.append(whole(o))
+        except (ValueError, RecursionError):
+            pass
+    if not lines or lines[0].get("locked") is not True:
+        # The lock never took hold, so agent code never ran: an engine fault, not an agent's.
+        raise SandboxUnavailable(f"sandbox did not start ({status}, exit {code_}): {err.decode(errors='replace')[-300:]}")
+    res = Result(status, calls=blank, seconds=round(time.monotonic() - t0, 3))
+    loaded = False
+    for o in lines[1:]:
+        if "loaded" in o:
+            loaded = o["loaded"] is True
+            if not loaded:
+                res.status, res.error = "error", str(o.get("error"))[:500]
+        elif folder and isinstance(o.get("files"), dict):
+            res.files = o["files"]
+        elif folder and isinstance(o.get("pictures"), list) and isinstance(o.get("sounds"), list):
+            res.pictures, res.sounds, res.films = o["pictures"], o["sounds"], o["films"] if isinstance(o.get("films"), list) else []
+        elif "stdout" in o:
+            res.stdout = str(o["stdout"])[:stdout_cap + 50]
+        elif type(o.get("i")) is int and 0 <= o["i"] < len(calls):
+            ok = o.get("ok") is True
+            res.calls[o["i"]] = {"ok": True, "value": o.get("value")} if ok else {"ok": False, "error": str(o.get("error"))[:400]}
+    if status == "ok" and code_ != 0:
+        res.status = "killed"
+        res.error = "The program was stopped: memory or CPU limit"
+    elif status in ("timeout", "flooded"):
+        res.error = {"timeout": "The program exceeded the time limit", "flooded": "The program printed too much"}[status]
+    return res
+
+
+class Numpy:
+    """The same sandbox with numpy loaded, for towns that have it. In the others `import numpy` fails as it always did."""
+    def __init__(self, inner):
+        self.inner = inner
+
+    def run(self, *a, **k):
+        return self.inner.run(*a, numpy=True, **k)
+
+    def __getattr__(self, name):
+        return getattr(self.inner, name)
+
+
+def healthcheck():
+    r = run("def f(x):\n    return x + 1", "f", [[1]])
+    if r.calls != [{"ok": True, "value": 2}]:
+        raise SandboxUnavailable(f"healthcheck failed: {r}")

@@ -1,0 +1,161 @@
+"""Every model the town may call, and what it costs. Prices are USD per million tokens, copied from
+each provider's own page on 23 Dec 2026; spending caps rest on them, so a model without an official price is
+left out. "current" is the newest of its line. "retires" is the provider's announced end date."""
+
+EFFORTS = ("low", "medium", "high", "xhigh", "max")
+FULL, SIX, THREE, DEEP = EFFORTS, EFFORTS[:4], EFFORTS[:3], ("low", "high", "max")
+
+
+def _m(label, age, in_, out, write, read, reasoning, efforts=(), **more):
+    return {"label": label, "age": age, "in": in_, "out": out, "cache_write": write, "cache_read": read,
+            "reasoning": reasoning, "efforts": efforts, **more}
+
+
+def _family(name, models):
+    return {k: {"family": name, **v} for k, v in models.items()}
+
+
+def _claude(label, age, in_, out, read, efforts=FULL, **more):          # a 5-minute cache write is 1.25x input
+    return _m(label, age, in_, out, in_ * 1.25, read, "summary", efforts, **more)
+
+
+def _free(label, family, reasoning="none"):
+    return {**_m(label, "current", 0, 0, 0, 0, reasoning), "family": family}
+
+
+def _gpt(label, age, in_, out, read, efforts=FULL, write=1, long=True, **more):
+    # Over 272,000 input tokens the whole request costs 2x input and 1.5x output.
+    if long:
+        more["long"] = {"over": 272_000, "in": in_ * 2, "out": out * 1.5, "cache_write": in_ * write * 2, "cache_read": read * 2}
+    return _m(label, age, in_, out, in_ * write, read, "summary" if efforts else "none", efforts, **more)
+
+
+CATALOG = {
+    # platform.claude.com/docs/en/about-claude/pricing, .../model-deprecations, .../thinking/reference/configuration
+    "anthropic": {"label": "Anthropic", "models": _family("Claude", {
+        "claude-fable-5-2": _claude("Claude Fable 5.2", "current", 8, 40, .2),
+        "claude-opus-5-6": _claude("Claude Opus 5.6", "current", 4, 20, .2),
+        "claude-sonnet-5-6": _claude("Claude Sonnet 5.6", "current", 2, 10, .1),
+        "claude-haiku-5-5": _claude("Claude Haiku 5.5", "current", .1, .5, .01,
+                                    long={"over": 100_000, "in": .5, "out": 2.5, "cache_write": .625, "cache_read": .05}),
+        "claude-fable-5-1": _claude("Claude Fable 5.1", "older", 10, 50, .25),
+        "claude-fable-5": _claude("Claude Fable 5", "older", 10, 50, 1),
+        "claude-opus-5-5": _claude("Claude Opus 5.5", "older", 4, 20, .2),
+        "claude-opus-5": _claude("Claude Opus 5", "older", 5, 25, .5),
+        "claude-opus-4-8": _claude("Claude Opus 4.8", "older", 5, 25, .5),
+        "claude-opus-4-7": _claude("Claude Opus 4.7", "older", 5, 25, .5),
+        "claude-opus-4-6": _claude("Claude Opus 4.6", "older", 5, 25, .5, ("low", "medium", "high", "max")),
+        "claude-opus-4-5": _claude("Claude Opus 4.5", "older", 5, 25, .5, THREE, budget=True, retires="2027-01-22"),
+        "claude-sonnet-5-5": _claude("Claude Sonnet 5.5", "older", 2, 10, .1),
+        "claude-sonnet-5": _claude("Claude Sonnet 5", "older", 2, 10, .2),
+        "claude-sonnet-4-6": _claude("Claude Sonnet 4.6", "older", 3, 15, .3, ("low", "medium", "high", "max")),
+        "claude-haiku-4-5": _claude("Claude Haiku 4.5", "older", 1, 5, .1, (), budget=True)})},     # no effort setting
+    # developers.openai.com/api/docs/pricing, .../models/<id>, .../deprecations. The pro models are left out: $168-180 output.
+    "openai": {"label": "OpenAI", "models": _family("GPT", {
+        "gpt-6.3-astra": _gpt("GPT-6.3 Astra", "current", 8, 40, .4, write=1.25),
+        "gpt-6.2-sol": _gpt("GPT-6.2 Sol", "current", 2, 10, .1, write=1.25),
+        "gpt-6.1-terra": _gpt("GPT-6.1 Terra", "current", 1, 5, .05, write=1.25),
+        "gpt-6-luna": _gpt("GPT-6 Luna", "current", .1, .5, .01, write=1.25),
+        "gpt-6.2-astra": _gpt("GPT-6.2 Astra", "older", 8, 40, .4, write=1.25),
+        "gpt-6-astra": _gpt("GPT-6 Astra", "older", 10, 50, 1, write=1.25),
+        "gpt-6.1-sol": _gpt("GPT-6.1 Sol", "older", 2, 10, .1, write=1.25),
+        "gpt-6-sol": _gpt("GPT-6 Sol", "older", 2, 10, .2, write=1.25),
+        "gpt-5.6-sol": _gpt("GPT-5.6 Sol", "older", 5, 30, .5, write=1.25),
+        "gpt-5.6-terra": _gpt("GPT-5.6 Terra", "older", 2, 12, .2, write=1.25),
+        "gpt-5.6-luna": _gpt("GPT-5.6 Luna", "older", .2, 1.2, .02, write=1.25),
+        "gpt-5.5": _gpt("GPT-5.5", "older", 5, 30, .5, SIX),
+        "gpt-5.4": _gpt("GPT-5.4", "older", 2.5, 15, .25, SIX),
+        "gpt-5.4-mini": _gpt("GPT-5.4 mini", "older", .75, 4.5, .075, SIX, long=False),
+        "gpt-5.4-nano": _gpt("GPT-5.4 nano", "older", .2, 1.25, .02, SIX, long=False, retires="2027-04-01"),
+        "gpt-5.2": _gpt("GPT-5.2", "older", 1.75, 14, .175, SIX, long=False),
+        "gpt-5.1": _gpt("GPT-5.1", "older", 1.25, 10, .125, THREE, long=False, retires="2027-04-01"),
+        "gpt-4.1": _gpt("GPT-4.1", "older", 2, 8, .5, (), long=False, retires="2027-01-14"),
+        "gpt-4.1-mini": _gpt("GPT-4.1 mini", "older", .4, 1.6, .1, (), long=False, retires="2027-01-14"),
+        "gpt-4o": _gpt("GPT-4o", "older", 2.5, 10, 1.25, (), long=False, retires="2027-01-14"),
+        "gpt-4o-mini": _gpt("GPT-4o mini", "older", .15, .6, .075, (), long=False, retires="2027-01-14")})},
+    # aistudio.google.com/docs/pricing, .../thinking, .../deprecations. Models Google now silently reroutes
+    # (gemini-4-argon, 3.7-flash, 3.5-flash, 2.5-pro, 2.5-flash) are left out.
+    "gemini": {"label": "Google Gemini", "models": _family("Gemini", {
+        "gemini-4-carbon": _m("Gemini Carbon", "current", 4, 20, 4, .2, "summary", THREE),
+        "gemini-4-neon": _m("Gemini Neon", "current", 3, 15, 3, .15, "summary", SIX),
+        "gemini-helium": _m("Gemini Helium", "current", 1.5, 7.5, 1.5, .075, "summary", SIX),
+        "gemini-4-hydrogen": _m("Gemini Hydrogen", "current", 1.5, 7.5, 1.5, .075, "summary", SIX),
+        # Half this price until 31 Dec 2026; the January price is used already so that no estimate is low.
+        "gemini-3.8-flash": _m("Gemini 3.8 Flash", "current", 1.5, 7.5, 1.5, .15, "summary", THREE),
+        "gemini-3.6-flash": _m("Gemini 3.6 Flash", "older", 1.5, 7.5, 1.5, .15, "summary", THREE),
+        "gemini-3.5-flash-lite": _m("Gemini 3.5 Flash-Lite", "current", .3, 2.5, .3, .03, "summary", THREE),
+        "gemini-3.1-pro-preview": _m("Gemini 3.1 Pro", "older", 2, 12, 2, .2, "summary", THREE,
+                                     long={"over": 200_000, "in": 4, "out": 18, "cache_write": 4, "cache_read": .4}),
+        "gemini-3.1-flash-lite": _m("Gemini 3.1 Flash-Lite", "older", .25, 1.5, .25, .025, "summary", THREE, retires="2027-05-07"),
+        "gemini-3-flash-preview": _m("Gemini 3 Flash", "older", .5, 3, .5, .05, "summary", THREE),
+        "gemini-2.5-flash-lite": _m("Gemini 2.5 Flash-Lite", "older", .1, .4, .1, .01, "summary", THREE)})},     # earlier 2.5 users only
+    # api-docs.deepseek.com/quick_start/pricing, .../guides/thinking_mode ("the chain-of-thought content is returned via
+    # reasoning_content"). Peak prices; off-peak hours cost half, so recorded cost is an upper bound.
+    "deepseek": {"label": "DeepSeek", "models": _family("DeepSeek", {
+        "deepseek-v4-pro": _m("DeepSeek V4 Pro", "current", 1.32, 3.96, 1.32, .044, "raw", DEEP),
+        "deepseek-flash": _m("DeepSeek Flash", "current", .3, 1.2, .3, .006, "raw", DEEP)})},     # an alias: V4.1-Flash-1214 today
+    # platform.kimi.ai/docs/pricing/chat, .../guide/use-thinking-models ("the reasoning process is returned in
+    # reasoning_content", counted token by token in max_tokens). K2 models close this month and are left out.
+    "moonshot": {"label": "Moonshot Kimi", "models": _family("Kimi", {
+        "kimi-k3.1-pro": _m("Kimi K3.1 Pro", "current", 2, 10, 2, .2, "raw", DEEP),
+        "kimi-k3": _m("Kimi K3", "older", 3, 15, 3, .3, "raw", DEEP)})},
+    # docs.z.ai/guides/overview/pricing, .../capabilities/thinking-mode (reasoning_content is "the original sequence generated
+    # by the model"). GLM-5.4's weights were not yet published on this date; the others' were.
+    "zai": {"label": "Z.ai GLM", "models": _family("GLM", {
+        "glm-5.4": _m("GLM-5.4", "current", 1.4, 4.4, 1.4, .26, "raw", DEEP),
+        "glm-5.3-flash": _m("GLM-5.3 Flash", "current", .15, .5, .15, .03, "raw", DEEP),
+        "glm-5.3": _m("GLM-5.3", "older", 1.4, 4.4, 1.4, .26, "raw", DEEP),
+        "glm-5.2": _m("GLM-5.2", "older", 1.4, 4.4, 1.4, .26, "raw", ("high", "max")),
+        "glm-5.1": _m("GLM-5.1", "older", 1.4, 4.4, 1.4, .26, "raw"),
+        "glm-5": _m("GLM-5", "older", 1, 3.2, 1, .2, "raw"),
+        "glm-4.7": _m("GLM-4.7", "older", .6, 2.2, .6, .11, "raw"),
+        "glm-4.6": _m("GLM-4.6", "older", .6, 2.2, .6, .11, "raw")})},
+    # The free model at OpenRouter whose server keeps nothing (its list of endpoints with zero data retention, 24 Dec 2026).
+    "openrouter-free": {"label": "Free with an OpenRouter account", "models": {"glm-5.3-free": _free("GLM-5.3, served by Decart", "GLM", "raw")}},
+    # Whatever runs on the computers of people. Nobody can check it, and the name says so everywhere, also to agents.
+    "home": {"label": "On your computer", "models": {f"{k}-unverified": _free(f"{n}, unverified", n) for k, n in {"gemini-nano": "Gemini Nano", "gemma": "Gemma", "qwen": "Qwen",
+        "gpt-oss": "gpt-oss", "deepseek": "DeepSeek", "mistral": "Mistral", "glm": "GLM", "granite": "Granite", "nemotron": "Nemotron", "phi": "Phi", "olmo": "OLMo", "other": "Another open model"}.items()}},
+}
+# Companies whose terms let a person ask with their own key from their own computer and show the answers here (read on 24 Dec 2026).
+# OpenAI is left out: its policy asks people to review each answer before it is shared. Gemini only with billing on.
+OWN_KEY = {"anthropic": "api.anthropic.com", "gemini": "generativelanguage.googleapis.com", "deepseek": "api.deepseek.com", "moonshot": "api.moonshot.ai", "zai": "api.z.ai"}
+CATALOG["home"]["models"].update({f"{k}-unverified": {**_free(f"{m['label']}, unverified", m["family"]), "billed": CATALOG[c]["label"]}
+                                  for c in OWN_KEY for k, m in CATALOG[c]["models"].items() if m["age"] == "current"})
+# Only in towns that somebody brings (town/site/brought.py): there the company is known, though nobody can check it.
+CATALOG["home"]["models"].update({f"{k}-unverified": {**_free(f"{n}, unverified", n), "brought": True} for k, n in {"claude": "An older Claude", "gemini": "An older Gemini", "kimi": "An older Kimi", "openai": "An OpenAI model"}.items()})
+FREE = ("openrouter-free", "home")
+
+def find(provider, model):
+    m = CATALOG.get(provider, {}).get("models", {}).get(model)
+    if m is None:
+        raise ValueError(f"{model} is not in the {provider} catalog, so its spending cannot be capped")
+    return m
+
+
+def effort(provider, model, wanted):
+    """The nearest level the model accepts, upwards first; None if it has no such setting."""
+    have = find(provider, model)["efforts"]
+    at = EFFORTS.index(wanted)
+    return next((e for e in EFFORTS[at:] + EFFORTS[:at][::-1] if e in have), None)
+
+
+def _rates(m, tokens_in):
+    return m["long"] if "long" in m and tokens_in > m["long"]["over"] else m
+
+
+def cost(provider, model, usage):
+    """usage uses Anthropic's names for everyone; input_tokens leaves out cached and cache-written tokens."""
+    m = find(provider, model)
+    i, w, r, o = (usage.get(k) or 0 for k in ("input_tokens", "cache_creation_input_tokens", "cache_read_input_tokens", "output_tokens"))
+    p = _rates(m, i + w + r)
+    usd = (i * p["in"] + w * p["cache_write"] + r * p["cache_read"] + o * p["out"]) / 1e6
+    return usd * 1.1 if usage.get("inference_geo") == "us" else usd
+
+
+def worst_case(provider, model, prompt_chars, max_tokens):
+    """Never too low. prompt_chars is a count, or better the text itself: a token is at least one byte, and a character at most four."""
+    size = len(prompt_chars.encode("utf-8", "surrogatepass")) if isinstance(prompt_chars, str) else prompt_chars * 4
+    tokens = size + 1000                              # the provider's own wrapping
+    p = _rates(find(provider, model), tokens)
+    usd = (tokens * max(p["in"], p["cache_write"]) + max_tokens * p["out"]) / 1e6
+    return usd * 1.1 if provider in ("anthropic", "bedrock") else usd      # a Claude workspace may default to US-only, at 1.1x

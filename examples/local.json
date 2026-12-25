@@ -1,0 +1,7 @@
+{
+  "seed": 1,
+  "max_rounds": 10,
+  "agents": [
+    {"provider": "local", "model": "qwen3:8b", "count": 6}
+  ]
+}

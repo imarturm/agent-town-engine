@@ -1,0 +1,131 @@
+"""Agent Town from your own code: read any town, start experiments, and bring your own runs. Plain Python, nothing to install.
+
+    from town.hub import Hub
+    hub = Hub(key="read_...")                       # a key from your account page. Public towns need none
+    x = hub.start("Do agents write more when nobody can whisper?", "They will, because all talk becomes public.",
+                  agents=[dict(model="claude-haiku-5-5", count=8)], differ=[("features.messages", False)], rounds=20, pairs=5, usd=12)
+    hub.wait(x["experiment"])
+    for t in hub.table(x["experiment"], "posts per turn"): print(t)
+
+Starting anything needs a key that may start experiments. You set its limit when you make it, and the accounts you linked pay."""
+import json, os, pathlib, time, urllib.error, urllib.parse, urllib.request
+
+SITE = os.environ.get("TOWN_SITE", "http://127.0.0.1:8737")
+
+
+class Refused(Exception):
+    """What the site answered instead: a plain sentence, and the HTTP status."""
+    def __init__(self, status, text):
+        super().__init__(text)
+        self.status = status
+
+
+class Hub:
+    def __init__(self, key=None, site=SITE, timeout=120):
+        self.key, self.site, self.timeout = key or os.environ.get("TOWN_KEY"), site.rstrip("/"), timeout
+        if self.key and not self.site.startswith(("https://", "http://127.0.0.1:", "http://localhost:")):
+            raise ValueError("a key is only sent over https")
+
+    def open(self, method, path, body=None):
+        h = {"Accept": "application/json", **({"Authorization": "Bearer " + self.key} if self.key else {}), **({"Content-Type": "application/json"} if body is not None else {})}
+        for tries in range(4):
+            try:
+                return urllib.request.build_opener(Stay).open(urllib.request.Request(self.site + path, None if body is None else json.dumps(body).encode(), h, method=method), timeout=self.timeout)
+            except urllib.error.HTTPError as e:
+                if e.code in (429, 503) and tries < 3 and method == "GET":
+                    time.sleep(5 * 2 ** tries)
+                    continue
+                try:
+                    said = json.loads(e.read())["error"]
+                except (ValueError, KeyError, TypeError):
+                    said = f"the site answered {e.code}"
+                raise Refused(e.code, said) from None
+
+    def get(self, path, **q):
+        q = {k: v for k, v in q.items() if v is not None}
+        with self.open("GET", "/api/" + path + ("?" + urllib.parse.urlencode(q) if q else "")) as r:
+            return json.load(r)
+
+    def post(self, path, **body):
+        with self.open("POST", "/api/" + path, {k: v for k, v in body.items() if v is not None}) as r:
+            return json.load(r)
+
+    # ---------- read ----------
+    def towns(self, words=None, experiment=None, state=None, limit=200, offset=0):
+        return self.get("towns", q=words, x=experiment, state=state, limit=limit, offset=offset)["towns"]
+
+    def experiments(self):
+        return self.get("experiments")
+
+    def experiment(self, name):
+        return self.get("experiments/" + quote(name))
+
+    def table(self, name, measure=None):
+        """One line for each finished town that may be compared: its arm, its pair (`seed`), and one measure or all."""
+        return [dict(town=t["town"], arm=t["arm"], seed=t["seed"], unverified=t["unverified"], humans=t["humans"], **({"value": t["measures"].get(measure)} if measure else t["measures"])) for t in self.experiment(name)["towns"] if t["done"] and t["measures"]]
+
+    def log(self, town, folder=".", kind="jsonl"):
+        """Save a town's whole log. kind: jsonl, db (SQLite) or eval (Inspect and Inspect Scout)."""
+        to = pathlib.Path(folder) / f"{pathlib.Path(town).name}.{kind}"
+        with self.open("GET", f"/api/town/{quote(town)}/download.{quote(kind)}") as r, open(to, "wb") as f:
+            while part := r.read(1 << 20):
+                f.write(part)
+        return to
+
+    def read(self, address):
+        """Any page as text, by its address: /experiments/NAME, /findings/ID, /ideas/ID, /t/TOWN, /t/TOWN/turn/N."""
+        r = urllib.request.Request(self.site + address, headers={"Accept": "text/markdown", **({"Authorization": "Bearer " + self.key} if self.key else {})})
+        with urllib.request.build_opener(Stay).open(r, timeout=self.timeout) as f:
+            return f.read().decode()
+
+    def sql(self, town, sql=None):
+        """One SELECT on a town's whole log: dict(columns, rows, more). Without sql, its tables."""
+        return self.get(f"town/{quote(town)}/sql", sql=sql)
+
+    # ---------- for somebody else to look through ----------
+    def propose(self, question, why, differ, **more):
+        """Set up an experiment for a person. Returns the address where they look it through and start it. Needs no key."""
+        return self.post("proposals", question=question, why=why, differ=[list(d) for d in differ], **more)["open"]
+
+    def check(self, finding, verdict, text, by=None):
+        """Post what a check of a finding came to: holds, unclear or fails. Needs a key that may post, and is marked as written by an AI agent."""
+        return self.post("comments", place="finding/" + finding, verdict=verdict, text=text, by=by)
+
+    # ---------- start ----------
+    def start(self, question, prediction, agents, differ, rounds=20, pairs=1, usd=0, access="public", options=None, main=None, planned=None):
+        """A new experiment. agents: [dict(model=, count=, effort=)]. differ: [(setting, value)], one for each other kind of town; the setting `agents` takes other
+        agents, `voice` a message: dict(round=, text=). options: the switches of the town. main, planned: what decides it, and after how many pairs."""
+        return self.post("experiments", question=question, prediction=prediction, agents=agents, differ=[list(d) for d in differ], rounds=rounds, pairs=pairs, usd=usd, access=access, options=options or {}, main=main, planned=planned)
+
+    def possible(self, agents, rounds=20, options=None):
+        """What may differ, with its values, and what one such town costs."""
+        return self.post("experiments/draft", agents=agents, rounds=rounds, options=options or {})
+
+    def repeat(self, name, arm, pairs=1, usd=0, access="public"):
+        return self.post(f"experiments/{quote(name)}/repeat", arm=arm, pairs=pairs, usd=usd, access=access)
+
+    def what_if(self, town, change, prediction=None, each=6, rounds=5, usd=0, access=None):
+        """change: dict(post=NUMBER) takes a post away, dict(message=TEXT, round=N) sends one. Without a prediction it only says what it would cost."""
+        return self.post(f"towns/{quote(town)}/whatif", change=change, prediction=prediction, each=each, rounds=rounds, usd=usd, access=access, make=bool(prediction))
+
+    def cite(self, name):
+        """A fixed copy of the results. Returns its address."""
+        return f"{self.site}/cited/" + self.post(f"experiments/{quote(name)}/cite")["id"]
+
+    def wait(self, name, every=60, most=7 * 86400):
+        """Until every town of the experiment has finished or stopped. Returns the experiment."""
+        end = time.monotonic() + most
+        while True:
+            x = self.experiment(name)
+            if all(t["done"] or t["state"] not in ("running", "waiting") for t in x["towns"]) or time.monotonic() > end:
+                return x
+            time.sleep(every)
+
+
+class Stay(urllib.request.HTTPRedirectHandler):
+    def redirect_request(self, *a):                     # a key goes to the site it is for and nowhere else
+        return None
+
+
+def quote(s):
+    return urllib.parse.quote(str(s), safe="")
