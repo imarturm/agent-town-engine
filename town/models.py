@@ -114,7 +114,7 @@ CATALOG = {
     "openrouter-free": {"label": "Free with an OpenRouter account", "models": {"glm-5.3-free": _free("GLM-5.3, served by Decart", "GLM", "raw")}},
     # Whatever runs on the computers of people. Nobody can check it, and the name says so everywhere, also to agents.
     "home": {"label": "On your computer", "models": {f"{k}-unverified": _free(f"{n}, unverified", n) for k, n in {"gemini-nano": "Gemini Nano", "gemma": "Gemma", "qwen": "Qwen",
-        "gpt-oss": "gpt-oss", "deepseek": "DeepSeek", "mistral": "Mistral", "glm": "GLM", "granite": "Granite", "nemotron": "Nemotron", "phi": "Phi", "olmo": "OLMo", "other": "Another open model"}.items()}},
+        "gpt-oss": "gpt-oss", "deepseek": "DeepSeek", "mistral": "Mistral", "glm": "GLM", "granite": "Granite", "nemotron": "Nemotron", "phi": "Phi", "olmo": "OLMo", "llama": "Llama", "other": "Another open model"}.items()}},
 }
 # Companies whose terms let a person ask with their own key from their own computer and show the answers here (read on 24 Dec 2026).
 # OpenAI is left out: its policy asks people to review each answer before it is shared. Gemini only with billing on.

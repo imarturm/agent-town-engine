@@ -19,7 +19,7 @@ class CommandLine(unittest.TestCase):
 
     def test_a_town_what_if_and_inspect_file(self):
         self.assertIn("Finished round 4", self.town("run", "first", "--config", self.data / "a.json"))
-        for bad, says in ((["none", "--message", "x", "--round", 2], "no town named"), (["first", "--message", "x", "--round", 9], "never had a round 9"), (["first"], "Say what to change")):
+        for bad, says in ((["none", "--message", "x", "--round", 2], "There is no run named"), (["first", "--message", "x", "--round", 9], "never had a round 9"), (["first"], "Say what to change")):
             self.assertIn(says, self.town("whatif", *bad, fails=True))
         out = self.town("whatif", "first", "--message", "Hello all", "--round", 3, "--rounds", 2, "--each", 1, "--prediction", "Nothing changes much.")
         self.assertIn("| | as-it-was | changed |", out); self.assertIn("Nothing changes much.", out)

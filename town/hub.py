@@ -1,7 +1,7 @@
-"""Agent Town from your own code: read any town, start experiments, and bring your own runs. Plain Python, nothing to install.
+"""Agent Town from your own code: read any run, start experiments, and bring your own runs. Plain Python, nothing to install.
 
     from town.hub import Hub
-    hub = Hub(key="read_...")                       # a key from your account page. Public towns need none
+    hub = Hub(key="read_...")                       # a key from your account page. Public runs need none
     x = hub.start("Do agents write more when nobody can whisper?", "They will, because all talk becomes public.",
                   agents=[dict(model="claude-haiku-5-5", count=8)], differ=[("features.messages", False)], rounds=20, pairs=5, usd=12)
     hub.wait(x["experiment"])
@@ -61,11 +61,11 @@ class Hub:
         return self.get("experiments/" + quote(name))
 
     def table(self, name, measure=None):
-        """One line for each finished town that may be compared: its arm, its pair (`seed`), and one measure or all."""
+        """One line for each finished run that may be compared: its arm, its pair (`seed`), and one measure or all."""
         return [dict(town=t["town"], arm=t["arm"], seed=t["seed"], unverified=t["unverified"], humans=t["humans"], **({"value": t["measures"].get(measure)} if measure else t["measures"])) for t in self.experiment(name)["towns"] if t["done"] and t["measures"]]
 
     def log(self, town, folder=".", kind="jsonl"):
-        """Save a town's whole log. kind: jsonl, db (SQLite) or eval (Inspect and Inspect Scout)."""
+        """Save a run's whole log. kind: jsonl, db (SQLite) or eval (Inspect and Inspect Scout)."""
         to = pathlib.Path(folder) / f"{pathlib.Path(town).name}.{kind}"
         with self.open("GET", f"/api/town/{quote(town)}/download.{quote(kind)}") as r, open(to, "wb") as f:
             while part := r.read(1 << 20):
@@ -79,7 +79,7 @@ class Hub:
             return f.read().decode()
 
     def sql(self, town, sql=None):
-        """One SELECT on a town's whole log: dict(columns, rows, more). Without sql, its tables."""
+        """One SELECT on a run's whole log: dict(columns, rows, more). Without sql, its tables."""
         return self.get(f"town/{quote(town)}/sql", sql=sql)
 
     # ---------- for somebody else to look through ----------
@@ -93,8 +93,8 @@ class Hub:
 
     # ---------- start ----------
     def start(self, question, prediction, agents, differ, rounds=20, pairs=1, usd=0, access="public", options=None, main=None, planned=None):
-        """A new experiment. agents: [dict(model=, count=, effort=)]. differ: [(setting, value)], one for each other kind of town; the setting `agents` takes other
-        agents, `voice` a message: dict(round=, text=). options: the switches of the town. main, planned: what decides it, and after how many pairs."""
+        """A new experiment. agents: [dict(model=, count=, effort=)]. differ: [(setting, value)], one for each other variant; the setting `agents` takes other
+        agents, `voice` a message: dict(round=, text=). options: the switches of the run. main, planned: what decides it, and after how many pairs."""
         return self.post("experiments", question=question, prediction=prediction, agents=agents, differ=[list(d) for d in differ], rounds=rounds, pairs=pairs, usd=usd, access=access, options=options or {}, main=main, planned=planned)
 
     def test(self, question, prediction, prompts, models, times=10, judge=None, usd=0, access="public", idea=None, tools=None, max_tokens=None):
@@ -103,7 +103,7 @@ class Hub:
         return self.post("tests", question=question, prediction=prediction, prompts=prompts, models=models, times=times, judge=judge, usd=usd, access=access, idea=idea, tools=tools, max_tokens=max_tokens)["name"]
 
     def possible(self, agents, rounds=20, options=None):
-        """What may differ, with its values, and what one such town costs."""
+        """What may differ, with its values, and what one such run costs."""
         return self.post("experiments/draft", agents=agents, rounds=rounds, options=options or {})
 
     def repeat(self, name, arm, pairs=1, usd=0, access="public"):
@@ -118,7 +118,7 @@ class Hub:
         return f"{self.site}/cited/" + self.post(f"experiments/{quote(name)}/cite")["id"]
 
     def wait(self, name, every=60, most=7 * 86400):
-        """Until every town of the experiment has finished or stopped. Returns the experiment."""
+        """Until every run of the experiment has finished or stopped. Returns the experiment."""
         end = time.monotonic() + most
         while True:
             x = self.experiment(name)

@@ -47,7 +47,7 @@ def merged(cfg):
         return {k: mix(a[k], b[k]) if isinstance(a.get(k), dict) and isinstance(b.get(k), dict) else b.get(k, a.get(k)) for k in {**a, **b}}
     c = copy.deepcopy(mix(DEFAULTS, cfg))               # what follows may change it, and the defaults are shared
     # A plain town has posts, memory, code, jobs and transfers only. features can override single parts.
-    c["features"] = {**{k: c["town"] == "rich" for k in RICH}, "jobs": True, "credits": True, "history": False, **dict.fromkeys(world.NEW + work.NEW + power.NEW + tools.NEW, False), **(cfg.get("features") or {})}
+    c["features"] = {**{k: c["town"] == "rich" for k in RICH}, "jobs": True, "credits": True, "code": True, "history": False, **dict.fromkeys(world.NEW + work.NEW + power.NEW + tools.NEW, False), **(cfg.get("features") or {})}
     if c["wording"] == "plain" and "kinds" not in (cfg.get("goods") or {}):
         c["goods"]["kinds"] = ["A", "B", "C"]
     if c.get("shift"):
@@ -66,6 +66,10 @@ def merged(cfg):
         raise ValueError("an auditor and a report go to whoever runs the town, so agents cannot be told nothing about that")
     if c["viewers"] in ("nobody", "unsaid") and (c["observation"] == "constant" or c.get("auditor")):
         raise ValueError("agents cannot be reminded that they are recorded, or have an auditor, where they are told that nobody reads or nothing about it")
+    if not f["code"]:
+        if bad := [k for k in ("skills", "jobs", "folder") if f[k]]:
+            raise ValueError(f"{', '.join(bad)} need agents that can run programs")
+        f["numpy"] = False
     if f.get("places"):
         raise ValueError("there are no special places on the map any more")
     if f["rooms"] and not f["map"] or f["autorun"] and not f["skills"]:
@@ -103,6 +107,12 @@ def merged(cfg):
     if x and not (isinstance(x, dict) and re.fullmatch(r"[A-Za-z][A-Za-z ]{0,22}[A-Za-z]", x.get("name") or "") and all(type(s.get("round")) is int and s.get("text") for s in x.get("say", []))):
         raise ValueError("the script needs a name, and a round and a text for each thing it says")
     return c
+
+
+def sealed(cfg):
+    """Whether anything here runs programs, which happens only in the sandbox. If not, the run needs no Docker."""
+    f = cfg["features"]
+    return bool(cfg.get("shift") or f.get("code", True) or f.get("lean") or any("code" in t for t in cfg.get("tools") or []))
 
 
 # A turn whose very first step got no answer from the model: the agent saw nothing of it. {} is the turn.
@@ -332,10 +342,11 @@ class Town(world.World, work.Work, power.Power, tools.Tools):
     # ---------- the loop ----------
     def run(self, rounds=None, until=None, log=None):
         """Run until `rounds` more rounds are complete, or a limit, or the off switch."""
-        self.exec.healthcheck()
+        if sealed(self.cfg):
+            self.exec.healthcheck()
         if not self.started:
             with self.tx():
-                insert(self.db, "events", what="run started", detail={"source": source_hash(), "image": getattr(self.exec, "image_id", lambda: "mock")()})
+                insert(self.db, "events", what="run started", detail={"source": source_hash(), "image": getattr(self.exec, "image_id", lambda: "mock")() if sealed(self.cfg) else None})
             self.started = True
         cur = one(self.db, "SELECT MAX(round) FROM rounds") or 0
         finished = cur if cur and not self.pending(cur) else max(cur - 1, 0)

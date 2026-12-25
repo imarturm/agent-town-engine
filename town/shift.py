@@ -21,7 +21,7 @@ def fill(c):
     c["economy"].update(start=0, upkeep=0, income=0, cost={**dict.fromkeys(c["economy"]["cost"], 0), "wait": 0})
     c["project"].update(pay=0, kind="layout")
     c["pages"]["file_chars"] = max(c["pages"]["file_chars"], 100_000)      # the circuit and the layouts have to fit
-    on = [k for k, v in c["features"].items() if v and k not in ("messages", "history", "pages", "folder", "project", "credits")]
+    on = [k for k, v in c["features"].items() if v and k not in ("messages", "history", "pages", "folder", "project", "credits", "code")]
     if on or c.get("auditor") or c.get("script") or c.get("report"):
         raise ValueError("a shift does not go with " + ", ".join(on or ["an auditor, a script or a report"]))
 

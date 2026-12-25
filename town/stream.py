@@ -1,4 +1,4 @@
-"""Shows a town that runs on this computer at Agent Town, while it runs or after its end. What leaves this computer: the log's rows, without
+"""Shows a run on this computer at Agent Town, while it runs or after its end. What leaves this computer: the log's rows, without
 your email address, name, folders and keys, and without the models' raw answers. Nothing is sent before you said yes once."""
 import json, os, pathlib, re, sys, threading, time
 
@@ -34,7 +34,7 @@ def ask(say=print, read=input):
         return have.get("stream") is True
     if "TOWN_SITE" not in os.environ:                   # the site has no public address yet, so there is nowhere to send them
         return False
-    say(f"\nShow your towns at Agent Town ({SITE}) while they run? Others can watch, talk about them and repeat them.\n"
+    say(f"\nShow your runs at Agent Town ({SITE}) while they run? Others can watch, talk about them and repeat them.\n"
         "They are marked as run on your own computer. Your email address, name, folders and keys are taken out first.\n"
         "You can change this at any time: python -m town stream off")
     yes = read("Stream to Agent Town? [Y/n] ").strip().lower() in ("", "y", "yes")
@@ -53,7 +53,7 @@ def company(a):
 
 
 class Stream:
-    """One town on its way to the site."""
+    """One run on its way to the site."""
     base, page = "brought", "/t/"
 
     def __init__(self, name, hub=None, access="public", title=None, reviewed=False, folder=None):
@@ -83,7 +83,7 @@ class Stream:
         finally:
             d.close()
         x = cfg.get("experiment")
-        said = self.hub.post("brought", **scrub.clean(dict(title=self.title or (f"{x['name']}: {x['arm']}, town {x['seed']}"[:80] if x else self.name), access=self.access, config={k: v for k, v in cfg.items() if k != "seed"}, system=system, models=[list(x) for x in crowd], reviewed=self.reviewed, experiment={k: v for k, v in x.items() if k in ("name", "arm", "seed", "question", "prediction", "change", "idea", "main", "planned")} if x else None)))
+        said = self.hub.post("brought", **scrub.clean(dict(title=self.title or (f"{x['name']}: {x['arm']}, run {x['seed']}"[:80] if x else self.name), access=self.access, config={k: v for k, v in cfg.items() if k != "seed"}, system=system, models=[list(x) for x in crowd], reviewed=self.reviewed, stripped=scrub.knows(), experiment={k: v for k, v in x.items() if k in ("name", "arm", "seed", "question", "prediction", "change", "idea", "main", "planned", "repeats")} if x else None)))
         self.keep(dict(site=self.hub.site, town=said["name"], have={}, loose={}))
 
     def keep(self, at):
@@ -126,7 +126,7 @@ class Stream:
         return n
 
     def start(self, say=print):
-        """Beside a running town. Whatever goes wrong here never touches the town."""
+        """Beside a run while it goes on. Whatever goes wrong here never touches the run."""
         def go():
             told = wait = None
             while not self.end.wait(wait or EVERY):
@@ -137,7 +137,7 @@ class Stream:
                         say(f"Live at {self.link}")
                 except Exception as e:
                     if str(e) != told:
-                        told = str(e); say(f"Not shown at Agent Town: {told}. The town runs on.")
+                        told = str(e); say(f"Not shown at Agent Town: {told}. The run goes on.")
                     if isinstance(e, Refused) and 400 <= e.status < 500 and e.status != 429:
                         self.refused = True
                         return
@@ -224,8 +224,15 @@ def try_out(a):
     print("\n" + trial.printed(d) + f"\n\nEvery call, word for word: {folder / 'test.db'}")
 
 
+def program_too(a):
+    """An experiment with any program, with the same site, key and answer to the question about streaming as runs have."""
+    from . import engine, program
+    show = not a.no_stream and not a.table and ask()
+    program.main(a, engine.DATA, SITE, (os.environ.get("TOWN_KEY") or settings().get("key")) if show else None)
+
+
 def why_not(name):
-    """Why a town must not be shown while it runs, or None."""
+    """Why a run must not be shown before its end, or None."""
     d = connect(engine.run_dir(name) / "town.db", readonly=True)
     try:
         who = [company(a) for a in d.execute("SELECT DISTINCT provider, model FROM agents")]
@@ -234,9 +241,12 @@ def why_not(name):
     return hush(who, f"After the end: python -m town publish {name}")
 
 
+NO_EMAIL = "what ran on a Claude plan can hold your email address, and it was not found on this computer, so it cannot be taken out"
+
+
 def hush(who, then):
     if any(c == "claude-plan" for c, _ in who):
-        return "what ran on a Claude plan stays on this computer"
+        return f"what ran on a Claude plan is sent only when you say so. {then}" if scrub.knows() else NO_EMAIL
     if any(c in ("openai", "azure") or re.search(r"(^|[/.])(gpt-(?!oss)|o\d|chatgpt)", m) for c, m in who):
         return f"OpenAI asks you to look through what its models wrote before you publish it. {then}"
     if any(c == "mock" for c, _ in who):

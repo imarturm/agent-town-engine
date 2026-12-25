@@ -1,7 +1,7 @@
-"""python -m town <command>: towns on your own computer. This is the whole command line of the open engine."""
+"""python -m town <command>: agent runs on your own computer. This is the whole command line of the open engine."""
 import argparse, hashlib, json, os, re, shutil, sys, time, urllib.parse
 
-from . import engine, models, providers, remote, sandbox, stream
+from . import engine, models, program, providers, remote, sandbox, stream
 from .db import connect, export, insert
 from .engine import Stopped, open_town, run_dir
 
@@ -149,7 +149,7 @@ def what_if(a):
                 shutil.rmtree(run_dir(n), ignore_errors=True)
             raise
         file.parent.mkdir(parents=True, exist_ok=True); file.write_text(json.dumps(spec, indent=2))
-    print(f"{spec['question']}\n{2 * a.each} towns go on from the start of round {plan['round']} to the end of round {plan['last']}, about {2 * a.each * plan['calls']} model calls in all."
+    print(f"{spec['question']}\n{2 * a.each} runs go on from the start of round {plan['round']} to the end of round {plan['last']}, about {2 * a.each * plan['calls']} model calls in all."
           + (f"\n{plan['met']} of {len(plan['agents'])} agents had already met the post in its own round, and remember it on both sides." if plan["met"] else ""), flush=True)
     experiment.start(spec, a.at_once); print(experiment.table(spec))
 
@@ -158,22 +158,23 @@ def main():
     ap = argparse.ArgumentParser(prog="python -m town")
     sub = ap.add_subparsers(dest="cmd", required=True)
     sub.add_parser("build-sandbox", help="build the sealed box that agents' programs run in (needs Docker)").add_argument("--lean", action="store_true", help="also the one that checks proofs, about 3.5 GB")
-    p = sub.add_parser("run", help="start a town from a settings file, or go on with one")
+    p = sub.add_parser("run", help="start an agent run from a settings file, or go on with one")
     p.add_argument("name"); p.add_argument("--config"); p.add_argument("--rounds", type=int)
     p.add_argument("--private", action="store_true", help="stream it so that only you can open it"); p.add_argument("--no-stream", action="store_true", help="send nothing this time"); p.add_argument("--wait", action="store_true", help="when a limit is reached, wait and go on by itself")
-    for c, h in (("stop", "stop a town between two calls"), ("resume", "let it go on (then use run)")):
+    for c, h in (("stop", "stop a run between two calls"), ("resume", "let it go on (then use run)")):
         sub.add_parser(c, help=h).add_argument("name")
     p = sub.add_parser("export", help="write its log as JSONL files"); p.add_argument("name"); p.add_argument("--inspect", action="store_true", help="as one .eval file, for Inspect and Inspect Scout")
-    p = sub.add_parser("whatif", help="take a town back to a round, change one thing, and run it on several times with and without the change"); p.add_argument("name")
+    p = sub.add_parser("whatif", help="take a run back to a round, change one thing, and let it go on several times with and without the change"); p.add_argument("name")
     p.add_argument("--without-post", type=int, metavar="POST", help="the change: this post had never been there"); p.add_argument("--message", help="the change: everyone gets this message from the human, in --round"); p.add_argument("--round", type=int)
     p.add_argument("--rounds", type=int, default=5, help="how far to run on"); p.add_argument("--each", type=int, default=6, help="how many futures on each side"); p.add_argument("--prediction", help="what you expect, written down before anything runs")
     p.add_argument("--usd", type=float, default=0, help="the most that all of it together may cost, for models that cost money"); p.add_argument("--at-once", type=int, default=2)
     p = sub.add_parser("say", help="write to the agents"); p.add_argument("name"); p.add_argument("text"); p.add_argument("--to", type=int)
-    p = sub.add_parser("experiment", help="run every arm of an experiment file as towns side by side, and compare them"); p.add_argument("file"); p.add_argument("--at-once", type=int, default=2); p.add_argument("--table", action="store_true", help="only print the comparison so far")
+    p = sub.add_parser("experiment", help="play every arm of an experiment file as agent runs side by side, and compare them"); p.add_argument("file"); p.add_argument("--at-once", type=int, default=2); p.add_argument("--table", action="store_true", help="only print the comparison so far")
     p = sub.add_parser("test", help="put the same prompts to single models many times and count what comes out"); p.add_argument("file"); p.add_argument("--at-once", type=int, default=2)
     p.add_argument("--private", action="store_true", help="only you can open it at Agent Town"); p.add_argument("--no-stream", action="store_true", help="send nothing"); p.add_argument("--reviewed", action="store_true", help="you have looked through what OpenAI's models wrote")
-    p = sub.add_parser("publish", help="show a town at Agent Town after its end"); p.add_argument("name"); p.add_argument("--title"); p.add_argument("--private", action="store_true")
-    p = sub.add_parser("stream", help="whether your towns are shown at Agent Town while they run"); p.add_argument("to", choices=("on", "off", "show"), nargs="?", default="show")
+    program.options(sub.add_parser("program", help="run any program of yours once for each variant and seed, such as a training run, and compare the numbers it prints"))
+    p = sub.add_parser("publish", help="show a run at Agent Town after its end"); p.add_argument("name"); p.add_argument("--title"); p.add_argument("--private", action="store_true")
+    p = sub.add_parser("stream", help="whether your runs are shown at Agent Town while they run"); p.add_argument("to", choices=("on", "off", "show"), nargs="?", default="show")
     a = ap.parse_args()
 
     if a.cmd == "build-sandbox":
@@ -189,6 +190,8 @@ def main():
         return print(f"Streaming is {'on' if have.get('stream') else 'off'}" + ("" if have.get("key") or os.environ.get("TOWN_KEY") or not have.get("stream") else f". It needs a key from {stream.SITE}/account: set TOWN_KEY"))
     if a.cmd == "test":
         return stream.try_out(a)
+    if a.cmd == "program":
+        return stream.program_too(a)
     if a.cmd == "experiment":
         from . import experiment
         spec = json.load(open(a.file))
@@ -230,7 +233,7 @@ def main():
                 live.stop(over)
         return
     if not (d / "town.db").exists():
-        sys.exit(f"There is no town named {a.name}")
+        sys.exit(f"There is no run named {a.name}")
     if a.cmd == "whatif":
         return what_if(a)
     if a.cmd == "stop":
@@ -250,6 +253,8 @@ def main():
             print("OpenAI's rules ask you to look through what its models wrote before you publish it.\nThe whole log as text: python -m town export " + a.name)
             reviewed = input("I have looked through it. Type yes: ").strip().lower() == "yes"
             why = None if reviewed else "nothing was sent"
+        elif why and "Claude plan" in why and why != stream.NO_EMAIL:      # its prompts named the owner, and every row is cleaned of that before it leaves
+            print("Your email address, name, folders and keys are taken out of everything that is sent."); why = None
         if why:
             sys.exit(why[0].upper() + why[1:])
         s = stream.Stream(a.name, access="private" if a.private else "public", title=a.title, reviewed=reviewed)

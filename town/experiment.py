@@ -20,7 +20,7 @@ def configs(spec):
     for seed in spec["seeds"]:                      # seed by seed, so that the arms can be compared early on
         for arm, change in spec["arms"].items():
             c = {**spec["base"], **change, "seed": spec.get("world", seed), "max_rounds": spec["rounds"],
-                 "experiment": {"name": spec["name"], "arm": arm, "seed": seed, "question": spec["question"], "prediction": spec["prediction"], "change": change, **{k: spec[k] for k in ("idea", "main", "planned") if spec.get(k)}}}
+                 "experiment": {"name": spec["name"], "arm": arm, "seed": seed, "question": spec["question"], "prediction": spec["prediction"], "change": change, **{k: spec[k] for k in ("idea", "main", "planned", "repeats") if spec.get(k)}}}
             merged(c)
             out[called(spec["name"], arm, seed)] = c
     return out
