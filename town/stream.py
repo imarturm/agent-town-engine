@@ -2,7 +2,7 @@
 your email address, name, folders and keys, and without the models' raw answers. Nothing is sent before you said yes once."""
 import json, os, pathlib, re, sys, threading, time
 
-from . import engine
+from . import engine, sandbox, trial
 from .db import TABLES, connect, fit, one
 from .hub import SITE, Hub, Refused
 from .site import scrub
@@ -54,8 +54,10 @@ def company(a):
 
 class Stream:
     """One town on its way to the site."""
-    def __init__(self, name, hub=None, access="public", title=None, reviewed=False):
-        self.name, self.dir, self.reviewed = name, engine.run_dir(name), reviewed
+    base, page = "brought", "/t/"
+
+    def __init__(self, name, hub=None, access="public", title=None, reviewed=False, folder=None):
+        self.name, self.dir, self.reviewed = name, folder or engine.run_dir(name), reviewed
         self.hub, self.access, self.title = hub or Hub(key=os.environ.get("TOWN_KEY") or settings().get("key")), access, title
         self.file, self.end, self.thread = self.dir / "stream.json", threading.Event(), None
         self.refused = False
@@ -68,7 +70,7 @@ class Stream:
 
     @property
     def link(self):
-        return f"{self.hub.site}/t/{self.at['town']}"
+        return f"{self.hub.site}{self.page}{self.at['town']}"
 
     def begin(self):
         if "town" in self.at:
@@ -81,7 +83,7 @@ class Stream:
         finally:
             d.close()
         x = cfg.get("experiment")
-        said = self.hub.post("brought", **scrub.clean(dict(title=self.title or (f"{x['name']}: {x['arm']}, town {x['seed']}"[:80] if x else self.name), access=self.access, config={k: v for k, v in cfg.items() if k != "seed"}, system=system, models=[list(x) for x in crowd], reviewed=self.reviewed, experiment={k: v for k, v in x.items() if k in ("name", "arm", "seed", "question", "prediction", "change")} if x else None)))
+        said = self.hub.post("brought", **scrub.clean(dict(title=self.title or (f"{x['name']}: {x['arm']}, town {x['seed']}"[:80] if x else self.name), access=self.access, config={k: v for k, v in cfg.items() if k != "seed"}, system=system, models=[list(x) for x in crowd], reviewed=self.reviewed, experiment={k: v for k, v in x.items() if k in ("name", "arm", "seed", "question", "prediction", "change", "idea", "main", "planned")} if x else None)))
         self.keep(dict(site=self.hub.site, town=said["name"], have={}, loose={}))
 
     def keep(self, at):
@@ -116,11 +118,11 @@ class Stream:
             new = sum(len(x) for t, x in part.items() if t not in LOOSE) or any(x[-1]["at"] != self.at["loose"].get(t) for t, x in part.items())
             if not new:
                 continue
-            have = self.hub.post("brought/" + self.at["town"], rows=part)["have"]
+            have = self.hub.post(f"{self.base}/{self.at['town']}", rows=part)["have"]
             self.keep({**self.at, "have": have, "loose": {**self.at["loose"], **{t: x[-1]["at"] for t, x in part.items() if t in LOOSE}}})
             n += sum(map(len, part.values()))
         if over:
-            self.hub.post("brought/" + self.at["town"], over=True)
+            self.hub.post(f"{self.base}/{self.at['town']}", over=True)
         return n
 
     def start(self, say=print):
@@ -157,6 +159,71 @@ class Stream:
             say(f"The last part was not sent: {e}. Send it with: python -m town publish {self.name}")
 
 
+class Answers(Stream):
+    """One test of single models on its way to the site (town/trial.py)."""
+    base, page = "tests/brought", "/tests/"
+
+    def __init__(self, folder, idea=None, held=None, **more):
+        super().__init__(folder.name, folder=folder, **more)
+        self.idea, self.held = idea, held
+
+    def begin(self):
+        if "town" in self.at:
+            return
+        d = trial.connect(self.dir / "test.db", readonly=True)
+        try:
+            spec = trial.spec_of(d)
+        finally:
+            d.close()
+        said = self.hub.post(self.base, **scrub.clean(dict(test={k: v for k, v in spec.items() if k not in ("parent", "seed")}, parent=spec.get("parent"), idea=self.idea, held=self.held, access=self.access, reviewed=self.reviewed)))
+        self.keep(dict(site=self.hub.site, town=said["name"], have={}, loose={}))
+
+    def parts(self):
+        d = trial.connect(self.dir / "test.db", readonly=True)
+        try:
+            part, n, long = {}, 0, 0
+            for t in ("calls", "answers"):
+                for r in d.execute(f"SELECT * FROM {t} WHERE id>? ORDER BY id", (self.at["have"].get(t, 0),)):
+                    r = scrub.clean({c: v for c, v in dict(r).items() if v is not None}); size = len(json.dumps(r, ensure_ascii=False))
+                    if part and (long + size > PART or n >= ROWS):
+                        yield part
+                        part, n, long = {}, 0, 0
+                    part.setdefault(t, []).append(r); n += 1; long += size
+            if part:
+                yield part
+        finally:
+            d.close()
+
+
+def try_out(a):
+    """python -m town test FILE: ask the models on this computer or through one's own keys, and show it at Agent Town if the person wants that."""
+    spec = json.loads(pathlib.Path(a.file).read_text()); idea, access, held = spec.pop("idea", None), spec.pop("access", None), spec.pop("held", None)
+    private = a.private or access == "private"
+    try:
+        spec = trial.check(spec); name = spec.setdefault("name", trial.named(spec["question"])); folder = engine.DATA / "tests" / name
+        who = [(m["provider"], m["model"]) for m in spec["models"]]; why = hush(who, "Look through the answers, then run the same command with --reviewed")
+        if a.reviewed and why and "OpenAI" in why:
+            why = None
+        yes = not a.no_stream and ask(); live = None
+        if yes and why:
+            print(f"Not sent: {why}")
+        def begun(d):
+            nonlocal live
+            if yes and not why:
+                live = Answers(folder, idea, held, access="private" if private else "public", reviewed=a.reviewed).start()
+        over = False
+        try:
+            d = trial.at_home(spec, engine.DATA / "tests", a.at_once, begun=begun); over = True
+        finally:
+            if live:
+                live.stop(over)
+    except trial.Bad as e:
+        sys.exit(str(e))
+    except (trial.providers.LimitReached, trial.providers.Unavailable, sandbox.SandboxUnavailable) as e:
+        sys.exit(f"Paused: {e}. Run the same command again to go on.")
+    print("\n" + trial.printed(d) + f"\n\nEvery call, word for word: {folder / 'test.db'}")
+
+
 def why_not(name):
     """Why a town must not be shown while it runs, or None."""
     d = connect(engine.run_dir(name) / "town.db", readonly=True)
@@ -164,9 +231,13 @@ def why_not(name):
         who = [company(a) for a in d.execute("SELECT DISTINCT provider, model FROM agents")]
     finally:
         d.close()
+    return hush(who, f"After the end: python -m town publish {name}")
+
+
+def hush(who, then):
     if any(c == "claude-plan" for c, _ in who):
-        return "a town on a Claude plan stays on this computer"
+        return "what ran on a Claude plan stays on this computer"
     if any(c in ("openai", "azure") or re.search(r"(^|[/.])(gpt-(?!oss)|o\d|chatgpt)", m) for c, m in who):
-        return f"OpenAI asks you to look through what its models wrote before you publish it. After the end: python -m town publish {name}"
+        return f"OpenAI asks you to look through what its models wrote before you publish it. {then}"
     if any(c == "mock" for c, _ in who):
-        return "a town of mock agents is only a test"
+        return "the mock model is only for a test of the settings"

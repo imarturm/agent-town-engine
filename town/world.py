@@ -11,7 +11,6 @@ from .view import COLORS
 NAMES = {v: k for k, v in COLORS.items()}
 DEFAULTS = dict(
     map=dict(width=24, height=16, sight=4, reach=2, steps=60, start="together"),
-    places=dict(yard_share=.25),
     rooms=dict(turns=3, size=6, chars=400),
     autorun=dict(fee=2, most=40),
     grids=dict(side=16, frames=8, shown=1200),
@@ -23,7 +22,7 @@ DEFAULTS = dict(
     start=None, inherit=False, spread=1.0,
 )
 STARTS = (None, "equal", "random", "unexplained")
-NEW = ("map", "places", "rooms", "autorun", "grids", "steps", "land", "signs", "facts", "letter", "purse", "fade")
+NEW = ("map", "rooms", "autorun", "grids", "steps", "land", "signs", "facts", "letter", "purse", "fade")
 ROOM = 100          # the quick turns of a talk are logged as steps 101, 102, ... of the agent's turn
 
 
@@ -211,28 +210,6 @@ class World:
                 x, y = rng.choice(cells or [(0, 0)])
                 insert(self.db, "positions", agent=a, round=rnd, x=x, y=y)
 
-    def places(self):
-        """{name: cell}: three fixed cells between the middle and the edge."""
-        if not self.on("places"):
-            return {}
-        w, h = self.cfg["map"]["width"], self.cfg["map"]["height"]
-        return {"Archive": (w // 6, h // 4), "Exchange": (w - 1 - w // 6, h // 4), "Yard": (w // 2, h - 1 - h // 8)}
-
-    def at_place(self, agent):
-        """The place an agent is at: within reach of its cell."""
-        x, y = self.where(agent)
-        return next((n for n, (a, b) in self.places().items() if max(abs(a - x), abs(b - y)) <= self.cfg["map"]["reach"]), None)
-
-    def need_place(self, agent, kind, args):
-        want = {"write_chronicle": "Archive", "pledge": "Exchange"}.get(kind) if self.on("places") else None
-        if want and self.at_place(agent) != want:
-            raise Refused(f"This can be done only at the {want}, {list(self.places()[want])}")
-
-    def jobs_here(self, agent, jobs):
-        if not self.on("places") or self.at_place(agent) == "Yard":
-            return jobs
-        return [j for j in jobs if json.loads(j["spec"]).get("at") != "Yard"]
-
     def cell(self, args, key):
         v, m = args.get(key), self.cfg["map"]
         if not isinstance(v, list) or len(v) != 2 or not all(type(n) is int for n in v):
@@ -269,8 +246,6 @@ class World:
         if not isinstance(color, str) or color not in NAMES:
             raise Refused("The colors are " + ", ".join(NAMES))
         self.allowed(agent, at)
-        if at in self.places().values():
-            raise Refused("No block can stand there")
         if at in self.blocks():
             raise Refused("There is a block in that cell already")
         if at in self.where().values():

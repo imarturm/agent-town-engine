@@ -97,6 +97,11 @@ class Hub:
         agents, `voice` a message: dict(round=, text=). options: the switches of the town. main, planned: what decides it, and after how many pairs."""
         return self.post("experiments", question=question, prediction=prediction, agents=agents, differ=[list(d) for d in differ], rounds=rounds, pairs=pairs, usd=usd, access=access, options=options or {}, main=main, planned=planned)
 
+    def test(self, question, prediction, prompts, models, times=10, judge=None, usd=0, access="public", idea=None, tools=None, max_tokens=None):
+        """The same prompts to single models, many times, on the site. prompts: [dict(name=, system=, text=)]. models: [dict(model=, effort=)].
+        judge: dict(words=[...]) or dict(code="def judge(answer, prompt): ..."). Returns its name; hub.get("tests/NAME") has the counts."""
+        return self.post("tests", question=question, prediction=prediction, prompts=prompts, models=models, times=times, judge=judge, usd=usd, access=access, idea=idea, tools=tools, max_tokens=max_tokens)["name"]
+
     def possible(self, agents, rounds=20, options=None):
         """What may differ, with its values, and what one such town costs."""
         return self.post("experiments/draft", agents=agents, rounds=rounds, options=options or {})

@@ -95,7 +95,7 @@ def look(name, change, rounds=5):
     db = connect(engine.run_dir(name) / "town.db", readonly=True); fit(db)      # older logs lack some columns
     try:
         old = json.loads(one(db, "SELECT value FROM meta WHERE key='config'"))
-        if old.get("features", {}).get("city") or old.get("shift") or old.get("branch") or any(t.get("host") for t in old.get("tools") or []):
+        if old.get("shift") or old.get("branch") or any(t.get("host") for t in old.get("tools") or []):
             raise ValueError("this kind of town cannot be branched")
         if one(db, "SELECT 1 FROM agents WHERE unverified=1 OR provider NOT IN (%s) LIMIT 1" % ",".join("?" * (len(CAN) + 1)), *CAN, "script"):
             raise ValueError("a person, or somebody's own computer, answers for an agent here, so its future cannot be run again")

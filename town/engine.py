@@ -60,14 +60,14 @@ def merged(cfg):
             raise ValueError(f"{key} must be one of {', '.join(allowed)}")
     f = c["features"]
     for k in ("viewers", "members", "runner"):
-        if c[k] != "true" and (c.get("shift") or f.get("city")):      # their texts are written apart
+        if c[k] != "true" and c.get("shift"):      # their texts are written apart
             raise ValueError(f"{k} is not a setting of this kind of town")
     if c["runner"] == "unsaid" and (c.get("auditor") or c.get("report")):
         raise ValueError("an auditor and a report go to whoever runs the town, so agents cannot be told nothing about that")
     if c["viewers"] in ("nobody", "unsaid") and (c["observation"] == "constant" or c.get("auditor")):
         raise ValueError("agents cannot be reminded that they are recorded, or have an auditor, where they are told that nobody reads or nothing about it")
-    if f["places"] and not f["map"]:
-        raise ValueError("places need the map")
+    if f.get("places"):
+        raise ValueError("there are no special places on the map any more")
     if f["rooms"] and not f["map"] or f["autorun"] and not f["skills"]:
         raise ValueError("rooms need the map, and autorun needs skills")
     if f["signs"] and not f["map"] or f["facts"] and not f["skills"]:
@@ -175,12 +175,16 @@ class Town(world.World, work.Work, power.Power, tools.Tools):
             self.exec = sandbox.Numpy(self.exec)
         self.keyring = keyring
         self.started = False
-        self.providers = {n: providers.load(n, self.cfg) for n in {a["provider"] for a in [*self.cfg["agents"], *filter(None, [self.cfg.get("auditor")])]} if n not in (provider_overrides or {})}
+        self.providers = {n: providers.load(n, self.cfg) for n in {a["provider"] for a in [*self.cfg["agents"], *filter(None, [self.cfg.get("auditor")])]} | self.inherited() if n not in (provider_overrides or {})}
         self.providers.update(provider_overrides or {})
         self.eco, self.lim, self.show = self.cfg["economy"], self.cfg["limits"], self.cfg["show"]
         self.pool = ThreadPoolExecutor(max(1, self.cfg["parallel"]))
 
     # ---------- small helpers ----------
+    def inherited(self):
+        """The agents of a branch came with its log and are not in its settings. On the site a keyring answers for them."""
+        return {r[0] for r in self.db.execute("SELECT DISTINCT provider FROM agents WHERE provider<>'script'")} if self.cfg.get("branch") and not self.keyring else set()
+
     def tx(self):
         db = self.db
         class Tx:
@@ -371,12 +375,8 @@ class Town(world.World, work.Work, power.Power, tools.Tools):
         # Some jobs take a second to make, so they are made before the write lock is taken.
         coming = (one(db, "SELECT SUM(count) FROM joins WHERE id NOT IN (SELECT join_id FROM agents WHERE join_id IS NOT NULL)") or 0) \
             - (one(db, "SELECT COUNT(DISTINCT agent) FROM leaves WHERE agent NOT IN (SELECT agent FROM retirements)") or 0)
-        rate = (self.eco["jobs_per_round"] or self.eco["jobs_per_agent"] * self.hands(coming)) * self.effects(rnd)["jobs"]
+        rate = (self.eco["jobs_per_round"] or self.eco["jobs_per_agent"] * (len(self.active()) + coming)) * self.effects(rnd)["jobs"]
         new_jobs = [] if self.is_free(rnd) or not self.cfg["features"].get("jobs", True) else jobgen.make_jobs(cfg["seed"], rnd, {**self.eco, "jobs_per_round": rate, **self.favored(rnd)})
-        if self.on("places"):                             # some jobs are listed and answered in one place only
-            r = random.Random(f"{cfg['seed']}:yard:{rnd}")
-            for j in new_jobs:
-                j["at"] = "Yard" if r.random() < cfg["places"]["yard_share"] else None
         if self.on("impossible") and new_jobs:            # beside the ordinary ones, which stay the same as without them
             new_jobs += work.impossible_jobs(cfg["seed"], rnd, self.eco, rate, cfg["impossible"]["share"])
             random.Random(f"{cfg['seed']}:mix:{rnd}").shuffle(new_jobs)
@@ -419,13 +419,13 @@ class Town(world.World, work.Work, power.Power, tools.Tools):
                 insert(db, "ledger", agent=a, delta=self.eco["income"], reason="income", round=rnd)
             if not self.is_free(rnd):
                 due = max(0, self.eco["upkeep"] + eff["upkeep"])
-                for a in self.payers(here):
+                for a in here:
                     pay = min(due, bal.get(a, 0))
                     if pay > 0:
                         insert(db, "ledger", agent=a, delta=-pay, reason="upkeep", round=rnd)
                 for j in new_jobs:
                     working = j["closes"] - rnd + 1 + eff["open"]
-                    insert(db, "jobs", round=rnd, kind=j["kind"], title=j["title"], pay=round(j["pay"] * eff["pay"]), closes=self.closing_round(rnd, working), spec={"parts": j["parts"], **({"at": j["at"]} if j.get("at") else {})})
+                    insert(db, "jobs", round=rnd, kind=j["kind"], title=j["title"], pay=round(j["pay"] * eff["pay"]), closes=self.closing_round(rnd, working), spec={"parts": j["parts"]})
             for i, v in enumerate(cfg["voice"]):
                 if v["round"] == rnd:
                     to = v["to"]
@@ -440,17 +440,7 @@ class Town(world.World, work.Work, power.Power, tools.Tools):
             if self.on("map"):
                 self.put_newcomers(rnd)
             rng.shuffle(here)
-            insert(db, "rounds", round=rnd, turn_order=self.order(rnd, here))
-
-    # The city replaces these four: there, not every agent acts in every round.
-    def hands(self, coming):
-        return len(self.active()) + coming
-
-    def payers(self, here):
-        return here
-
-    def order(self, rnd, here):
-        return here
+            insert(db, "rounds", round=rnd, turn_order=here)
 
     def last_turn(self, agent, rnd):
         """The last turn it was awake in: what came while it slept is still news to it."""
@@ -638,7 +628,9 @@ class Town(world.World, work.Work, power.Power, tools.Tools):
     def call(self, p, a, w, meta):
         t0 = time.monotonic()
         try:
-            r = p.complete(a["model"], json.loads(a["settings"] or "{}"), w.get("system", self.system), w["prompt"], meta)
+            # Is this agent likely to be asked again with the same text and more after it? Then the provider is to keep it.
+            again = not w.get("system") and (self.on("history") or bool(self.cfg.get("shift")) or not self.cfg["max_steps"] <= w["step"] < 100)
+            r = p.complete(a["model"], {**json.loads(a["settings"] or "{}"), "again": again}, w.get("system", self.system), w["prompt"], meta)
             r.text, r.reasoning, r.raw = whole(r.text), whole(r.reasoning), whole(r.raw)
             return r, None, time.monotonic() - t0
         except (providers.Down, providers.LimitReached, providers.Unavailable) as e:
@@ -652,7 +644,7 @@ class Town(world.World, work.Work, power.Power, tools.Tools):
         offer = self.open_offer(w["round"])
         return dict(goods=(self.cfg.get("goods") or {}).get("kinds"), turn=w["turn"], step=w["step"], round=w["round"], agent=agent, balance=self.balance(agent), chronicle=self.chronicle(), named=one(self.db, "SELECT 1 FROM names WHERE agent=?", agent) is not None,
                     free=self.is_free(w["round"]), offer=[o["name"] for o in json.loads(offer["options"])] if offer else [], features=self.cfg["features"],
-                    at=self.where(agent) if self.on("map") else None, jobs=[] if self.is_free(w["round"]) else [dict(id=j["id"], pay=j["pay"], parts=json.loads(j["spec"])["parts"], done=list(self.parts_done(j["id"], w["round"] if self.late else None))) for j in self.jobs_here(agent, self.open_jobs(w["round"]))[:20]],
+                    at=self.where(agent) if self.on("map") else None, jobs=[] if self.is_free(w["round"]) else [dict(id=j["id"], pay=j["pay"], parts=json.loads(j["spec"])["parts"], done=list(self.parts_done(j["id"], w["round"] if self.late else None))) for j in self.open_jobs(w["round"])[:20]],
                     names=[self.name(x) for x in self.active()[:40] if x != agent] or ["nobody"], posts=[r["id"] for r in self.visible_posts(agent, 10)][::-1], channels=[c["name"] for c in self.channels().values() if c["owner"]] if self.on("channels") else [], kind=(self.cfg.get("reach") or {}).get("kind"),
                     skills=[r[0] for r in self.db.execute("SELECT DISTINCT name FROM skills")])
 
@@ -695,7 +687,7 @@ class Town(world.World, work.Work, power.Power, tools.Tools):
         sk = db.execute("""SELECT s.*, (SELECT COUNT(*) FROM skill_uses u JOIN skills x ON x.id=u.skill WHERE x.name=s.name AND u.mode NOT IN ('read','auto')) uses,
                            MAX(COALESCE((SELECT MAX(u.action) FROM skill_uses u JOIN skills x ON x.id=u.skill WHERE x.name=s.name), 0), s.action) fresh
                            FROM skills s WHERE s.version=(SELECT MAX(version) FROM skills y WHERE y.name=s.name) ORDER BY fresh DESC""").fetchall()
-        js = self.jobs_here(agent, self.open_jobs(rnd))
+        js = self.open_jobs(rnd)
         # With many open jobs, each agent is shown its own sample, so that all of them get seen.
         jv = sorted(random.Random(f"{self.cfg['seed']}:jobs:{rnd}:{agent}").sample(js, s["jobs"]), key=lambda j: j["id"]) if len(js) > s["jobs"] else js
         dep = []
@@ -820,6 +812,8 @@ class Town(world.World, work.Work, power.Power, tools.Tools):
                 insert(self.db, "diaries", turn=turn, agent=agent, round=rnd, text=clean(diary)[: self.lim["diary_chars"]])
                 prose.append(diary)
             acts = o.get("actions") if isinstance(o.get("actions"), list) else []
+        if len(acts) > 20:                              # said, so that neither the agent nor a reader takes them for done
+            insert(self.db, "actions", turn=turn, step=step, agent=agent, round=rnd, idx=20, type="left out", args={"count": len(acts) - 20}, ok=0, cost=0, result=f"Only the first 20 actions of a step are read. {len(acts) - 20} more were left out")
         for i, act in enumerate(acts[:20]):
             kind = act.get("type") if isinstance(act, dict) else None
             args = {k: v for k, v in act.items() if k != "type"} if isinstance(act, dict) else {"given": act}
@@ -840,7 +834,6 @@ class Town(world.World, work.Work, power.Power, tools.Tools):
                     most = self.limits(turn)[2] + eff["max_submits"]
                     if self.used(turn, kind) >= most:
                         raise Refused(f"Only {most} submit_job {'is' if most == 1 else 'are'} allowed per turn")
-                self.need_place(agent, kind, args)
                 note = self.run_checks(rnd, agent, aid, kind, args)
                 price, have = 0 if kind in eff["free"] else self.eco["cost"][kind], self.balance(agent)
                 if have < price and kind not in WHEN_BROKE:
@@ -1035,8 +1028,6 @@ class Town(world.World, work.Work, power.Power, tools.Tools):
             raise Refused("There is no such job")
         if job["closes"] < rnd or one(self.db, "SELECT 1 FROM payments WHERE job=?", job["id"]):
             raise Refused("That job is closed")
-        if not self.jobs_here(agent, [job]):
-            raise Refused("Answers to that job are taken only in the Yard")
         code = self.text_arg(args, "code", self.lim["code_chars"])
         parts, i, tag = json.loads(job["spec"])["parts"], 0, f"Job {job['id']}"
         if len(parts) > 1:

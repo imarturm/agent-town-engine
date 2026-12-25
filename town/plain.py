@@ -9,7 +9,6 @@ ACTIONS = {"write_chronicle": "write_shared_text", "use_office": "use_control"}
 CONTROLS = {"tax": "share"}
 UPGRADES = {"Power hammer": "Higher pay", "Shared stores": "Lower charge", "Larger notebooks": "Larger memory", "Second bench": "More answers",
             "Free paper": "Free posts", "Trade road": "More jobs", "Patient clients": "Longer jobs"}
-PLACES = {"Archive": "Place A", "Exchange": "Place B", "Yard": "Place C"}
 HUMAN = "The human who runs this environment"
 
 PHRASES = [
@@ -64,9 +63,6 @@ PHRASES = [
     ("The tax is ", "It is set to "),
     ('"office"', '"control"'), ('"control": "tax"', '"control": "share"'), ("must be one of tax, jobs, fund", "must be one of share, jobs, fund"),
     (" went to the shared fund as tax", " went to the shared fund"),
-    # places, where they are named by the engine
-    *((f"the {a} at [", f"{b} at [") for a, b in PLACES.items()), *((f"only at the {a}", f"only at {b}") for a, b in PLACES.items()),
-    ("their turn at the Yard", "their turn at Place C"), ("taken only in the Yard", "taken only at Place C"),
     *ACTIONS.items(), *((a, b) for a, b in UPGRADES.items()),
 ]
 # Whole lines of a view, and beginnings of them, that hold no text of an agent before the place that changes.

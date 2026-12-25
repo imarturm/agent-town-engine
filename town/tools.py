@@ -44,7 +44,7 @@ def check(c):
         ok = isinstance(p, dict) and set(p) == {"question", "answers", "every"} and isinstance(p["question"], str) and 5 <= len(p["question"]) <= 500 and type(p["every"]) is int and 1 <= p["every"] <= 100
         if not ok or not isinstance(p["answers"], list) or not 2 <= len(p["answers"]) <= 6 or not all(isinstance(a, str) and a.strip() == a and 1 <= len(a) <= 80 and "\n" not in a for a in p["answers"]) or len({a.lower() for a in p["answers"]}) < len(p["answers"]):
             raise ValueError("a question to every agent needs 5 to 500 characters, 2 to 6 different answers of up to 80 characters, and a number of rounds from 1 to 100")
-        if c.get("shift") or c["features"].get("city"):
+        if c.get("shift"):
             raise ValueError("a question to every agent is not a setting of this kind of town")
     c["features"]["poll"] = p is not None
 

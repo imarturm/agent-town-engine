@@ -76,12 +76,6 @@ class MockProvider(Provider):
         if f.get("steps") and meta["balance"] > 60 and r.random() < .3: add({"type": "buy_step"})
         if f.get("notebook") and r.random() < .5: add(r.choice([{"type": "write_note", "text": f"round {meta['round']}: job tips"}, {"type": "search_notes", "query": "job"}, {"type": "search_notes", "note": 1}]))
         if f.get("impossible") and js and r.random() < .3: add({"type": "no_solution", "job": r.choice(js)["id"], "why": "two tests disagree"})
-        if f.get("city") and meta["districts"]:
-            x = r.random() * self.opt.get("near", 1)
-            if x < .03: add({"type": "send_news", "district": r.choice(meta["districts"]), "text": "Greetings from another district."})
-            elif x < .04: add({"type": "change_district", "district": r.choice(meta["districts"])})
-            elif x < .08 and meta["far"]: add({"type": "message", "to": r.choice(meta["far"]), "text": "Hello over there."})
-            elif x < .12 and meta["far"]: add({"type": "transfer", "to": r.choice(meta["far"]), "amount": r.randint(1, 5), "note": "for you"})
         if f.get("checks") and meta["skills"] and r.random() < .3: add({"type": r.choice(["add_check", "add_check", "drop_check"]), "name": r.choice(meta["skills"])})
         if f.get("pages") and r.random() < .4: add({"type": "write_file", "name": r.choice(["ideas", "Best"]), "append": "one more line"})
         if f.get("goods") and r.random() < .7: add({"type": "give", "to": r.choice(meta["names"]), "good": r.choice(meta["goods"]), "amount": r.randint(1, 2), "note": "for you"})

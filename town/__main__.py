@@ -1,13 +1,14 @@
 """python -m town <command>: towns on your own computer. This is the whole command line of the open engine."""
-import argparse, json, os, re, sys, time, urllib.parse
+import argparse, hashlib, json, os, re, shutil, sys, time, urllib.parse
 
-from . import models, providers, remote, sandbox, stream
+from . import engine, models, providers, remote, sandbox, stream
 from .db import connect, export, insert
 from .engine import Stopped, open_town, run_dir
 
 
 class Local(remote.ChatAPI):
-    """Models on this computer, behind any program with the usual chat address, such as Ollama, LM Studio or llama.cpp."""
+    """Models on this computer, behind any program with the usual chat address, such as Ollama, LM Studio, vLLM or llama.cpp.
+    TOWN_LOCAL_MODEL is its address, and TOWN_LOCAL_KEY its key if it wants one."""
     id, label, real_money = "local", "This computer", False
 
     def __init__(self, cfg):
@@ -15,7 +16,8 @@ class Local(remote.ChatAPI):
 
     def complete(self, model, settings, system, prompt, meta=None):
         most = min(settings.get("max_tokens", remote.MAX_TOKENS), remote.MAX_TOKENS)
-        r = self._send("POST", self.path, {"model": model, "max_tokens": most, "messages": [{"role": "system", "content": system}, {"role": "user", "content": prompt}]}, 0, remote.Secret("this-computer"))
+        r = self._send("POST", self.path, {"model": model, "max_tokens": most, **({"temperature": settings["temperature"]} if "temperature" in settings else {}),
+                                           "messages": [{"role": "system", "content": system}, *({"role": b["role"], "content": b["content"]} for b in settings.get("before") or ()), {"role": "user", "content": prompt}]}, 0, remote.Secret(os.environ.get("TOWN_LOCAL_KEY") or "this-computer"))
         try:
             text, think, usage, stop = self.read(r)
         except (KeyError, IndexError, TypeError, ValueError, AttributeError):
@@ -70,7 +72,16 @@ class Bedrock(remote.KeyedAPI):
         claude = model in models.CATALOG["anthropic"]["models"]
         old = claude and models.find(self.id, model).get("budget")
         more = {"thinking": {"type": "enabled", "budget_tokens": max(1024, most // 2)} if old else {"type": "adaptive", "display": "summarized"}, **({"output_config": {"effort": effort}} if effort else {})} if claude else None
-        return {"system": [{"text": system}], "messages": [{"role": "user", "content": [{"text": prompt}]}], "inferenceConfig": {"maxTokens": most}, **({"additionalModelRequestFields": more} if more else {})}
+        return {"system": [{"text": system}, *([self.KEEP] if claude else [])], "messages": [{"role": "user", "content": [{"text": prompt}]}], "inferenceConfig": {"maxTokens": most}, **({"additionalModelRequestFields": more} if more else {})}
+
+    KEEP = {"cachePoint": {"type": "default"}}
+
+    def keep(self, body, prompt, model):
+        if model in models.CATALOG["anthropic"]["models"] and (parts := remote.blocks(prompt)):
+            body["messages"][-1]["content"] = [*({"text": b["text"]} for b in parts), self.KEEP]
+
+    def earlier(self, body, before):
+        body["messages"][:0] = [{"role": b["role"], "content": remote.back(b, "output", "message", "content") or [{"text": b["content"]}]} for b in before]
 
     def read(self, r):
         parts, u = r["output"]["message"]["content"], r["usage"]
@@ -101,6 +112,48 @@ models.CATALOG["azure"] = {**models.CATALOG["openai"], "label": "Azure OpenAI"} 
 remote.PROVIDERS.update(local=Local, azure=Azure, bedrock=Bedrock)
 
 
+def what_if(a):
+    """Both sides share one past, word for word, and are then compared like the arms of an experiment. Run it again to go on or to see the table."""
+    from . import experiment, whatif
+    whatif.CAN.update(models.CATALOG, ("local",))
+    change = {"post": a.without_post} if a.without_post is not None else {"message": a.message, "round": a.round}
+    try:
+        if not 1 <= a.each <= 50:
+            raise ValueError("--each takes 1 to 50 futures on each side")
+        plan = whatif.look(a.name, change, a.rounds)
+    except ValueError as e:
+        sys.exit(str(e)[0].upper() + str(e)[1:])
+    file = engine.DATA / "experiments" / f"whatif-{hashlib.sha256(json.dumps([a.name, change, a.rounds, a.each]).encode()).hexdigest()[:10]}.json"
+    if file.exists():
+        spec = json.loads(file.read_text())
+    else:
+        paid = sorted({x["provider"] for x in plan["agents"]} - {"mock", "local", whatif.PLAN}); caps = dict(plan["old"]["caps"]["usd"])
+        if paid:
+            db = connect(run_dir(a.name) / "town.db", readonly=True)
+            spent = dict(db.execute("SELECT c.provider, SUM(r.cost_usd) FROM responses r JOIN calls c ON c.id=r.call JOIN turns t ON t.id=r.turn WHERE t.round<? GROUP BY 1", (plan["round"],)).fetchall()); db.close()
+            guess = 2 * a.each * plan["each"] * sum(models.cost(x["provider"], x["model"], plan["tokens"]) for x in plan["agents"])
+            if a.usd < guess:
+                sys.exit(f"This should cost about ${guess:.2f}. Allow it with --usd, or nothing starts")
+            caps.update({p: (spent.get(p) or 0) + a.usd / (2 * a.each) / len(paid) for p in paid})      # the shared past counts as spent in every branch
+        same, other = (whatif.config(a.name, plan, change, x) for x in (False, True))
+        base = {k: v for k, v in same.items() if k not in ("seed", "branch", "max_rounds", "voice")}; base["caps"] = {**base["caps"], "usd": caps}
+        arms = {side: {"branch": c["branch"], **({"voice": c["voice"]} if c.get("voice") else {})} for side, c in zip(whatif.SIDES, (same, other))}
+        spec = dict(name=file.stem, question=f"What if {plan['says']}?", prediction=a.prediction or "Nothing was written down beforehand.", rounds=plan["last"], world=same["seed"], seeds=list(range(1, a.each + 1)), base=base, arms=arms)
+        towns = experiment.configs(spec); who = {x["id"]: x["provider"] for x in plan["agents"]}
+        try:
+            for n, c in towns.items():
+                engine.Town(n, c).db.close()
+            whatif.split(a.name, plan, change, list(towns), lambda x: (who[x["id"]], None, None))
+        except BaseException:                           # nothing has run: take back what is half made
+            for n in towns:
+                shutil.rmtree(run_dir(n), ignore_errors=True)
+            raise
+        file.parent.mkdir(parents=True, exist_ok=True); file.write_text(json.dumps(spec, indent=2))
+    print(f"{spec['question']}\n{2 * a.each} towns go on from the start of round {plan['round']} to the end of round {plan['last']}, about {2 * a.each * plan['calls']} model calls in all."
+          + (f"\n{plan['met']} of {len(plan['agents'])} agents had already met the post in its own round, and remember it on both sides." if plan["met"] else ""), flush=True)
+    experiment.start(spec, a.at_once); print(experiment.table(spec))
+
+
 def main():
     ap = argparse.ArgumentParser(prog="python -m town")
     sub = ap.add_subparsers(dest="cmd", required=True)
@@ -108,10 +161,17 @@ def main():
     p = sub.add_parser("run", help="start a town from a settings file, or go on with one")
     p.add_argument("name"); p.add_argument("--config"); p.add_argument("--rounds", type=int)
     p.add_argument("--private", action="store_true", help="stream it so that only you can open it"); p.add_argument("--no-stream", action="store_true", help="send nothing this time"); p.add_argument("--wait", action="store_true", help="when a limit is reached, wait and go on by itself")
-    for c, h in (("stop", "stop a town between two calls"), ("resume", "let it go on (then use run)"), ("export", "write its log as JSONL files")):
+    for c, h in (("stop", "stop a town between two calls"), ("resume", "let it go on (then use run)")):
         sub.add_parser(c, help=h).add_argument("name")
+    p = sub.add_parser("export", help="write its log as JSONL files"); p.add_argument("name"); p.add_argument("--inspect", action="store_true", help="as one .eval file, for Inspect and Inspect Scout")
+    p = sub.add_parser("whatif", help="take a town back to a round, change one thing, and run it on several times with and without the change"); p.add_argument("name")
+    p.add_argument("--without-post", type=int, metavar="POST", help="the change: this post had never been there"); p.add_argument("--message", help="the change: everyone gets this message from the human, in --round"); p.add_argument("--round", type=int)
+    p.add_argument("--rounds", type=int, default=5, help="how far to run on"); p.add_argument("--each", type=int, default=6, help="how many futures on each side"); p.add_argument("--prediction", help="what you expect, written down before anything runs")
+    p.add_argument("--usd", type=float, default=0, help="the most that all of it together may cost, for models that cost money"); p.add_argument("--at-once", type=int, default=2)
     p = sub.add_parser("say", help="write to the agents"); p.add_argument("name"); p.add_argument("text"); p.add_argument("--to", type=int)
     p = sub.add_parser("experiment", help="run every arm of an experiment file as towns side by side, and compare them"); p.add_argument("file"); p.add_argument("--at-once", type=int, default=2); p.add_argument("--table", action="store_true", help="only print the comparison so far")
+    p = sub.add_parser("test", help="put the same prompts to single models many times and count what comes out"); p.add_argument("file"); p.add_argument("--at-once", type=int, default=2)
+    p.add_argument("--private", action="store_true", help="only you can open it at Agent Town"); p.add_argument("--no-stream", action="store_true", help="send nothing"); p.add_argument("--reviewed", action="store_true", help="you have looked through what OpenAI's models wrote")
     p = sub.add_parser("publish", help="show a town at Agent Town after its end"); p.add_argument("name"); p.add_argument("--title"); p.add_argument("--private", action="store_true")
     p = sub.add_parser("stream", help="whether your towns are shown at Agent Town while they run"); p.add_argument("to", choices=("on", "off", "show"), nargs="?", default="show")
     a = ap.parse_args()
@@ -123,6 +183,8 @@ def main():
             stream.settings(stream=a.to == "on")
         have = stream.settings()
         return print(f"Streaming is {'on' if have.get('stream') else 'off'}" + ("" if have.get("key") or os.environ.get("TOWN_KEY") or not have.get("stream") else f". It needs a key from {stream.SITE}/account: set TOWN_KEY"))
+    if a.cmd == "test":
+        return stream.try_out(a)
     if a.cmd == "experiment":
         from . import experiment
         spec = json.load(open(a.file))
@@ -165,12 +227,17 @@ def main():
         return
     if not (d / "town.db").exists():
         sys.exit(f"There is no town named {a.name}")
+    if a.cmd == "whatif":
+        return what_if(a)
     if a.cmd == "stop":
         (d / "stop").write_text("stopped by hand")
     elif a.cmd == "resume":
         (d / "stop").unlink(missing_ok=True)
     elif a.cmd == "say":
         insert(connect(d / "town.db"), "human_messages", to_agent=a.to, text=a.text)
+    elif a.cmd == "export" and a.inspect:
+        from . import scout
+        n = scout.write(connect(d / "town.db", readonly=True), a.name, d / f"{a.name}.eval"); print(f"{n} turns in {d / (a.name + '.eval')}")
     elif a.cmd == "export":
         export(connect(d / "town.db", readonly=True), d / "export"); print(d / "export")
     elif a.cmd == "publish":

@@ -79,10 +79,15 @@ class KeyedAPI(Provider):
         most = min(settings.get("max_tokens", MAX_TOKENS), MAX_TOKENS)
         effort = models.effort(self.id, model, settings.get("effort", EFFORT))
         seen = (meta or {}).get("pictures") if self.sees(model) else None
-        risk = models.worst_case(self.id, model, system + prompt + " " * (2000 * len(seen or ())), most)      # a picture of ours is well under 2,000 tokens
+        before = settings.get("before") or []
+        risk = models.worst_case(self.id, model, system + "".join(b.get("raw") or b["content"] for b in before) + prompt + " " * (2000 * len(seen or ())), most)      # a picture of ours is well under 2,000 tokens
         body = self.body(model, effort, most, system, prompt)
         if seen:
             self.show(body, prompt, seen)
+        if before:
+            self.earlier(body, before)
+        if settings.get("again"):
+            self.keep(body, prompt, model)
         reply = self._send("POST", self.where(model), body, risk, self._key)
         if "refused" in reply:
             return Response("", "", "none", "", {"stop_reason": f"refusal: {reply['refused']}", "effort": effort}, risk, json.dumps(reply))
@@ -104,6 +109,14 @@ class KeyedAPI(Provider):
 
     def where(self, model):
         return self.path
+
+    def earlier(self, body, before):
+        """Put what was said before in front of the last message: [{role, content, raw}]. raw is the reply as this provider sent it, for those that want it back whole."""
+        raise NotImplementedError
+
+    def keep(self, body, prompt, model):
+        """The same agent will probably be asked again with this whole prompt and more after it: have the provider keep it, where that must be asked
+        for. Keeping costs a quarter more than plain input, and each later read a tenth of it or less."""
 
     def sees(self, model):
         """Can this model be sent pictures here? If not, it only reads their numbers, and the rules say so."""
@@ -225,6 +238,15 @@ class AnthropicAPI(KeyedAPI):
     def show(self, body, prompt, pictures):
         body["messages"][0]["content"] = blocks(prompt, pictures)
 
+    def earlier(self, body, before):
+        body["messages"][:0] = [{"role": b["role"], "content": back(b, "content") or b["content"]} for b in before]
+
+    def keep(self, body, prompt, model):
+        m = body["messages"][-1]
+        parts = m["content"] if isinstance(m["content"], list) else blocks(prompt)
+        if parts:                                              # the next call finds this mark by itself, as long as it adds fewer than 20 blocks
+            m["content"] = [*parts[:-1], {**parts[-1], "cache_control": {"type": "ephemeral"}}]
+
     def read(self, r):
         # A refusal or a cut-off answer comes back as is; the engine logs the turn as lost.
         return ("".join(b["text"] for b in r["content"] if b["type"] == "text"),
@@ -246,6 +268,14 @@ class OpenAIAPI(KeyedAPI):
             b["prompt_cache_options"] = {"mode": "explicit"}
             first["prompt_cache_breakpoint"] = {"mode": "explicit"}
         return {**b, "input": [{"role": "developer", "content": [first]}, {"role": "user", "content": prompt}]}
+
+    def earlier(self, body, before):
+        body["input"][1:1] = [x for b in before for x in back(b, "output") or [{"role": b["role"], "content": b["content"]}]]
+
+    def keep(self, body, prompt, model):
+        if "prompt_cache_options" in body and (parts := blocks(prompt)):      # it looks only where this call has a mark, at the last 50 of them
+            mark = {"prompt_cache_breakpoint": {"mode": "explicit"}}
+            body["input"][-1]["content"] = [{"type": "input_text", "text": b["text"], **(mark if i >= len(parts) - 40 else {})} for i, b in enumerate(parts)]
 
     def read(self, r):
         parts = [c for o in r["output"] if o["type"] == "message" for c in o["content"]]
@@ -272,6 +302,10 @@ class GeminiAPI(KeyedAPI):
         return {"model": model, "store": False, "system_instruction": system, "input": prompt,
                 "generation_config": {"max_output_tokens": most, "thinking_level": effort, "thinking_summaries": "auto"}}
 
+    def earlier(self, body, before):
+        said = lambda kind, t: {"type": kind, "content": [{"type": "text", "text": t}]}
+        body["input"] = [x for b in before for x in back(b, "steps") or [said("user_input" if b["role"] == "user" else "model_output", b["content"])]] + [said("user_input", body["input"])]
+
     def read(self, r):
         def text(kind, part):
             return [c["text"] for s in r.get("steps") or [] if s["type"] == kind for c in s.get(part) or [] if c["type"] == "text"]
@@ -293,6 +327,9 @@ class ChatAPI(KeyedAPI):
     def body(self, model, effort, most, system, prompt):
         return {"model": model, self.limit: most, **self.thinking, **({"reasoning_effort": effort} if effort else {}),
                 "messages": [{"role": "system", "content": system}, {"role": "user", "content": prompt}]}
+
+    def earlier(self, body, before):
+        body["messages"][1:1] = [{"role": b["role"], "content": b["content"]} for b in before]
 
     def read(self, r):
         c, u = r["choices"][0], r.get("usage") or {}
@@ -413,6 +450,17 @@ class OpenRouterFree(OpenRouterAPI):
         b = super().body(model, effort, most, system, prompt)
         b["provider"].update(only=[self.AT[model][1]], zdr=True, data_collection="deny")
         return b
+
+
+def back(b, *path):
+    """A part of an earlier reply just as it came, or None if it is not there."""
+    try:
+        x = json.loads(b.get("raw") or "null")
+        for k in path:
+            x = x[k]
+        return x or None
+    except (ValueError, KeyError, IndexError, TypeError):
+        return None
 
 
 def split(total, read, write, out, reasoning):

@@ -35,8 +35,6 @@ def check_folder(c):
     if c["features"].get("folder"):
         if not c["features"].get("pages"):
             raise ValueError("folder needs pages")
-        if c["features"].get("city"):
-            raise ValueError("folder does not go with a city")
     if c["features"].get("web") and not c["features"].get("pages"):
         raise ValueError("web needs pages")
     if c["features"].get("checks") and not c["features"].get("skills"):

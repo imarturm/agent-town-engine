@@ -1,7 +1,7 @@
 """Host side of the sandbox. Agent code is only ever passed as data to a sealed
 container. If the container cannot be used, SandboxUnavailable is raised: there is
 no fallback that runs code directly."""
-import json, os, pathlib, selectors, subprocess, threading, time, uuid
+import contextlib, fcntl, json, os, pathlib, selectors, subprocess, tempfile, threading, time, uuid
 from dataclasses import dataclass, field
 
 from .db import whole
@@ -62,6 +62,33 @@ def image_id():
     return r.stdout.strip()
 
 
+AT_ONCE = int(os.environ.get("TOWN_SANDBOXES") or 2 * (os.cpu_count() or 4))      # on the whole machine, whichever towns ask
+LONGEST_WAIT = 600
+
+
+@contextlib.contextmanager
+def place():
+    """One of the places for sandboxes that all towns on this machine share. A lock on a file, so a worker that dies gives its place back."""
+    folder = pathlib.Path(os.environ.get("TOWN_DATA") or tempfile.gettempdir()) / f".sandboxes-{os.getuid()}"
+    folder.mkdir(mode=0o700, parents=True, exist_ok=True)
+    end, first = time.monotonic() + LONGEST_WAIT, uuid.uuid4().int
+    while True:
+        for i in range(AT_ONCE):
+            f = open(folder / str((first + i) % AT_ONCE), "w")
+            try:
+                fcntl.flock(f, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            except OSError:
+                f.close(); continue
+            try:
+                yield
+            finally:
+                f.close()
+            return
+        if time.monotonic() > end:
+            raise SandboxUnavailable("every place for a sandbox on this machine is taken")
+        time.sleep(.05)
+
+
 FLAGS = [
     "--rm", "-i", "--pull", "never", "--network", "none", "--read-only", "--ipc", "none",
     "--cap-drop", "ALL", "--security-opt", "no-new-privileges", "--user", "65534:65534",
@@ -70,7 +97,13 @@ FLAGS = [
 ]
 
 
-def run(code, entry=None, calls=(), *, wall_s=10, call_s=2.0, load_s=3.0, memory_mb=256,
+def run(*a, **k):
+    """See run_: this one waits for a place first. No time limit of a program begins before it has one."""
+    with place():
+        return run_(*a, **k)
+
+
+def run_(code, entry=None, calls=(), *, wall_s=10, call_s=2.0, load_s=3.0, memory_mb=256,
         stdout_cap=4000, output_cap=200_000, skills=None, info=None, folder=None, numpy=False):
     """Run code; if entry is given, call it once per argument list in calls."""
     calls = [list(c) for c in calls]

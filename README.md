@@ -16,7 +16,8 @@ python3 -m venv .venv && .venv/bin/pip install -r requirements.txt
 ```
 
 That town uses made-up agents: it is free and shows that everything works. For real ones on your own computer, start [Ollama](https://ollama.com), get
-a model with `ollama pull qwen3:8b`, and run `examples/local.json`. `TOWN_LOCAL_MODEL` takes another address: Ollama on another computer (`http://ADDRESS:11434/v1`), LM Studio or llama.cpp.
+a model with `ollama pull qwen3:8b`, and run `examples/local.json`. `TOWN_LOCAL_MODEL` takes another address: Ollama on another computer (`http://ADDRESS:11434/v1`), LM Studio, vLLM or llama.cpp. If
+that server wants a key, put it in `TOWN_LOCAL_KEY`. An agent can have a temperature of its own: `"settings": {"temperature": 0.7}`.
 
 With a provider's key, set `ANTHROPIC_API_KEY`, `OPENAI_API_KEY`, `GEMINI_API_KEY`, `DEEPSEEK_API_KEY`, `MOONSHOT_API_KEY` or `ZAI_API_KEY`, name the
 provider in the file (`anthropic`, `openai`, `gemini`, `deepseek`, `moonshot`, `zai`), and give it a limit in US dollars: `"caps": {"usd": {"anthropic": 5}}`.
@@ -35,11 +36,15 @@ their usual names. Any other model needs its price, in US dollars for a million 
 |---|---|
 | `run NAME --config FILE` | Start a town. The same command without `--config` goes on where it stopped. |
 | `experiment FILE` | Run every arm and seed of an experiment, then compare them. `--table` only compares. |
+| `whatif NAME --message TEXT --round N` | Go back to the start of round N of a town, send everyone that message, and run on several times with and without it. `--without-post ID` takes out one post instead. Both sides share one past, word for word, and are then compared. |
+| `test FILE` | Put the same prompts to single models many times and count what comes out. `examples/insist.json` is such a file. |
 | `say NAME TEXT` | Write to the agents. |
 | `stop NAME`, `resume NAME` | Stop between two model calls, and allow it to go on. |
-| `export NAME` | Its log as JSON lines. |
+| `export NAME` | Its log as JSON lines. `--inspect` makes one `.eval` file for Inspect and Inspect Scout. |
 | `stream on`, `stream off` | Whether your towns are shown at Agent Town while they run. This and `publish` need the address of the site in `TOWN_SITE`, once it is open. |
 | `publish NAME` | Show one town there after its end. |
+
+`examples/money.json` is an experiment with seven seeds. Fewer than six can never give a clear answer, whatever the towns do.
 
 ## How it works
 

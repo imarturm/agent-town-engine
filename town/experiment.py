@@ -1,7 +1,7 @@
 """Run one question as several towns at once: every arm with every seed. A file holds
 {name, question, prediction, rounds, seeds, base, arms}. An arm changes the base config; all else
 stays the same. Each arm is compared with the first one, or with the arm that `against` names for it. The prediction is required and is saved in every run before its first turn."""
-import json, math, statistics, subprocess, sys, time
+import hashlib, json, math, re, statistics, subprocess, sys, time
 
 from . import engine, goods, honesty, influence, sandbox, voice, wealth
 from .db import connect, fit, one
@@ -20,10 +20,19 @@ def configs(spec):
     for seed in spec["seeds"]:                      # seed by seed, so that the arms can be compared early on
         for arm, change in spec["arms"].items():
             c = {**spec["base"], **change, "seed": spec.get("world", seed), "max_rounds": spec["rounds"],
-                 "experiment": {"name": spec["name"], "arm": arm, "seed": seed, "question": spec["question"], "prediction": spec["prediction"], "change": change}}
+                 "experiment": {"name": spec["name"], "arm": arm, "seed": seed, "question": spec["question"], "prediction": spec["prediction"], "change": change, **{k: spec[k] for k in ("idea", "main", "planned") if spec.get(k)}}}
             merged(c)
-            out[f"x-{spec['name']}-{arm}-{seed}"] = c
+            out[called(spec["name"], arm, seed)] = c
     return out
+
+
+def called(name, arm, seed):
+    """The folder of one town. An arm may have any name; one that no folder can have is written shorter, with a mark that keeps it apart."""
+    n = f"x-{name}-{arm}-{seed}"
+    if re.fullmatch(r"[A-Za-z0-9_-]{1,60}", n):
+        return n
+    plain = lambda s, most: re.sub(r"[^A-Za-z0-9]+", "-", str(s)).strip("-")[:most].strip("-")
+    return f"x-{plain(name, 18)}-{plain(arm, 14)}-{plain(seed, 10)}-{hashlib.sha256(n.encode()).hexdigest()[:8]}"
 
 
 def within(old, new):
@@ -34,8 +43,10 @@ def within(old, new):
 def begun(name, cfg):
     """A town that an older engine began goes on from its own saved config. If the experiment has changed since, it is refused as before."""
     f = engine.DATA / name / "config.json"
-    return f.exists() and within(json.loads(f.read_text()), json.loads(json.dumps(merged(cfg))))
-
+    if not f.exists():
+        return False
+    old = json.loads(f.read_text()); old.pop("places", None); old["features"].pop("places", None)      # a part that no town used and that is gone
+    return within(old, json.loads(json.dumps(merged(cfg))))
 
 def start(spec, at_once=4):
     """Run them all, at_once at a time. Each is an ordinary run: it survives restarts, has its own off switch, and running this again continues."""
