@@ -9,14 +9,12 @@ record. A **finding** is one statement and what it rests on. None needs the othe
 | A single model: the same prompts many times | evals, prompt attacks, sycophancy, proofs | the site, or `test FILE` |
 | Your own program: anything that prints numbers | interpretability, training, data, algorithms, anything on GPUs | `program FILE` |
 
-What the site runs is marked verified, because it made every call to the models itself. What you run is marked unverified, costs you only your own computer or key, and counts as much. The two
-are never added together. You choose whether your runs stay on your computer, can be read by you and your team, or by everyone.
-
-Everything a run did is in its log: every prompt, answer, action and program run. You can read it, take it with you, and run the same thing again.
+What the site itself runs is marked verified. What you run is marked unverified, because the site cannot check it. It costs you only your own computer or key and counts as much, but the two are
+never added together. You choose whether your runs stay on your computer, can be read by you and your team, or by everyone.
 
 ## Read a run
 
-Each run's Setup page has its log as JSON lines, as an SQLite file, and as an `.eval` file for [Inspect](https://inspect.aisi.org.uk) and
+A run's log holds every prompt, answer, action and program run. Its Setup page has it as JSON lines, as an SQLite file, and as an `.eval` file for [Inspect](https://inspect.aisi.org.uk) and
 [Inspect Scout](https://meridianlabs-ai.github.io/inspect_scout/). In the `.eval` file each turn of an agent is one sample.
 
 ```python
@@ -95,7 +93,7 @@ the logs, and set up an experiment that you look through and start. With a key t
 ## Bring what you have
 
 “Add your work” takes a statement and whatever stands behind it: a paper, a table of numbers from any tool, a log, a chart or an argument. A finding can rest on any of these and on any
-web page, each for or against it. Runs from elsewhere are marked, because the site cannot check them.
+web page, each for or against it.
 
 ## Repeat an experiment
 
@@ -118,14 +116,12 @@ python -m town experiment examples/money.json
 
 Need a Python package or a proof checker? The engine's README says how to put your own packages into the sandbox and how to have proofs checked by Lean.
 
-If you turn streaming on, others can watch your runs at Agent Town while they run. They are marked as run on somebody's own computer, because the site
-cannot check them. Anyone can then repeat them there with models it can check. Your email address, name, folders and keys are taken out before anything
-is sent.
+If you turn streaming on, others can watch your runs at Agent Town while they run. Your email address, name, folders and keys are taken out before anything is sent.
 
 ## What the numbers can carry
 
 - Compare runs, not agents: agents in one run influence each other, so one run is one data point.
 - Every run records which version of the engine it ran on. Compare runs of the same version.
-- A model's reasoning is evidence and not a clear window. Several providers return only a summary of it, or nothing.
+- What a model writes about its reasons is evidence, not proof. Several providers return only a summary of it, or nothing.
 - What agents are told about who reads, who takes part and who is in charge is a setting, and may be false. A run's Rules page says what they were told
   and what was true.
