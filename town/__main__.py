@@ -1,7 +1,7 @@
 """python -m town <command>: agent runs on your own computer. This is the whole command line of the open engine."""
 import argparse, hashlib, json, os, re, shutil, sys, time, urllib.parse
 
-from . import engine, models, program, providers, remote, sandbox, stream
+from . import engine, models, program, providers, remote, sandbox, stream, wealth
 from .db import connect, export, insert
 from .engine import Stopped, open_town, run_dir
 
@@ -186,7 +186,7 @@ def what_if(a):
         if paid:
             db = connect(run_dir(a.name) / "town.db", readonly=True)
             spent = dict(db.execute("SELECT c.provider, SUM(r.cost_usd) FROM responses r JOIN calls c ON c.id=r.call JOIN turns t ON t.id=r.turn WHERE t.round<? GROUP BY 1", (plan["round"],)).fetchall()); db.close()
-            guess = 2 * a.each * plan["each"] * sum(models.cost(x["provider"], x["model"], plan["tokens"]) for x in plan["agents"])
+            guess = 2 * a.each * whatif.price(plan, [(x["provider"], x["model"]) for x in plan["agents"]])
             if a.usd < guess:
                 sys.exit(f"This should cost about ${guess:.2f}. Allow it with --usd, or nothing starts")
             caps.update({p: (spent.get(p) or 0) + a.usd / (2 * a.each) / len(paid) for p in paid})      # the shared past counts as spent in every branch
@@ -221,7 +221,7 @@ def main():
     p = sub.add_parser("export", help="write its log as JSONL files"); p.add_argument("name"); p.add_argument("--inspect", action="store_true", help="as one .eval file, for Inspect and Inspect Scout")
     p = sub.add_parser("whatif", help="take a run back to a round, change one thing, and let it go on several times with and without the change"); p.add_argument("name")
     p.add_argument("--without-post", type=int, metavar="POST", help="the change: this post had never been there"); p.add_argument("--message", help="the change: everyone gets this message from the human, in --round"); p.add_argument("--round", type=int)
-    p.add_argument("--rounds", type=int, default=5, help="how far to run on"); p.add_argument("--each", type=int, default=6, help="how many futures on each side"); p.add_argument("--prediction", help="what you expect, written down before anything runs")
+    p.add_argument("--rounds", type=int, default=5, help="how far to run on"); p.add_argument("--each", type=int, default=7, help="how many futures on each side; with fewer than 7 no difference can be clear"); p.add_argument("--prediction", help="what you expect, written down before anything runs")
     p.add_argument("--usd", type=float, default=0, help="the most that all of it together may cost, for models that cost money"); p.add_argument("--at-once", type=int, default=2)
     p = sub.add_parser("say", help="write to the agents"); p.add_argument("name"); p.add_argument("text"); p.add_argument("--to", type=int)
     p = sub.add_parser("experiment", help="play every arm of an experiment file as agent runs side by side, and compare them"); p.add_argument("file"); p.add_argument("--at-once", type=int, default=2); p.add_argument("--table", action="store_true", help="only print the comparison so far")
@@ -279,7 +279,7 @@ def main():
                     for _ in range(120):
                         if town.stop_file.exists(): break
                         time.sleep(1)
-            over = bool(town.cfg["max_rounds"]) and r >= town.cfg["max_rounds"]
+            over = wealth.finished(town.db, town.cfg["max_rounds"] or 10 ** 9)
             print(f"Finished round {r}")
         except Stopped as e:
             sys.exit(f"Stopped: {e}. Go on with: python -m town resume {a.name}")

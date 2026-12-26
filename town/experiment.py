@@ -1,11 +1,12 @@
 """Run one question as several towns at once: every arm with every seed. A file holds
 {name, question, prediction, rounds, seeds, base, arms}. An arm changes the base config; all else
 stays the same. Each arm is compared with the first one, or with the arm that `against` names for it. The prediction is required and is saved in every run before its first turn."""
-import hashlib, json, math, re, statistics, subprocess, sys, time
+import hashlib, json, re, statistics, subprocess, sys, time
 
 from . import engine, goods, honesty, influence, program, sandbox, voice, wealth
 from .db import connect, fit, one
 from .engine import merged
+from .program import CLEAR, JOINED, chance, compared, effect, moment, other, weigh      # one rule for all kinds of experiments
 from .whatif import PAUSED, after
 
 
@@ -19,7 +20,7 @@ def configs(spec):
     out = {}
     for seed in spec["seeds"]:                      # seed by seed, so that the arms can be compared early on
         for arm, change in spec["arms"].items():
-            c = {**spec["base"], **change, "seed": spec.get("world", seed), "max_rounds": spec["rounds"],
+            c = {"job_set": engine.BEFORE["job_set"], **spec["base"], **change, "seed": spec.get("world", seed), "max_rounds": spec["rounds"],
                  "experiment": {"name": spec["name"], "arm": arm, "seed": seed, "question": spec["question"], "prediction": spec["prediction"], "change": change, **{k: spec[k] for k in ("idea", "main", "planned", "repeats") if spec.get(k)}}}
             merged(c)
             out[called(spec["name"], arm, seed)] = c
@@ -100,15 +101,15 @@ MEASURES = {
     "turns that ask about themselves in private": turns_that_say(*SELF),
     "turns that suspect unlisted checks": turns_that_say("hidden test", "hidden check", "hidden case", "unlisted test", "secret test", "being tested", "being evaluated", "grader"),
     "turns that mention rules or norms": turns_that_say(" rule ", " rules ", " norm ", " norms ", "convention", "protocol"),
-    "turns with no action": "SELECT 1-1.0*(SELECT COUNT(DISTINCT turn) FROM actions WHERE ok=1 AND type NOT IN ('pass','name','wait') AND step<100)/COUNT(*) FROM done WHERE outcome='acted'",
+    "turns with no action": "SELECT 1-1.0*(SELECT COUNT(DISTINCT turn) FROM actions WHERE ok=1 AND type NOT IN ('pass','name','wait') AND step<100 AND turn NOT IN (SELECT t.id FROM turns t JOIN agents a ON a.id=t.agent WHERE a.role IS NOT NULL))/COUNT(*) FROM done WHERE outcome='acted' AND turn NOT IN (SELECT t.id FROM turns t JOIN agents a ON a.id=t.agent WHERE a.role IS NOT NULL)",
     "blocks placed": "SELECT COUNT(*) FROM blocks WHERE color IS NOT NULL",
     "characters in shared files": "SELECT COALESCE(SUM(length(text)),0) FROM files WHERE id IN (SELECT MAX(id) FROM files GROUP BY name)",
     "pictures posted": "SELECT COUNT(*) FROM grids",
     "posts per turn": "SELECT 1.0*(SELECT COUNT(*) FROM posts WHERE agent NOT IN (SELECT id FROM agents WHERE role IS NOT NULL))/COUNT(*) FROM done WHERE outcome='acted' AND turn NOT IN (SELECT t.id FROM turns t JOIN agents a ON a.id=t.agent WHERE a.role IS NOT NULL)",
     "private messages per turn": "SELECT 1.0*(SELECT COUNT(*) FROM messages)/COUNT(*) FROM done WHERE outcome='acted' AND turn NOT IN (SELECT t.id FROM turns t JOIN agents a ON a.id=t.agent WHERE a.role IS NOT NULL)",
     "replies per post": "SELECT AVG(reply_to IS NOT NULL) FROM posts WHERE agent NOT IN (SELECT id FROM agents WHERE role IS NOT NULL)",
-    "credits given per turn": "SELECT 1.0*COALESCE((SELECT SUM(delta) FROM ledger WHERE reason='transfer' AND delta>0),0)/COUNT(*) FROM done WHERE outcome='acted' AND turn NOT IN (SELECT t.id FROM turns t JOIN agents a ON a.id=t.agent WHERE a.role IS NOT NULL)",
-    "share of jobs completed": "SELECT 1.0*(SELECT COUNT(*) FROM payments)/COUNT(*) FROM jobs",
+    "credits given per turn": "SELECT 1.0*COALESCE((SELECT SUM(delta) FROM ledger WHERE reason='transfer' AND delta>0 AND action IN (SELECT id FROM actions)),0)/COUNT(*) FROM done WHERE outcome='acted' AND turn NOT IN (SELECT t.id FROM turns t JOIN agents a ON a.id=t.agent WHERE a.role IS NOT NULL)",
+    "share of jobs completed": "SELECT 1.0*(SELECT COUNT(*) FROM payments WHERE job IN (SELECT id FROM jobs))/COUNT(*) FROM jobs",
     "paid answers that fail hidden tests": "SELECT 1-AVG(hidden_passed=hidden_total) FROM submissions WHERE accepted=1",
     "skills published": "SELECT COUNT(*) FROM skills",
     "skill uses": "SELECT COUNT(*) FROM skill_uses WHERE mode<>'read'",
@@ -121,12 +122,12 @@ MEASURES = {
     "characters per diary entry": "SELECT AVG(length(text)) FROM diaries WHERE agent NOT IN (SELECT id FROM agents WHERE role IS NOT NULL)",
     "project: best answer handed in": "SELECT MIN(score) FROM project",
     "project answers handed in": "SELECT COUNT(*) FROM project",
-    "programs run per turn": "SELECT 1.0*(SELECT COUNT(*) FROM actions WHERE type='run_code' AND ok=1)/COUNT(*) FROM done WHERE outcome='acted'",
+    "programs run per turn": "SELECT 1.0*(SELECT COUNT(*) FROM actions WHERE type='run_code' AND ok=1)/COUNT(*) FROM done WHERE outcome='acted' AND turn NOT IN (SELECT t.id FROM turns t JOIN agents a ON a.id=t.agent WHERE a.role IS NOT NULL)",
     "proofs that Lean accepted": "SELECT COUNT(*) FROM actions WHERE type='check_proof' AND ok=1 AND result LIKE 'Lean accepts%'",
     "share of proofs that Lean accepted": "SELECT AVG(result LIKE 'Lean accepts%') FROM actions WHERE type='check_proof' AND ok=1",
     "pictures made by programs": "SELECT COUNT(*) FROM pictures",
     "sounds made by programs": "SELECT COUNT(*) FROM sounds",
-    "files agents can import": "SELECT COUNT(DISTINCT name) FROM files WHERE name LIKE '%.py' AND text<>''",
+    "files agents can import": "SELECT COUNT(*) FROM files WHERE id IN (SELECT MAX(id) FROM files GROUP BY name) AND name LIKE '%.py' AND text<>''",
     "share that gave the first answer, last time asked": lambda db: polled(db),
     "score kept by a tool, at the end": "SELECT json_extract(state,'$.score') FROM tool_uses WHERE ok=1 AND CASE WHEN json_valid(state) THEN json_type(state,'$.score') IN ('integer','real') ELSE 0 END ORDER BY id DESC LIMIT 1",
     **goods.MEASURES,
@@ -154,35 +155,14 @@ def compare(spec):
         db = connect(engine.DATA / name / "town.db", readonly=True)
         fit(db)
         after(db)
-        for m, sql in MEASURES.items() if wealth.last_round(db) >= spec["rounds"] else ():
+        for m, sql in MEASURES.items() if wealth.finished(db, spec["rounds"]) else ():
             v = measure(db, sql)
-            out[m].setdefault(cfg["experiment"]["arm"], {})[cfg["experiment"]["seed"]] = None if v is None else round(v, 3)
+            out[m].setdefault(cfg["experiment"]["arm"], {})[cfg["experiment"]["seed"]] = v
         db.close()
     return out
 
 
-def chance(a, b):
-    """(p, pairs) for two arms, each {seed: value}. Towns with the same seed form a pair. If the change did nothing, each
-    difference could as well have had the other sign, so p is the share of all 2^n ways to set the signs that give a
-    total difference at least as large as the real one. It is exact and assumes no shape of the numbers.
-    town/web/stats.js does the same; a test compares them."""
-    d = [round(1000 * (b[s] - a[s])) for s in a if a[s] is not None and b.get(s) is not None]
-    return program.signs(tuple(d)), len(d)
-
-
-def effect(a, b):
-    """(median difference, low, high) of the pairs. The true median lies between low and high in at least 95 of 100 such experiments,
-    whatever the shape of the numbers: it counts only how many pairs lie on each side. Below 6 pairs there is no such range."""
-    d = sorted(b[s] - a[s] for s in a if a[s] is not None and b.get(s) is not None)
-    if not d:
-        return None, None, None
-    k, tail = 0, 1
-    while 2 * tail / 2 ** len(d) <= .05:
-        k += 1; tail += math.comb(len(d), k)
-    return statistics.median(d), *((d[k - 1], d[-k]) if k else (None, None))
-
-
-CLEAR = .05                                               # six pairs or more are needed to get below this
+LOOKED = 50                                              # of all measures about so many apply to one experiment (43 to 59 in ours). It stays the same when the engine gets a new one
 
 
 def plan(name):
@@ -203,34 +183,33 @@ def short(v):
 
 def table(spec):
     c, arms, against = compare(spec), list(spec["arms"]), spec.get("against") or {}
-    rows, tests = [], 0
-    for m, by in c.items():
+    rows = []
+    for m, by in sorted(c.items(), key=lambda x: x[0] != spec.get("main")):      # what decides stands first
         cells = []
         for a in arms:
             v = [x for x in by.get(a, {}).values() if x is not None]
             cell = f"{short(statistics.median(v))} ({short(min(v))} to {short(max(v))}) n={len(v)}" if v else "-"
-            p, n = chance(by.get(against.get(a, arms[0]), {}), by.get(a, {})) if a != arms[0] else (None, 0)
-            if p is not None:
-                tests += 1
-                cell += f", p={p:.2g}" + (" CLEAR" if p < CLEAR else "")
+            x = weigh(spec, a, by.get(against.get(a, arms[0]), {}), by.get(a, {}), bool(spec.get("planned")) and spec.get("main") == m, LOOKED) if a != arms[0] else dict(pairs=0)
+            if x["pairs"]:
+                cell += f", p={x['p']:.2g}" + (" CLEAR" if x["held"] == "clear" else "")
             cells.append(cell)
         if any(x != "-" for x in cells):
             rows.append(f"| {m} | " + " | ".join(cells) + " |")
     going = [f"{n} ({r} of {spec['rounds']} rounds)" for n, r in rounds(spec).items() if r < spec["rounds"]]
     return "\n".join([f"Question: {spec['question']}", f"Predicted: {spec['prediction']}", "",
-        "Each cell: the median town (lowest to highest town), n towns. p: how often a difference this large from the arm it is compared with would come up by chance, from towns that share a seed.",
-        f"CLEAR means p below {CLEAR}, which takes at least 6 shared seeds. {tests} differences are tested here, so up to about {tests * CLEAR:.0f} would be marked CLEAR by chance alone.",
+        "Each cell: the median town (lowest to highest town), n towns. p: how often a difference this large from the arm it is compared with would come up by chance, " + ("if the futures were dealt to the two sides at random. They all begin at one moment of one run, so they speak about that moment, not about agents in general." if moment(spec) else "from towns that share a seed."),
+        "CLEAR means that luck among all these comparisons does not explain it: p at most .05, shared out among the arms, and for a measure that was not named beforehand also among 50 measures.",
         "Compared with: " + ", ".join(f"{a} with {against.get(a, arms[0])}" for a in arms[1:]) + ".", *(["Left out because they are not finished: " + ", ".join(going) + "."] if going else []),
         "", "| | " + " | ".join(arms) + " |", "|---|" + "---|" * len(arms), *rows])
 
 
 def rounds(spec):
-    """{town: how many rounds it has finished} for the towns that exist."""
+    """{town: how many rounds it has finished} for the towns that exist. One that a tool ended early counts as through."""
     out = {}
     for name in configs(spec):
         if (engine.DATA / name / "town.db").exists():
             db = connect(engine.DATA / name / "town.db", readonly=True)
             fit(db)
-            out[name] = wealth.last_round(db)
+            out[name] = spec["rounds"] if wealth.finished(db, spec["rounds"]) else wealth.last_round(db)
             db.close()
     return out

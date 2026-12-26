@@ -3,7 +3,7 @@ All of it is worked out from the log. Wealth is credits plus owned map cells at 
 credits already given to a skill are not counted, because nobody can take them back."""
 import json, re
 
-from . import sorting
+from . import sorting, tools
 from .db import one
 
 
@@ -19,6 +19,12 @@ def config(db):
 def last_round(db):
     """The last round in which every turn is closed."""
     return one(db, "SELECT MAX(r.round) FROM rounds r WHERE (SELECT COUNT(*) FROM turns t JOIN done d ON d.turn=t.id JOIN agents a ON a.id=t.agent WHERE t.round=r.round AND a.role IS NULL)>=CASE WHEN json_valid(r.turn_order) THEN json_array_length(r.turn_order) ELSE 0 END") or 0
+
+
+def finished(db, rounds):
+    """Whether the run is through: it has had its rounds, or a tool of its maker ended it."""
+    last = last_round(db)
+    return last >= rounds or bool(last) and tools.over(db, config(db)) and last == one(db, "SELECT MAX(round) FROM rounds")
 
 
 def start(db):

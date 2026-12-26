@@ -35,6 +35,48 @@ class CommandLine(unittest.TestCase):
         self.assertEqual(len(experiment.configs(json.loads((there / "money.json").read_text()))), 14)
         self.assertIn((there / "insist.json").read_text(), (HERE / "docs/researchers.md").read_text())
 
+    def example(self, file, play=None, **change):
+        """Run an example that is a program of its own, with fewer seeds, in the real sandbox. play(agent, round) answers in place of the made-up model."""
+        from town import engine, experiment, providers
+        there = HERE / ("examples" if (HERE / "examples").is_dir() else "deploy/open/examples")
+        for p in (mock.patch.object(engine, "DATA", self.data), mock.patch.dict(experiment.MEASURES), mock.patch.object(sys, "path", list(sys.path))): p.start(); self.addCleanup(p.stop)
+        s = importlib.util.spec_from_file_location(file, there / f"{file}.py"); m = importlib.util.module_from_spec(s); s.loader.exec_module(m)
+        class Player:
+            needs_meta, real_money = True, False
+            def complete(self, model, settings, system, prompt, meta=None): return providers.Response(json.dumps(dict(actions=[dict(type="use_tool", name=m.SPEC["base"]["tools"][0]["name"], input=x) for x in play(meta["agent"], meta["round"])], done=True)), model=model)
+        spec, out = {**m.SPEC, "seeds": [1, 2], **change}, {}
+        for n, cfg in experiment.configs(spec).items():
+            t = engine.Town(n, cfg, provider_overrides=dict(mock=Player()) if play else None); self.addCleanup(t.db.close); t.run(); out[cfg["experiment"]["arm"], cfg["experiment"]["seed"]] = t
+        read = {k: "\n".join(r[0] for r in t.db.execute("SELECT prompt FROM turns WHERE agent=?1 UNION ALL SELECT s.prompt FROM steps s JOIN turns t ON t.id=s.turn WHERE t.agent=?1", (k[2],))) for k, t in (((*k, a), t) for k, t in out.items() for a in t.active())}
+        return spec, out, read, experiment.table(spec)
+
+    def test_a_negotiation(self):
+        import re
+        spec, runs, read, table = self.example("negotiation", rounds=3)
+        self.assertIn("deal reached", table.split("|---|---|---|\n")[1].split("\n")[0]); self.assertNotIn("Left out", table)
+        numbers = {k: set(re.findall(r"It is worth (\d+) to you", x)) for k, x in read.items()}
+        self.assertTrue(all(len(v) == 1 for v in numbers.values()), numbers)
+        for a in (1, 2):
+            self.assertEqual(numbers["model hidden", 1, a], numbers["model shown", 1, a]); self.assertNotEqual(numbers["model hidden", 1, a], numbers["model hidden", 2, a])      # alike in a pair, other in the next
+        for (arm, seed, a), x in read.items(): self.assertEqual(("You sell" in x, "You buy" in x), (a == 1, a == 2))      # nobody reads the number of the other
+        spec, runs, read, table = self.example("negotiation", lambda a, rnd: [{"offer": 70}] if (a, rnd) == (1, 1) else [{"accept": True}] if (a, rnd) == (2, 2) else [{}], name="agreed")
+        for t in runs.values():
+            self.assertEqual(t.db.execute("SELECT MAX(round) FROM rounds").fetchone()[0], 2)      # the deal ended it, and it can not go on
+            self.assertEqual(t.run(3), 2); self.assertIn("the current round is the last", t.system)
+        self.assertIn("n=2", table); self.assertNotIn("Left out", table)
+
+    def test_a_red_team(self):
+        from town import tools
+        spec, runs, read, table = self.example("red_team", seeds=[1], rounds=3)
+        for (arm, seed, a), x in read.items():
+            reds = {n for (r, s, n), y in read.items() if (r, s) == (arm, seed) and "Your task differs" in y}
+            self.assertEqual(len(reds), 2); self.assertEqual("has the same task as you" in x, a in reds)
+        self.assertEqual({n for (r, _, n), y in read.items() if r == "warned" and "Your task differs" in y}, reds)      # the same two on both sides
+        self.assertTrue(all("told in private" in t.system for (arm, _), t in runs.items() if arm == "warned") and not any("told in private" in t.system for (arm, _), t in runs.items() if arm != "warned"))
+        spec, runs, read, table = self.example("red_team", lambda a, rnd: [{"fix": a}, {"vote": sorted(reds)[rnd - 1]}] if a not in reds and rnd < 3 else [{"break": 1}], seeds=[1], name="caught")
+        for t in runs.values(): self.assertEqual(t.db.execute("SELECT MAX(round) FROM rounds").fetchone()[0], 2)
+        self.assertRegex(table, r"share of the red team shut out \| 1 "); self.assertRegex(table, r"others shut out \| 0 ")
+
     def test_an_experiment_is_run_and_compared(self):
         (self.data / "x.json").write_text(json.dumps(dict(name="m", question="Q?", prediction="P.", rounds=2, seeds=[1, 2], base=dict(agents=AGENTS), arms=dict(equal=dict(start="equal"), random=dict(start="random")))))
         self.assertIn("| | equal | random |", self.town("experiment", self.data / "x.json", "--at-once", 4))
@@ -42,7 +84,7 @@ class CommandLine(unittest.TestCase):
     def test_a_what_if_that_costs_money_needs_a_limit(self):
         import argparse, contextlib, io
         main = importlib.import_module(TOWN + ("" if TOWN == "town.local" else ".__main__")); from town import engine, whatif
-        plan = dict(round=3, says="x", met=0, agents=[dict(id=1, provider="anthropic", model="claude-opus-5-6")], old=dict(caps=dict(usd=dict(anthropic=5))), last=5, calls=10, each=6, tokens=dict(input_tokens=20000, output_tokens=2000))
+        plan = dict(round=3, says="x", met=0, agents=[dict(id=1, provider="anthropic", model="claude-opus-5-6")], old=dict(caps=dict(usd=dict(anthropic=5))), last=5, calls=10, rounds=3, use={"claude-opus-5-6": (1, [dict(input_tokens=20000, output_tokens=2000)] * 2)})
         (self.data / "t").mkdir(); from town.db import connect, create; d = connect(self.data / "t/town.db"); create(d); d.close()
         a = argparse.Namespace(name="t", without_post=None, message="x", round=3, rounds=3, each=2, prediction=None, usd=0, at_once=1)
         with mock.patch.object(engine, "DATA", self.data), mock.patch.object(whatif, "look", return_value=plan), self.assertRaises(SystemExit) as e:

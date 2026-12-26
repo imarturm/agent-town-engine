@@ -26,5 +26,6 @@ if __name__ == "__main__":
     bad = [d for d in done if d[1]]
     for n, _, err in bad:
         print(f"--- {n}\n{err[-2500:]}")
-    print(f"{len(done) - len(bad)} of {len(done)} tests passed")
+    skipped = [n for n, code, err in done if not code and "OK (skipped=" in err]
+    print(f"{len(done) - len(bad) - len(skipped)} of {len(done)} tests passed" + f", {len(skipped)} left out: {', '.join(skipped)}" * bool(skipped))
     sys.exit(bool(bad))

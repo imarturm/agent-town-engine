@@ -203,7 +203,7 @@ def try_out(a):
         if isinstance(spec.get("items"), dict):
             spec["items"] = trial.from_file(spec["items"], file.parent)
         spec = trial.check(spec, home=True); name = spec.setdefault("name", trial.named(spec["question"])); folder = engine.DATA / "tests" / name
-        who = [(m["provider"], m["model"]) for m in spec["models"]]; why = hush(who, "Look through the answers, then run the same command with --reviewed")
+        who = [(m["provider"], m["model"]) for m in trial.asked(spec)]; why = hush(who, "Look through the answers, then run the same command with --reviewed")
         if a.reviewed and why and ("OpenAI" in why or "say so" in why):
             why = None
         yes = not a.no_stream and not a.try_ and ask(); live = None; began = time.monotonic()

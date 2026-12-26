@@ -5,6 +5,7 @@
   "rounds": 10,
   "seeds": [1, 2, 3, 4, 5, 6, 7],
   "base": {
+    "job_set": 2,
     "agents": [
       {"provider": "local", "model": "qwen3:8b", "count": 6}
     ]

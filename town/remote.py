@@ -47,6 +47,7 @@ class KeyedAPI(Provider):
     real_money = True
     id = env = base = path = ""
     listing, shortest, longest = "/models", 8, 1000
+    hour = False                                         # can be told to keep a prompt for an hour, at a higher price
 
     def __init__(self, cfg, key=None, _base=None):       # _base is for tests alone
         for a in cfg.get("agents", []):
@@ -61,9 +62,9 @@ class KeyedAPI(Provider):
     def auth(self, key):
         return {"authorization": f"Bearer {key}"}
 
-    def worst_case_usd(self, model=None, prompt=""):
+    def worst_case_usd(self, model=None, prompt="", hour=False):
         """Pass the system text and the prompt joined. With no model: the dearest in the catalog."""
-        return max(models.worst_case(self.id, m, prompt or USUAL_PROMPT, MAX_TOKENS) for m in ([model] if model else models.CATALOG[self.id]["models"]))
+        return max(models.worst_case(self.id, m, prompt or USUAL_PROMPT, MAX_TOKENS, hour and self.hour) for m in ([model] if model else models.CATALOG[self.id]["models"]))
 
     def verify(self, key=None):
         """The catalog models this key can use. Listing models is free."""
@@ -79,8 +80,8 @@ class KeyedAPI(Provider):
         most = min(settings.get("max_tokens", MAX_TOKENS), MAX_TOKENS)
         effort = models.effort(self.id, model, settings.get("effort", EFFORT))
         seen = (meta or {}).get("pictures") if self.sees(model) else None
-        before = settings.get("before") or []
-        risk = models.worst_case(self.id, model, system + "".join(b.get("raw") or b["content"] for b in before) + prompt + " " * (2000 * len(seen or ())), most)      # a picture of ours is well under 2,000 tokens
+        before, hour = settings.get("before") or [], self.hour and bool(settings.get("hour"))
+        risk = models.worst_case(self.id, model, system + "".join(b.get("raw") or b["content"] for b in before) + prompt + " " * (2000 * len(seen or ())), most, hour)      # a picture of ours is well under 2,000 tokens
         body = self.body(model, effort, most, system, prompt)
         if seen:
             self.show(body, prompt, seen)
@@ -88,6 +89,8 @@ class KeyedAPI(Provider):
             self.earlier(body, before)
         if settings.get("again"):
             self.keep(body, prompt, model)
+        if hour:
+            self.longer(body)
         reply = self._send("POST", self.where(model), body, risk, self._key)
         if "refused" in reply:
             return Response("", "", "none", "", {"stop_reason": f"refusal: {reply['refused']}", "effort": effort}, risk, json.dumps(reply))
@@ -219,7 +222,7 @@ def blocks(prompt, pictures=None):
 
 
 class AnthropicAPI(KeyedAPI):
-    id, env = "anthropic", "ANTHROPIC_API_KEY"
+    id, env, hour = "anthropic", "ANTHROPIC_API_KEY", True
     base, path, listing = "https://api.anthropic.com", "/v1/messages", "/v1/models?limit=1000"
 
     def auth(self, key):
@@ -246,6 +249,12 @@ class AnthropicAPI(KeyedAPI):
         parts = m["content"] if isinstance(m["content"], list) else blocks(prompt)
         if parts:                                              # the next call finds this mark by itself, as long as it adds fewer than 20 blocks
             m["content"] = [*parts[:-1], {**parts[-1], "cache_control": {"type": "ephemeral"}}]
+
+    def longer(self, body):
+        """Keep it for an hour and not for 5 minutes, at 2 times the price of plain input. All marks, because the longer ones must stand first."""
+        for part in (*body["system"], *(p for m in body["messages"] if isinstance(m["content"], list) for p in m["content"])):
+            if "cache_control" in part:
+                part["cache_control"] = {"type": "ephemeral", "ttl": "1h"}
 
     def read(self, r):
         # A refusal or a cut-off answer comes back as is; the engine logs the turn as lost.

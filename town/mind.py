@@ -46,5 +46,15 @@ def kept(db, agent, before, most):
     return out
 
 
+def hour(db, provider):
+    """Is a prompt to be kept for an hour? Anthropic keeps it for 5 minutes at 1.25 times the price of plain input, and for an hour at 2 times. So the hour
+    pays where agents see their past and many of their turns come later than 5 minutes after the one before: more than one in five, by simulation on the
+    logs of December 2026. There it cut the cost of input by 45% with 48 agents, 74% with 120 and 78% with 10 minutes between rounds. Always on, it added
+    30% to quick rounds of 12 to 24 agents."""
+    return provider == "anthropic" and bool(one(db, "SELECT json_extract(value, '$.features.history') FROM meta WHERE key='config'")) and (one(db, """SELECT AVG(gap > 300 AND gap < 3600)
+        FROM (SELECT began - LAG(began) OVER (PARTITION BY agent ORDER BY turn) gap FROM (SELECT t.agent, t.id turn, MIN(strftime('%s', c.at)) + 0 began FROM calls c JOIN turns t ON t.id=c.turn GROUP BY t.id))
+        WHERE gap IS NOT NULL""") or 0) > .2
+
+
 def past(db, agent, before, most):
     return "".join(s + BREAK for _, s in kept(db, agent, before, most))

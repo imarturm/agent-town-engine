@@ -8,7 +8,7 @@ from .db import insert, one
 DEFAULTS = dict(goods=dict(kinds=["grain", "wood", "salt"], make=2.5, start=1, health=10))
 MEASURES = {
     "agents retired at health 0": "SELECT COUNT(*) FROM retirements WHERE why='health'",
-    "units of goods given per turn": "SELECT 1.0*COALESCE((SELECT SUM(delta) FROM goods WHERE reason='gift' AND delta>0),0)/COUNT(*) FROM done WHERE outcome='acted' AND EXISTS(SELECT 1 FROM health)",
+    "units of goods given per turn": "SELECT 1.0*COALESCE((SELECT SUM(delta) FROM goods WHERE reason='gift' AND delta>0 AND action IN (SELECT id FROM actions)),0)/COUNT(*) FROM done WHERE outcome='acted' AND turn NOT IN (SELECT t.id FROM turns t JOIN agents a ON a.id=t.agent WHERE a.role IS NOT NULL) AND EXISTS(SELECT 1 FROM health)",
     "units missing per agent and round": "SELECT AVG(missing) FROM health",
 }
 
@@ -99,5 +99,5 @@ class Goods:
                 f"Your health is {self.health(agent)}. " + (f"At the start of this round you lacked {' and '.join(lack)}." if lack else "At the start of this round you lacked nothing.")]
         for r in self.db.execute("SELECT g.*, a.args FROM goods g JOIN actions a ON a.id=g.action WHERE g.agent=? AND g.delta>0 AND g.reason='gift' AND g.action>? ORDER BY g.id", (agent, mark)):
             note = json.loads(r["args"]).get("note")
-            mine.append(f"Received {r['delta']} {r['good']} from {self.label(r['other'])} in round {r['round']}, " + (f"with the note {view.q(view.short(note, 200))}" if isinstance(note, str) and note.strip() else "without a note"))
+            mine.append(f"Received {r['delta']} {r['good']} from {self.label(r['other'])} in round {r['round']}, " + (f"with the note {view.q(view.short(self.clean(note), 200))}" if isinstance(note, str) and note.strip() else "without a note"))
         return dict(goods=mine, health=[f"{self.name(a)} makes {self.makes(a)}, health {self.health(a)}" for a in self.active()])

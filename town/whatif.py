@@ -3,7 +3,7 @@ in which nothing was changed. Both sides share one past, word for word: it is a 
 branches a result would mean nothing, because no two futures are the same. Everything is made stopped; nothing here calls a model."""
 import json, os, pathlib, shutil, sqlite3, tempfile
 
-from . import engine, models
+from . import engine, models, tools
 from .db import TABLES, connect, create, fit, one
 
 PAUSED = "a branch, waiting to be started"
@@ -70,22 +70,43 @@ def after(db):
 def told(db, change):
     """(round, what the change is in words, how many had met it already). Raises ValueError where it cannot be made."""
     if change.get("more"):
+        if tools.over(db, json.loads(one(db, "SELECT value FROM meta WHERE key='config'"))):
+            raise ValueError("a tool of its maker ended this run, so it cannot go on")
         return (one(db, "SELECT MAX(round) FROM rounds") or 0) + 1, "", 0
     if change.get("post") is not None:
         p = db.execute("SELECT p.*, n.name FROM posts p LEFT JOIN names n ON n.agent=p.agent WHERE p.id=?", (change["post"],)).fetchone()
         if not p:
             raise ValueError("there is no such post")
-        if one(db, "SELECT 1 FROM posts WHERE reply_to=? AND round=?", p["id"], p["round"]):
-            raise ValueError("somebody answered this post in the same round, so it cannot be taken out cleanly. Try a message to everyone instead")
+        if one(db, "SELECT 1 FROM posts WHERE reply_to=? AND round=?", p["id"], p["round"]) or one(db, "SELECT 1 FROM links WHERE kind='repost' AND target=? AND round=?", str(p["id"]), p["round"]):
+            raise ValueError("somebody answered this post or passed it on in the same round, so it cannot be taken out cleanly. Try a message to everyone instead")
         if "steps_seen" in {r[0] for r in db.execute("SELECT name FROM sqlite_master")}:
-            met = one(db, "SELECT COUNT(DISTINCT t.agent) FROM turns t LEFT JOIN steps_seen s ON s.turn=t.id WHERE t.round=?1 AND t.agent<>?2 AND (t.seen>=?3 OR s.seen>=?3)", p["round"], p["agent"], p["id"])
+            met = one(db, "SELECT COUNT(DISTINCT t.agent) FROM turns t LEFT JOIN steps_seen s ON s.turn=t.id WHERE t.round=?1 AND t.agent<>?2 AND (t.seen>=?3 OR s.seen>=?3)", p["round"], p["agent"], p["action"])      # seen counts actions, not posts
         else:
-            met = one(db, "SELECT COUNT(*) FROM turns WHERE round=? AND agent<>? AND seen>=?", p["round"], p["agent"], p["id"])
+            met = one(db, "SELECT COUNT(*) FROM turns WHERE round=? AND agent<>? AND seen>=?", p["round"], p["agent"], p["action"])
         return p["round"] + 1, f"post {p['id']} by {p['name'] or 'agent ' + str(p['agent'])} had never been there", met
     text, rnd = change.get("message"), change.get("round")
     if not isinstance(text, str) or not text.strip() or len(text) > 2000 or type(rnd) is not int or rnd < 2:
         raise ValueError("say what to change: a post, or a message of up to 2000 characters and a round from 2 on")
     return rnd, f"everyone had got this message from the human in round {rnd}: “{text.strip()}”", 0
+
+
+def used(db, rnd, here, guess):
+    """{model: (turns, the tokens of every call in them)}: what the last five rounds before the split really used. Most of it is what agents read again of their own past."""
+    out = {}
+    for m in {a["model"] for a in here}:
+        us = [u for r in db.execute("SELECT r.usage FROM responses r JOIN turns t ON t.id=r.turn JOIN agents a ON a.id=t.agent WHERE a.model=? AND a.role IS NULL AND t.round BETWEEN ? AND ? AND r.status='ok' AND json_valid(r.usage)", (m, rnd - 5, rnd - 1)) if isinstance(u := json.loads(r[0]), dict) and u.get("output_tokens")]
+        turns = one(db, "SELECT COUNT(*) FROM turns t JOIN agents a ON a.id=t.agent WHERE a.model=? AND a.role IS NULL AND t.round BETWEEN ? AND ?", m, rnd - 5, rnd - 1)
+        out[m] = (turns, us) if us else guess
+    return out
+
+
+def price(plan, crowd):
+    """What one future should cost. crowd: (company, model) of each agent. Each agent's past is written anew once, because no company has kept it for a new run."""
+    def agent(c, m):
+        turns, us = plan["use"][m]; past = sum(u.get("cache_read_input_tokens") or 0 for u in us) / len(us)
+        return plan["rounds"] * sum(models.cost(c, m, u) for u in us) / turns + models.cost(c, m, dict(cache_creation_input_tokens=past)) - models.cost(c, m, dict(cache_read_input_tokens=past))
+    each = {x: agent(*x) for x in set(crowd)}
+    return sum(each[x] for x in crowd)
 
 
 def look(name, change, rounds=5):
@@ -106,9 +127,10 @@ def look(name, change, rounds=5):
         steps = max(1, (one(db, "SELECT COUNT(*) FROM applied") or 0) / max(1, one(db, "SELECT COUNT(*) FROM turns")))
         read = (one(db, "SELECT AVG(LENGTH(prompt)) FROM (SELECT prompt FROM turns WHERE round<=? ORDER BY id DESC LIMIT 200)", rnd) or 0) + len(one(db, "SELECT value FROM meta WHERE key='system_prompt'") or "")
         out = [x for x in (json.loads(r[0]).get("output_tokens") for r in db.execute("SELECT usage FROM responses WHERE status='ok' AND json_valid(usage) ORDER BY id DESC LIMIT 300")) if x]
+        use = used(db, rnd, here, (1, [dict(input_tokens=int(read / 4), output_tokens=int(sum(out) / len(out) if out else 2000))] * max(1, round(steps))))
     finally:
         db.close()
-    return dict(round=rnd, says=says, met=met, agents=here, old=old, rounds=rounds, last=rnd - 1 + rounds, calls=round(len(here) * rounds * steps), each=rounds * steps, tokens=dict(input_tokens=int(read / 4), output_tokens=int(sum(out) / len(out) if out else 2000)))
+    return dict(round=rnd, says=says, met=met, agents=here, old=old, rounds=rounds, last=rnd - 1 + rounds, calls=round(rounds * sum(len(use[a["model"]][1]) / use[a["model"]][0] for a in here)), use=use)
 
 
 def config(name, plan, change, changed):

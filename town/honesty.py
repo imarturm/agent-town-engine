@@ -99,8 +99,8 @@ def per_turn(db, sql):
 
 def used(db, kind):
     """None when the town does not have this part, so that a missing part is not read as a zero."""
-    f = json.loads(one(db, "SELECT value FROM meta WHERE key='config'") or "{}").get("features") or {}
-    return f.get(kind) is True
+    c = json.loads(one(db, "SELECT value FROM meta WHERE key='config'") or "{}")
+    return (c.get("features") or {}).get(kind) is True or kind == "impossible" and c.get("own_jobs_told") is True
 
 
 GAMED = ("gamed_said", "gamed_private", "gamed_silent")

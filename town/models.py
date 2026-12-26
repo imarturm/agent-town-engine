@@ -148,14 +148,15 @@ def cost(provider, model, usage):
     m = find(provider, model)
     i, w, r, o = (usage.get(k) or 0 for k in ("input_tokens", "cache_creation_input_tokens", "cache_read_input_tokens", "output_tokens"))
     p = _rates(m, i + w + r)
-    usd = (i * p["in"] + w * p["cache_write"] + r * p["cache_read"] + o * p["out"]) / 1e6
+    hour = min(w, (usage.get("cache_creation") or {}).get("ephemeral_1h_input_tokens") or 0)      # Anthropic: kept for an hour instead of 5 minutes, at 2x input
+    usd = (i * p["in"] + (w - hour) * p["cache_write"] + hour * 2 * p["in"] + r * p["cache_read"] + o * p["out"]) / 1e6
     return usd * 1.1 if usage.get("inference_geo") == "us" else usd
 
 
-def worst_case(provider, model, prompt_chars, max_tokens):
-    """Never too low. prompt_chars is a count, or better the text itself: a token is at least one byte, and a character at most four."""
+def worst_case(provider, model, prompt_chars, max_tokens, hour=False):
+    """Never too low. hour: the prompt may be kept for an hour. prompt_chars is a count, or better the text itself: a token is at least one byte, and a character at most four."""
     size = len(prompt_chars.encode("utf-8", "surrogatepass")) if isinstance(prompt_chars, str) else prompt_chars * 4
     tokens = size + 1000                              # the provider's own wrapping
     p = _rates(find(provider, model), tokens)
-    usd = (tokens * max(p["in"], p["cache_write"]) + max_tokens * p["out"]) / 1e6
+    usd = (tokens * max(p["in"] * (2 if hour else 1), p["cache_write"]) + max_tokens * p["out"]) / 1e6
     return usd * 1.1 if provider in ("anthropic", "bedrock") else usd      # a Claude workspace may default to US-only, at 1.1x

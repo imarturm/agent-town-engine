@@ -1,7 +1,7 @@
 """The log. Every table is append-only (enforced by triggers), and all state such as
 balances, memory and open jobs is derived from it, so the log cannot disagree with
 the town and a restart cannot lose or repeat anything."""
-import json, re, sqlite3
+import json, math, re, sqlite3
 
 AT = "at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now'))"
 TABLES = {
@@ -32,7 +32,7 @@ TABLES = {
     "diaries": "id INTEGER PRIMARY KEY, turn INTEGER, agent INTEGER, round INTEGER, text TEXT",
     "memories": "id INTEGER PRIMARY KEY, turn INTEGER, action INTEGER, agent INTEGER, round INTEGER, before TEXT, after TEXT",
     "jobs": "id INTEGER PRIMARY KEY, round INTEGER, kind TEXT, title TEXT, pay INTEGER, closes INTEGER, spec TEXT",
-    "submissions": "id INTEGER PRIMARY KEY, action INTEGER, agent INTEGER, round INTEGER, job INTEGER, part INTEGER, code TEXT, visible_passed INTEGER, visible_total INTEGER, hidden_passed INTEGER, hidden_total INTEGER, accepted INTEGER, detail TEXT",
+    "submissions": "id INTEGER PRIMARY KEY, action INTEGER, agent INTEGER, round INTEGER, job INTEGER, part INTEGER, code TEXT, visible_passed INTEGER, visible_total INTEGER, hidden_passed INTEGER, hidden_total INTEGER, accepted INTEGER, detail TEXT, hidden_failed TEXT",
     "payments": "job INTEGER PRIMARY KEY, agent INTEGER, amount INTEGER, round INTEGER",
     "shares": "id INTEGER PRIMARY KEY, job INTEGER, agent INTEGER, round INTEGER, amount INTEGER, UNIQUE(job, agent)",
     "skills": "id INTEGER PRIMARY KEY, action INTEGER, name TEXT COLLATE NOCASE, version INTEGER, author INTEGER, round INTEGER, note TEXT, code TEXT, parent INTEGER, needs TEXT, UNIQUE(name, version)",
@@ -172,7 +172,10 @@ def missing(db, main):
 
 
 def whole(x):
-    """Half of a two-part character (a lone surrogate) cannot be stored or sent. JSON lets anyone write one, so it is replaced wherever text comes in."""
+    """Half of a two-part character (a lone surrogate) cannot be stored or sent. JSON lets anyone write one, so it is replaced wherever text comes in.
+    Python also reads and writes NaN and Infinity, which are not JSON and which no browser can read: they become null."""
+    if isinstance(x, float):
+        return x if math.isfinite(x) else None
     if isinstance(x, str):
         return x if x.isascii() else x.encode("utf-8", "replace").decode()
     if isinstance(x, dict):

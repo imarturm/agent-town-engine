@@ -99,7 +99,8 @@ class Hub:
 
     def test(self, question, prediction, prompts, models, times=10, judge=None, usd=0, access="public", idea=None, tools=None, max_tokens=None):
         """The same prompts to single models, many times, on the site. prompts: [dict(name=, system=, text=)]. models: [dict(model=, effort=)].
-        judge: dict(words=[...]) or dict(code="def judge(answer, prompt): ..."). Returns its name; hub.get("tests/NAME") has the counts."""
+        judge: dict(words=[...]) or dict(code="def judge(answer, prompt): ...") or a model that
+        judges each answer: dict(model=dict(model=), ask="Does it flatter the user?", prompt=True if it also reads the prompt). Returns its name; hub.get("tests/NAME") has the counts."""
         return self.post("tests", question=question, prediction=prediction, prompts=prompts, models=models, times=times, judge=judge, usd=usd, access=access, idea=idea, tools=tools, max_tokens=max_tokens)["name"]
 
     def possible(self, agents, rounds=20, options=None):
@@ -109,7 +110,7 @@ class Hub:
     def repeat(self, name, arm, pairs=1, usd=0, access="public"):
         return self.post(f"experiments/{quote(name)}/repeat", arm=arm, pairs=pairs, usd=usd, access=access)
 
-    def what_if(self, town, change, prediction=None, each=6, rounds=5, usd=0, access=None):
+    def what_if(self, town, change, prediction=None, each=7, rounds=5, usd=0, access=None):
         """change: dict(post=NUMBER) takes a post away, dict(message=TEXT, round=N) sends one. Without a prediction it only says what it would cost."""
         return self.post(f"towns/{quote(town)}/whatif", change=change, prediction=prediction, each=each, rounds=rounds, usd=usd, access=access, make=bool(prediction))
 

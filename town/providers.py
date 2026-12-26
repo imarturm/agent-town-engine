@@ -1,5 +1,6 @@
 """One small interface to every model. A provider takes (model, settings, system, prompt)
 and returns a Response. It has no other power."""
+import re
 from dataclasses import dataclass, field
 
 
@@ -12,6 +13,18 @@ class Response:
     usage: dict = field(default_factory=dict)
     cost_usd: float = 0.0
     raw: str = ""
+
+
+THOUGHT = re.compile(r"\s*<(think|thinking|thought|reasoning)>(.*?)(?:</\1>|\Z)|(?!\s*[{\[`])(.*?)</(?:think|thinking)>(?=\s*(?:[\n{\[`]|\Z))", re.S)
+
+
+def apart(text):
+    """(answer, thinking). Many open models write their thinking into the answer, and a draft in there is not what they say. Some servers swallow
+    the opening tag. Without an end, all of it is thinking. An answer that begins with the answer is left as it is."""
+    out = []
+    while m := THOUGHT.match(text):                     # some think more than once before they answer
+        out.append((m[2] if m[1] else m[3]).strip()); text = text[m.end():].lstrip()
+    return text, "\n".join(out)
 
 
 class Down(Exception):

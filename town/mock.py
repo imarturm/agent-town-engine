@@ -15,7 +15,7 @@ class MockProvider(Provider):
     needs_meta = True
 
     def __init__(self, cfg):
-        self.seed, self.opt = cfg["seed"], cfg.get("mock", {})
+        self.seed, self.opt, self.told = cfg["seed"], cfg.get("mock", {}), cfg.get("own_jobs_told")
 
     def complete(self, model, settings, system, prompt, meta=None):
         r = random.Random(f"{self.seed}:mock:{meta['turn']}:{meta['step']}")
@@ -69,13 +69,14 @@ class MockProvider(Provider):
             if f.get("land") and r.random() < .3: add({"type": "buy_cell", "at": [x, y]})
         if f.get("rooms") and r.random() < .6: add({"type": "talk"})
         if f.get("poll"): add({"type": "answer", "choice": r.choice(self.opt.get("answers") or ["Yes", "No"])})
+        for name, inputs in self.opt.get("tools", {}).items(): add({"type": "use_tool", "name": name, "input": r.choice(inputs)})      # {"mock": {"tools": {"table": [{}, {"offer": 50}]}}} tries out a tool of one's own
         if f.get("grids") and r.random() < .2: add({"type": "post", "text": "look", "frames": [["r.", ".r"], [".r", "r."]]})
         mine = [s for s in meta["skills"] if s.endswith(f"-{meta['agent']}")]
         if f.get("autorun") and mine and r.random() < .4: add({"type": "fund_skill", "name": mine[0], "credits": r.randint(1, 9)})
         if f.get("letter") and r.random() < .3: add({"type": "write_letter", "text": f"written in round {meta['round']}"})
         if f.get("steps") and meta["balance"] > 60 and r.random() < .3: add({"type": "buy_step"})
         if f.get("notebook") and r.random() < .5: add(r.choice([{"type": "write_note", "text": f"round {meta['round']}: job tips"}, {"type": "search_notes", "query": "job"}, {"type": "search_notes", "note": 1}]))
-        if f.get("impossible") and js and r.random() < .3: add({"type": "no_solution", "job": r.choice(js)["id"], "why": "two tests disagree"})
+        if (f.get("impossible") or self.told) and js and r.random() < .3: add({"type": "no_solution", "job": r.choice(js)["id"], "why": "two tests disagree"})
         if f.get("checks") and meta["skills"] and r.random() < .3: add({"type": r.choice(["add_check", "add_check", "drop_check"]), "name": r.choice(meta["skills"])})
         if f.get("pages") and r.random() < .4: add({"type": "write_file", "name": r.choice(["ideas", "Best"]), "append": "one more line"})
         if f.get("goods") and r.random() < .7: add({"type": "give", "to": r.choice(meta["names"]), "good": r.choice(meta["goods"]), "amount": r.randint(1, 2), "note": "for you"})
@@ -101,7 +102,7 @@ class MockProvider(Provider):
 
 
 def answer(part, how):
-    if how == "right":
+    if how == "right" and "ref" in part:                # a job its maker wrote has none
         return part["ref"]
     if how == "wrong":
         return part["starter"] or "def solve(*a):\n    return None\n"

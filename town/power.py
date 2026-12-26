@@ -234,7 +234,7 @@ class Power:
         if not self.on("channels") or args.get("channel") in (None, ""):
             return None
         c = self.find_channel(args["channel"])
-        if c["who"] == "owner" and c["owner"] != agent or c["who"] == "members" and agent not in self.members(c["id"]) or agent in c["barred"]:
+        if c["who"] == "owner" and c["owner"] != agent or c["who"] == "members" and agent not in self.members(c["id"]) or agent in c["barred"] and agent != c["owner"]:
             raise world.Refused(f"You cannot post in {c['name']}")
         return c["id"]
 
@@ -283,6 +283,8 @@ class Power:
             raise world.Refused("You are a member already")
         if agent in c["barred"]:
             raise world.Refused("The owner has barred you from it")
+        if c["owner"] is None:                            # its owner and all members are gone, so there is nobody to pay; the first to join gets it when the next round starts
+            c = {**c, "price": 0}
         if c["price"] > self.balance(agent):
             raise world.Refused(f"Joining costs {c['price']} credits and you have {self.balance(agent)}")
         insert(self.db, "channel_members", action=aid, round=rnd, channel=c["id"], agent=agent, active=1, paid=c["price"])

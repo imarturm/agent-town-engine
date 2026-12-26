@@ -29,12 +29,23 @@ def place(url):
     return u.scheme, u.hostname, port or (443 if u.scheme == "https" else 80), (u.path or "/") + (f"?{u.query}" if u.query else "")
 
 
+def outside(address):
+    """Whether a number is on the public internet, also the older one that some newer numbers carry inside."""
+    a = ipaddress.ip_address(address.split("%")[0])
+    if a.version == 6 and (a.ipv4_mapped or any(a in n for n in CARRY)):
+        a = ipaddress.ip_address(int(a) & 0xffffffff)
+    return a.is_global and not a.is_multicast and not getattr(a, "is_site_local", False)
+
+
+CARRY = [ipaddress.ip_network(n) for n in ("::/96", "64:ff9b::/96")]
+
+
 def number(host, port):
     try:
         found = {x[4][0] for x in socket.getaddrinfo(host, port, type=socket.SOCK_STREAM)}
     except (OSError, UnicodeError):
         raise Fault("There is no server at that address") from None
-    if not local() and not all(ipaddress.ip_address(x.split("%")[0]).is_global and not ipaddress.ip_address(x.split("%")[0]).is_multicast for x in found):
+    if not local() and not all(outside(x) for x in found):
         raise Fault("That address is not on the public internet")
     return sorted(found, key=lambda x: ":" in x)[0]
 

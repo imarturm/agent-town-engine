@@ -4,10 +4,10 @@ or a tool on a server outside, reached over MCP (mcp.py) through a connection th
 And `search`: everything that was said to all, found by its words; `ask`: another AI model answers one question, paid by the owner of the
 agent; `numpy`: programs can use numpy; `lean`: agents can have proofs checked (lean.py); `poll`: a question that every agent is asked again every few rounds."""
 import ast
-import json, re
+import hashlib, json, re
 
 from . import lean, mcp, view
-from .db import insert, one
+from .db import insert, one, whole
 
 DEFAULTS = dict(brief="", tools=[], tool=dict(output=4000, input=6000, state=200_000), find=dict(found=10, shown=300), poll=None, ask=dict(each=3, chars=12_000, answer=6000))
 NEW = ("search", "tools", "ask", "numpy", "lean", "poll")
@@ -37,6 +37,8 @@ def check(c):
                 ast.parse(t["code"])
             except (SyntaxError, ValueError, MemoryError, RecursionError) as e:
                 raise ValueError(f"the program of the tool {t['name']} is not valid Python" + (f": {e.msg} in line {e.lineno}" if isinstance(e, SyntaxError) else "")) from None
+        if t.get("ends", False) is not False and (t["ends"] is not True or "code" not in t or c.get("shift")):
+            raise ValueError('"ends" is true or false, and only a program in a run with rounds can have it')
     if len({t["name"] for t in ts}) < len(ts):
         raise ValueError("two tools have the same name")
     c["features"]["tools"], p = bool(ts), c.get("poll")
@@ -49,6 +51,16 @@ def check(c):
     c["features"]["poll"] = p is not None
 
 
+def over(db, cfg):
+    """Whether a tool that may end the run ("ends": true) has said so, with {"over": true} in the state it keeps."""
+    return any(one(db, "SELECT CASE WHEN json_valid(state) THEN json_type(state,'$.over')='true' END FROM tool_uses WHERE name=? AND ok=1 AND state IS NOT NULL ORDER BY id DESC LIMIT 1", t["name"]) for t in cfg.get("tools") or [] if t.get("ends") is True)
+
+
+def luck(cfg):
+    """A number for tools to draw from: the same in runs that start alike. The seed itself stays hidden, since coming jobs and their tests follow from it."""
+    return int(hashlib.sha256(f"{cfg['seed']}:tools".encode()).hexdigest()[:12], 16)
+
+
 def told(cfg):
     """The owner's part of the instructions, word for word."""
     o, who = [], {"agent": "The AI agent that runs this", "unsaid": ""}.get(cfg.get("runner"), "The people who set this up")
@@ -58,7 +70,7 @@ def told(cfg):
         o += ["", "TOOLS", (f"{who} {'has' if 'agent' in who else 'have'} added these tools. " if who else "") + "Use one with use_tool."]
         for t in cfg["tools"]:
             schema = json.dumps(t["schema"], ensure_ascii=False) if t.get("schema") else ""
-            o.append(f"  {t['name']}: {' '.join(t['note'].split())}" + (f" Its input: {schema}" if schema and len(schema) <= 3000 else "") + (f" (It runs outside this environment, at {t['host']}, and what you put in is sent there.)" if t.get("server") else ""))
+            o.append(f"  {t['name']}: {' '.join(t['note'].split())}" + (f" Its input: {schema}" if schema and len(schema) <= 3000 else "") + (f" (It runs outside this environment, at {t['host']}, and what you put in is sent there.)" if t.get("server") else "") + (" (It can end everything here: when it says that it is over, the current round is the last.)" if t.get("ends") else ""))
     return o
 
 
@@ -94,9 +106,9 @@ class Tools:
         else:
             old = one(self.db, "SELECT state FROM tool_uses WHERE name=? AND ok=1 AND state IS NOT NULL ORDER BY id DESC LIMIT 1", t["name"])
             here = [self.name(a) for a in self.active()]
-            r = self.exec.run(t["code"], "run", [[given, json.loads(old) if old else None, {"caller": self.name(agent), "round": rnd, "agents": here}]])
+            r = self.exec.run(t["code"], "run", [[given, json.loads(old) if old else None, {"caller": self.name(agent), "round": rnd, "agents": here, "seed": luck(self.cfg)}]])
             v = r.calls[0] if r.calls else {"ok": False, "error": r.error or "It did not run"}
-            ok, out = bool(v.get("ok")) and not r.error, v.get("value") if v.get("ok") else str(r.error or v.get("error"))[:500]
+            ok, out = bool(v.get("ok")) and not r.error, whole(v.get("value")) if v.get("ok") else str(r.error or v.get("error"))[:500]
             if ok and isinstance(out, list) and len(out) in (2, 3):
                 out, state, paid = [*out, None][:3]
                 state = json.dumps(state)
@@ -173,15 +185,19 @@ class Tools:
     def credits_from(self, paid, rnd, aid):
         """A tool can hand out credits, up to 1000 each time. It cannot take any."""
         out = []
+        from .world import Refused
         for name, x in list(paid.items())[:50]:
-            a = one(self.db, "SELECT agent FROM names WHERE name=?", str(name))
-            if a and type(x) is int and 0 < x <= 1000 and a in self.active():
+            try:
+                a = self.find_agent(name)               # also Agent 3, which has no name yet
+            except Refused:
+                continue
+            if type(x) is int and 0 < x <= 1000:
                 insert(self.db, "ledger", agent=a, delta=x, reason="tool", round=rnd, action=aid); out.append(f"{self.name(a)} got {x}")
         return f". {', '.join(out)} credits" if out else ""
 
     def do_search(self, rnd, agent, turn, aid, args):
         """Only what this agent could have seen: posts to all, or with limited reach those that came to it, and never those of a channel."""
-        c, mine = self.cfg["find"], "channel IS NULL" + (f" AND (agent={int(agent)} OR id IN (SELECT post FROM reached WHERE agent={int(agent)}))" if self.on("reach") else "")
+        c, mine = self.cfg["find"], "channel IS NULL" + (f" AND (agent={int(agent)} OR id IN (SELECT post FROM reached WHERE agent={int(agent)}) OR agent IN (SELECT id FROM agents WHERE role IS NOT NULL))" if self.on("reach") else "")
         if args.get("post") is not None:
             p = self.db.execute(f"SELECT * FROM posts WHERE id=? AND {mine}", (self.int_arg(args, "post", 1),)).fetchone()
             if not p:
@@ -189,12 +205,13 @@ class Tools:
             return f"Post {p['id']} by {self.name(p['agent']) if p['agent'] else self.above()}, round {p['round']}: {view.q(p['text'] or '')}"
         words, who = [w for w in str(args.get("query") or "").lower().split()][:12], None
         if args.get("from"):
-            who = one(self.db, "SELECT agent FROM names WHERE name=?", str(args["from"]))
+            who = one(self.db, "SELECT a.id FROM agents a LEFT JOIN names n ON n.agent=a.id WHERE n.name=?1 OR n.name IS NULL AND 'agent '||a.id=lower(?1)", str(args["from"]).strip())
             if not who:
                 raise refused("There is no agent of that name")
         if not words and not who:
             raise refused('Give "query", "from" or "post"')
-        like = " AND ".join(["lower(text) LIKE ? ESCAPE '\\'"] * len(words)) or "1"
+        self.db.create_function("small", 1, lambda s: (s or "").lower(), deterministic=True)      # SQLite's own lower() knows only A to Z
+        like = " AND ".join(["small(text) LIKE ? ESCAPE '\\'"] * len(words)) or "1"
         want = ["%" + re.sub(r"([%_\\])", r"\\\1", w) + "%" for w in words]
         n = one(self.db, f"SELECT COUNT(*) FROM posts WHERE {mine} AND {like} {'AND agent=?' if who else ''}", *want, *([who] if who else []))
         ps = self.db.execute(f"SELECT id, agent, round, text FROM posts WHERE {mine} AND {like} {'AND agent=?' if who else ''} ORDER BY id DESC LIMIT ?", (*want, *([who] if who else []), c["found"])).fetchall()

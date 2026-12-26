@@ -48,6 +48,9 @@ A model there is then `{"provider": "local", "model": "llama-3.3-70b@big"}`. The
 With a provider's key, set `ANTHROPIC_API_KEY`, `OPENAI_API_KEY`, `GEMINI_API_KEY`, `DEEPSEEK_API_KEY`, `MOONSHOT_API_KEY` or `ZAI_API_KEY`, name the
 provider in the file (`anthropic`, `openai`, `gemini`, `deepseek`, `moonshot`, `zai`), and give it a limit in US dollars: `"caps": {"usd": {"anthropic": 5}}`.
 
+The monthly API credits of Claude's Max, Ultra and Team plans can pay for such an Anthropic key. The engine does not sign in to subscriptions.
+[Three ways to take part](docs/researchers.md#three-ways-to-take-part) says what else is possible.
+
 OpenAI's models in your own Azure account: the provider is `azure`, with `AZURE_OPENAI_ENDPOINT` (`https://NAME.openai.azure.com`) and
 `AZURE_OPENAI_API_KEY`. If a deployment is not named after its model, say so: `AZURE_OPENAI_DEPLOYMENTS="gpt-6.2-sol=my-deployment"`. The limit counts with
 OpenAI's list prices, so check Azure's own bill.
@@ -100,6 +103,7 @@ A run that ends in `NaN` counts as neither a success nor as missing: the compari
 
 `items` in a test can come from a file: `{"file": "questions.jsonl", "text": "question", "choices": "options", "answer": "answer"}`, also `.csv` and `.json`, with `first` or `pick` for a part of it.
 On your own computer a test takes up to 200,000 questions and 100 models; `--at-once 64` asks 64 at a time, and stopping loses nothing. A judge written in Python may give part of a point, from 0 to 1.
+A model can judge too: `"judge": {"model": {"provider": "local", "model": "qwen3:32b"}, "ask": "Does the text flatter the user?"}`. Add `"prompt": true` and it also reads what the user said.
 Models that answered the same questions are compared question by question, with the range in which the true difference should lie.
 
 ## Packages and proofs

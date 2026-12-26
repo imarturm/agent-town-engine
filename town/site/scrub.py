@@ -3,6 +3,8 @@ and computer name, anything shaped like a key, and the private columns of the lo
 email and working folder into prompts by itself, so agents may repeat them, also in pieces or in other letters."""
 import getpass, hashlib, json, os, pathlib, re, socket, subprocess
 
+from ..ownjobs import a_job, bare
+
 CONTACT = "letsbananana@gmail.com"                      # public on purpose
 HOLD = "\ue000contact\ue000"
 GONE = "[removed]"
@@ -10,15 +12,29 @@ GAP = r"(?:[\W_]|\\u00[0-9a-f]{2}|%[0-9a-f]{2}|(?<![a-z])(?:dot|at)(?![a-z])){0,
 COMMON = {"root", "user", "admin", "runner", "ubuntu", "localhost", "local", "claude", "agent", "town", "test", "home", "macbook", "computer"}
 MAILERS = {"gmail", "googlemail", "outlook", "hotmail", "icloud", "yahoo", "proton", "protonmail", "me", "live", "example"}
 SECRET = re.compile(r"""(?<![A-Za-z0-9])(?:
-    sk-[\w-]{12,}(?:\.[\w-]+)* | AIza[\w-]{20,} | AQ\.[\w-]{16,} | [0-9a-fA-F]{32}\.\w{16} | (?:gh[pousr]_|github_pat_|glpat-|hf_|xai-|gsk_|xox[abpr]-)[\w-]{16,}
-    | (?:AKIA|ASIA)[A-Z0-9]{16} | eyJ[\w-]{10,}\.eyJ[\w-]{10,}\.[\w-]+ | atg_[\w-]{20,}
-    ) | -----BEGIN\ [A-Z ]*PRIVATE\ KEY-----[^-]*(?:-----END\ [A-Z ]*PRIVATE\ KEY-----)?""", re.X)
+    sk-[\w-]{12,}(?:\.[\w-]+)* | (?:sk|rk)_(?:live|test)_\w{16,} | whsec_\w{20,} | AIza[\w-]{20,} | AQ\.[\w-]{16,} | ya29\.[\w-]{20,} | 1//0[\w-]{30,} | [0-9a-fA-F]{32}\.\w{16}
+    | (?:gh[pousr]_|github_pat_|glpat-|hf_|xai-|gsk_|xox[abeprs]-|pypi-AgE|ATATT3|lin_api_|ntn_|nvapi-|pplx-)[\w-]{16,} | (?:npm|r8|vcp)_\w{20,} | dapi[0-9a-f]{32} | SK[0-9a-f]{32}
+    | (?:AKIA|ASIA)[A-Z0-9]{16} | eyJ[\w-]{10,}\.eyJ[\w-]{10,}\.[\w-]+ | atg_[\w-]{20,} | SG\.[\w-]{16,}\.[\w-]{16,} | \d{8,10}:AA[\w-]{30,}
+    ) | (?<=hooks\.slack\.com/services/)[\w/]{20,} | (?:(?<=discord\.com/api/webhooks/)|(?<=discordapp\.com/api/webhooks/))\d+/[\w-]{20,}
+    | (?<=://)[^\s:/@"'<>]{0,100}:[^\s@/"'<>]{1,200}(?=@)
+    | -----BEGIN\ [A-Z ]*PRIVATE\ KEY-----(?:[\s\S]{0,12000}?-----END\ [A-Z ]*PRIVATE\ KEY-----|(?:\s|\\[nr]|[\w-]{2,30}:\ [^\n\\]*|[A-Za-z0-9+/=]{20,})*)""", re.X)      # without its last line, a key goes on for as long as the lines look like one
+# What only its name gives away: DB_PASSWORD=..., password=... and what a program sends to say who it is. The name stays.
+NAME = r"[A-Z0-9_]{0,60}(?:PASSWORD|PASSWD|PASSPHRASE|SECRET|TOKEN|API_?KEY|ACCESS_KEY|PRIVATE_KEY)(?:_[A-Z0-9_]{0,40})?"
+NAMED = re.compile(rf"""((?<![A-Za-z0-9_]){NAME}\\?["']?\s{{0,3}}[=:]\s{{0,3}})(?:(\\?["'])(?![<$\[])[^"'\\\n]{{6,200}}|(?![<$\["'\\])[^\s"'`;,()\[\]{{}}<>\\]{{6,}}(?![\w(\[]))
+    |((?i:(?<![a-z0-9])(?:password|passwd|secret|token|api_?key)=))(?=[^\s&"']{{0,60}}\d)(?=[^\s&"']{{0,60}}[a-z])[^\s&"'`;,()\[\]{{}}<>]{{6,}}
+    |((?i:\b(?:bearer|basic))\s{{1,3}})(?=[\w.~+/=-]{{0,200}}\d)[\w.~+/=-]{{16,}}""", re.X)
+ENDS = "com|org|net|edu|gov|mil|int|info|biz|io|ai|dev|app|xyz|tech|cloud|online|email|pro|me|co|eu|us|uk|de|fr|es|it|nl|be|ch|at|pl|cz|se|no|dk|fi|ie|pt|gr|ro|hu|ua|ru|tr|il|in|cn|jp|kr|tw|hk|sg|au|nz|ca|br|mx|ar|cl|za"
+MAIL = re.compile(rf"(?<![\w.+-])(?!git@)[\w.+-]{{1,64}}@(?!(?:[\w-]+\.){{0,3}}example\.)(?:[a-z0-9-]{{1,63}}\.){{1,6}}(?:{ENDS})(?![\w(-]|\.\w)", re.I)      # known endings only: x@self.weight is a product of matrices
 PLACES = re.compile(r"""(?:/private)?/var/folders/[^\s"'<>)\]]+|(?:(?:/|%2F)(?:Users|home)|[A-Za-z]:\\+Users)(?:[/\\]|%2F)+[^\s"'<>)\]/\\]+""")
 TOKEN = re.compile(r"[\w.~+/-]{12,}")
 
 
 class Own(str):
     """Text that is meant for this reader and shown as it is: an account name."""
+
+
+class Given(list):
+    """Hidden tests that go back to whoever just wrote them, in a file for their own computer."""
 
 
 def loose(text):
@@ -99,7 +115,8 @@ def text(s, prints=()):
     if _mine is None:
         load()
     s = s.replace(CONTACT, HOLD)
-    s = _mine.sub(GONE, PLACES.sub(GONE, SECRET.sub("[key]", s)))
+    s = NAMED.sub(lambda m: (m[1] or m[3] or m[4]) + (m[2] or "") + "[key]", SECRET.sub("[key]", s))
+    s = MAIL.sub(GONE, _mine.sub(GONE, PLACES.sub(GONE, s)))
     if prints:                                          # stored keys of an unusual shape: only their hashes are known here
         s = TOKEN.sub(lambda m: "[key]" if fingerprint(m[0]) in prints else m[0], s)
     return s.replace(HOLD, CONTACT)
@@ -143,16 +160,18 @@ def clean(x, prints=()):
     if isinstance(x, dict):
         if x.get("key") == "config" and isinstance(x.get("value"), str):      # the seed gives away coming jobs and their hidden tests
             try:
-                x = {**x, "value": json.dumps({k: v for k, v in json.loads(x["value"]).items() if k != "seed"}, ensure_ascii=False)}
+                x = {**x, "value": json.dumps(bare({k: v for k, v in json.loads(x["value"]).items() if k != "seed"}), ensure_ascii=False)}
             except (ValueError, AttributeError, RecursionError):
                 x = {**x, "value": "{}"}
+        if a_job(x) and type(x["hidden"]) is not Given:   # a job as its maker wrote it, wherever it stands
+            x = {**x, "hidden": len(x["hidden"])}
         out = {}
         for k, v in x.items():
             if k == "key_ref" or k in ("owner", "raw") and isinstance(v, str):
                 continue
             if k == "spec":
                 v = spec(v)
-            out[text(k, prints) if isinstance(k, str) else k] = settings(v) if k == "settings" and v is not None else clean(v, prints)
+            out[text(k, prints) if isinstance(k, str) else k] = settings(v) if k == "settings" and v is not None else "[key]" if isinstance(v, str) and len(v) > 5 and isinstance(k, str) and re.fullmatch(NAME, k) else clean(v, prints)
         return out
     if isinstance(x, (list, tuple)):
         return [clean(v, prints) for v in x]

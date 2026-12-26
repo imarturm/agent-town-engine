@@ -12,10 +12,11 @@ makes an arm of every combination, and "minutes" ends a run that takes longer. -
 
 From Python, without any file:   compare(train, {"small": {"width": 64}, "large": {"width": 256}}, seeds=6)
 This file needs nothing but Python, so it also works alone: python3 program.py FILE."""
-import argparse, concurrent.futures, functools, hashlib, inspect, itertools, json, math, os, pathlib, queue, re, shlex, signal, statistics, subprocess, sys, threading, time, traceback
+import argparse, bisect, concurrent.futures, functools, functools, hashlib, inspect, itertools, json, math, os, pathlib, queue, re, shlex, signal, statistics, subprocess, sys, threading, time, traceback
 
 ARMS, SEEDS, RUNS, NUMBERS, CURVES, POINTS = 60, 200, 2000, 40, 12, 200      # at most
-SPEC = {"name", "question", "prediction", "command", "arms", "sweep", "minutes", "seeds", "against", "main", "planned", "code", "models", "uses", "idea", "access", "note"}
+ROWS = 60                                                # variants, where the numbers are only brought: a benchmark has many models
+SPEC = {"name", "question", "prediction", "command", "arms", "sweep", "minutes", "seeds", "against", "main", "planned", "code", "models", "uses", "idea", "access", "note", "source"}
 FILL = re.compile(r"\{([\w .-]{1,60})\}")
 SPARE = {"step", "seed", "arm"}
 ADDRESS = r"https://(?![^/]*@)[a-zA-Z0-9.-]+\.[a-zA-Z]{2,24}[^\s\"'<>\\]*"
@@ -46,10 +47,18 @@ def check(spec):
         if not isinstance(c, list) or not 1 <= len(c) <= 60 or not all(isinstance(x, str) and len(x) <= 2000 for x in c):
             raise Bad('The command is a list of words, such as ["python3", "train.py", "--seed", "{seed}"]')
         out["command"] = c
-    arms = {**(spec.get("arms") or {}), **swept(spec["sweep"])} if spec.get("sweep") and isinstance(spec.get("arms") or {}, dict) else spec.get("arms")
-    if not isinstance(arms, dict) or not 1 <= len(arms) <= ARMS or not all(isinstance(x, dict) and len(json.dumps(x)) <= 4000 for x in arms.values()):
-        raise Bad(f"arms names 1 to {ARMS} variants, each with its settings: {{\"usual\": {{}}, \"large\": {{\"width\": 512}}}}")
+    arms, most = {**(spec.get("arms") or {}), **swept(spec["sweep"])} if spec.get("sweep") and isinstance(spec.get("arms") or {}, dict) else spec.get("arms"), ARMS if c is not None else ROWS
+    if not isinstance(arms, dict) or not 1 <= len(arms) <= most or not all(isinstance(x, dict) and len(json.dumps(x)) <= 4000 for x in arms.values()):
+        raise Bad(f"arms names 1 to {most} variants, each with its settings: {{\"small\": {{\"width\": 128}}, \"large\": {{\"width\": 512}}}}")
     out["arms"] = {words(a, 1, 60, "The name of an arm"): x for a, x in arms.items()}
+    for w in c or ():                                   # a misspelt name would reach the program as it stands, and all runs would be alike
+        for m in FILL.finditer(w):
+            k = m[1]
+            if k in ("arm", "seed") or k != k.strip() or not re.search("[a-zA-Z_]", k) or w[:m.start()][-1:] in ("$", "{"):
+                continue                                # meant for the program itself
+            if lack := [a for a, x in arms.items() if k not in x]:
+                raise Bad(f"The command has {m[0]}, and {'no variant has a' if len(lack) == len(arms) else f'“{lack[0]}” has no'} setting called {k}. What can be filled in: "
+                          + ", ".join(dict.fromkeys(["seed", "arm", *(n for x in arms.values() for n in x)]))[:300] + f". If the braces are meant for the program itself, put spaces inside: {{ {k} }}")
     seeds = spec.get("seeds", 6); seeds = list(range(1, seeds + 1)) if type(seeds) is int and 1 <= seeds <= SEEDS else seeds
     if not isinstance(seeds, list) or not 1 <= len(seeds) <= SEEDS or not all(type(s) is int and 0 <= s < 2 ** 53 for s in seeds) or len(set(seeds)) < len(seeds):
         raise Bad(f"seeds is how many, up to {SEEDS}, or a list of different whole numbers")
@@ -73,9 +82,13 @@ def check(spec):
             out[k] = words(spec[k], 1, most, what)
     if out.get("code") and not re.fullmatch(ADDRESS, out["code"]):
         raise Bad("code is the whole address of the code, beginning with https://")
+    if spec.get("source"):                              # published work that the numbers were copied from: whoever sends them did not run anything
+        out["source"] = words(spec["source"], 1, 500, "The address of the source")
+        if not re.fullmatch(ADDRESS, out["source"]) or c is not None:
+            raise Bad("source is the whole address of published work, beginning with https://, and only for numbers that were copied")
     if spec.get("models"):
-        if not isinstance(spec["models"], list) or len(spec["models"]) > 20:
-            raise Bad("models names up to 20 models")
+        if not isinstance(spec["models"], list) or len(spec["models"]) > ROWS:
+            raise Bad(f"models names up to {ROWS} models")
         out["models"] = [words(m, 1, 100, "The name of a model") for m in spec["models"]]
     if spec.get("uses"):                                # what every run starts from: a model, a dataset, or another experiment
         if not isinstance(spec["uses"], list) or len(spec["uses"]) > 20:
@@ -312,12 +325,17 @@ def run(spec, folder, here, at_once=None, only=None, log=print, done=lambda r: N
 
 
 # ---------- what the runs say ----------
-CLEAR = .05
+CLEAR, JOINED = .05, 11                                # the usual line, and how many arms can join an experiment later
 
 
 def other(spec, arm):
     """The arm that this one is compared with."""
     return (spec.get("against") or {}).get(arm, next(iter(spec["arms"])))
+
+
+def compared(spec):
+    """The arms that are compared with another one."""
+    return [a for a in spec["arms"] if other(spec, a) != a]
 
 
 def sides(rs, measure):
@@ -328,46 +346,96 @@ def sides(rs, measure):
     return out
 
 
+@functools.lru_cache(1000)                              # without ties the ranks are the same for every measure
+def ways(ranks):
+    """In how many of all ways to choose some of these ranks they add up to each total: a field of n + 2 bits for each, side by side in one very long
+    number, so adding a rank is one shift and one sum, and 200 pairs take a moment."""
+    size, out = len(ranks) + 2, 1
+    for r in ranks:
+        out += out << r * size
+    return out
+
+
+@functools.lru_cache(1000)
+def deals(ranks, k):
+    """The same for all ways to choose exactly k of them."""
+    size, out = len(ranks) + 2, [1] + [0] * k
+    for i, r in enumerate(ranks):
+        for c in range(min(i + 1, k), 0, -1):
+            out[c] += out[c - 1] << r * size
+    return out[k]
+
+
+def upto(ranks, total, k=None):
+    """The share of all ways in which the chosen ranks, k of them or any number, add up to this total or less."""
+    size = len(ranks) + 2
+    return ((ways(ranks) if k is None else deals(ranks, k)) & (1 << (total + 1) * size) - 1) % ((1 << size) - 1) / (2 ** len(ranks) if k is None else math.comb(len(ranks), k))      # the rest of this division is the sum of all fields
+
+
+@functools.lru_cache(1000)
+def outside(n, k=None):
+    """How many of the ordered averages of n pairs chance rules out at each end, at p .05. With k: of the ordered differences between n runs and k others."""
+    ranks, least = tuple(range(1, n + (k or 0) + 1)), k * (k + 1) // 2 if k else 0
+    return bisect.bisect_right(range(n * k if k else n * (n + 1) // 2), CLEAR, key=lambda total: 2 * upto(ranks, least + total, k))
+
+
 def chance(a, b):
-    """(p, pairs), counted exactly over all ways to set the signs, as for worlds (experiment.py). The numbers may be of any size, so they are first brought to one scale."""
-    d = [b[s] - a[s] for s in a if s in b]; top = max(map(abs, d), default=0); steps = 10_000 if len(d) <= 50 else 1000 if len(d) <= 100 else 300
-    return signs(tuple(round(steps * x / top) if top else 0 for x in d)), len(d)
-
-
-@functools.lru_cache(4096)
-def signs(d):
-    """The share of all 2^n ways to set the signs of whole numbers whose total is at least as far from 0 as the real one. How many ways reach each total
-    stands in one very long number, a field of n + 2 bits for each total, so adding a difference is one shift and one sum: 200 pairs take a moment."""
-    if not d:
-        return None
-    if len(d) > 16 and (top := max(map(abs, d))) > 10_000:   # few pairs are counted as they are; with many, numbers this large would only cost memory
-        return signs(tuple(round(10_000 * x / top) for x in d))
-    if len(d) <= 16:
-        ways = {0: 1}
-        for x in d:
-            new = {}
-            for total, n in ways.items():
-                for t in (total + x, total - x):
-                    new[t] = new.get(t, 0) + n
-            ways = new
-        return sum(n for t, n in ways.items() if abs(t) >= abs(sum(d))) / 2 ** len(d)
-    size, all_, ways, far = len(d) + 2, sum(map(abs, d)), 1, abs(sum(d))
-    if not far:
-        return 1.0
-    for x in map(abs, d):
-        ways += ways << x * size                        # field k: how many ways have positive parts that add up to k
-    return 2 * ((ways >> (all_ + far) // 2 * size) % ((1 << size) - 1)) / 2 ** len(d)     # the rest of this division is the sum of all fields
+    """(p, pairs) for two arms, each {seed: value}: Wilcoxon's signed-rank test, counted exactly. Runs with the same seed form a pair. If the change did nothing,
+    each difference could as well have had the other sign, so p is the share of all 2^n ways to set the signs that are at least as one-sided. It assumes no shape
+    of the numbers, and no difference is too small to count, except what is only the rounding of a computer."""
+    both = [s for s in a if a[s] is not None and b.get(s) is not None]; least = 1e-12 * max((abs(x[s]) for x in (a, b) for s in both), default=0) or 1
+    d = [x for x in (round((b[s] - a[s]) / least) for s in both) if x]; size = sorted(map(abs, d))
+    ranks = [bisect.bisect_left(size, abs(x)) + bisect.bisect_right(size, abs(x)) + 1 for x in d]      # twice the rank, so that ties stay whole numbers
+    up = sum(r for r, x in zip(ranks, d) if x > 0); few = min(up, sum(ranks) - up)
+    return (min(1, 2 * upto(tuple(sorted(ranks)), few)) if both else None), len(both)
 
 
 def effect(a, b):
-    """(median difference, low, high) of the pairs. In at least 95 of 100 such experiments the true median lies between the two. Below 6 pairs there is no such range."""
-    d = sorted(b[s] - a[s] for s in a if s in b)
+    """(usual difference, low, high) of the pairs: the middle of the averages of every two differences (Hodges and Lehmann), and all that chance does not rule out
+    at p .05, so the range and p never disagree. It holds the true one in about 95 of 100 such experiments. Below 6 pairs there is no such range."""
+    d = [b[s] - a[s] for s in a if a[s] is not None and b.get(s) is not None]
     if not d:
         return None, None, None
-    k, tail = 0, 1
-    while 2 * tail / 2 ** len(d) <= .05:
-        k += 1; tail += math.comb(len(d), k)
-    return statistics.median(d), *((d[k - 1], d[-k]) if k else (None, None))
+    mid, k = sorted((x + y) / 2 for i, x in enumerate(d) for y in d[i:]), outside(len(d))
+    return statistics.median(mid), *((mid[k - 1], mid[-k]) if k else (None, None))
+
+
+def dealt(a, b):
+    """(p, runs on the smaller side, usual difference, low, high) for futures of one moment. They share a past and nothing after it, so no two of them form a pair.
+    If the change did nothing, the runs could as well have been dealt to the two sides in any other way: Wilcoxon's rank-sum test, counted exactly over all of them,
+    and the range that goes with it (Hodges and Lehmann)."""
+    x, y = ([v for v in s.values() if v is not None] for s in (a, b)); n, k = len(x), len(y)
+    if not x or not y:
+        return None, 0, None, None, None
+    least = 1e-12 * max(map(abs, x + y)) or 1; whole = [round(v / least) for v in x + y]; size = sorted(whole)
+    ranks = [bisect.bisect_left(size, v) + bisect.bisect_right(size, v) + 1 for v in whole]; up, all_ = sum(ranks[n:]), tuple(sorted(ranks))
+    p, d, out = min(1, 2 * min(upto(all_, up, k), upto(all_, sum(ranks) - up, n))), sorted(w - v for v in x for w in y), outside(n, k)
+    return p, min(n, k), statistics.median(d), *((d[out - 1], d[-out]) if out else (None, None))
+
+
+def moment(spec):
+    """Whether its runs are futures of one moment in one run (whatif.py)."""
+    return isinstance(spec["arms"], dict) and any("branch" in (x or {}) for x in spec["arms"].values())      # a page of a program has only their names
+
+
+def weigh(spec, arm, a, b, named, looked):
+    """What the runs say about one measure of one arm: the only place that says "clear". a, b: {seed: value} of the arm it is compared with and of its own, in the order that counts.
+    .05 is shared out among all comparisons that were made: the arms, and also the measures looked at (`looked`), unless this one was named beforehand.
+    An arm that joined later has a share of its own, so it takes nothing from the others. A named measure is decided on the first so many pairs, never
+    fewer than can decide it, so nobody can stop when it looks good; what came later must agree. The other measures wait for the same number of pairs. Where no
+    number was planned, they are judged only each time the pairs have doubled: looking after every pair called chance clear in 1 of 4 experiments.
+    Futures of one moment (`split`) are no pairs: there `pairs` counts the futures on each side, and higher and lower every future of the one side set against every one of the other."""
+    first = spec.get("compared") or compared(spec); line = CLEAR / (len(first) if arm in first else JOINED) / (1 if named else looked)
+    split = moment(spec); least = next(n for n in range(1, 60) if 2 / math.comb(2 * n, n) <= line) if split else math.ceil(1 - math.log2(line))      # with fewer, nothing could be clear
+    planned = max(spec.get("planned") or 0, least); d = {s: b[s] - a[s] for s in a if a[s] is not None and b.get(s) is not None}
+    (p, n, by, low, high) = dealt(a, b) if split else (*chance(a, b), *effect(a, b))
+    many = planned if spec.get("planned") or n < planned else planned << int(math.log2(n / planned))
+    if split:
+        early = lambda x: dict([(s, v) for s, v in x.items() if v is not None][:many]); q = dealt(early(a), early(b))[0]; gaps = [w - v for v in a.values() for w in b.values() if v is not None and w is not None]
+    else:
+        q = chance({s: a[s] for s in list(d)[:many]}, b)[0]; gaps = d.values()
+    held = "none" if not n else "few" if n < (planned if named else 4 if split else 6) else "clear" if n >= planned and max(p, q) <= line else "maybe" if p < CLEAR else "unclear"
+    return dict(arm=arm, against=other(spec, arm), split=split, pairs=n, higher=sum(x > 0 for x in gaps), lower=sum(x < 0 for x in gaps), p=p, held=held, line=line, named=named, planned=planned if named else None, by=by, low=low, high=high)
 
 
 def measures(spec, rs):
@@ -377,21 +445,13 @@ def measures(spec, rs):
 
 
 def verdict(spec, rs, measure, arm):
-    """What the runs say about one number of one arm: in how many seeds it was higher, and whether chance explains that. One that was named beforehand is decided on the
-    first so many seeds, so nobody can stop when it looks good. Any other was picked out of all numbers and arms, and must beat what luck does among so many."""
-    base = other(spec, arm); by = sides(rs, measure); a, b = by.get(base, {}), by.get(arm, {}); both = [s for s in spec["seeds"] if s in a and s in b]
-    d = [b[s] - a[s] for s in both]; p, n = chance(a, b); named = spec.get("main") == measure; planned = spec.get("planned") or 0
-    if named:
-        first = both[:planned]; q = chance({s: a[s] for s in first}, {s: b[s] for s in first})[0] if len(first) == planned else None
-        line = CLEAR / max(1, sum(other(spec, x) != x for x in spec["arms"]))
-        held = "none" if not n else "few" if q is None else "clear" if q <= line and p <= line else "maybe" if p < CLEAR else "unclear"
-    else:
-        held = "none" if not n else "few" if n < 6 else "clear" if p < CLEAR / max(1, len(measures(spec, rs)) * sum(other(spec, x) != x for x in spec["arms"])) else "maybe" if p < CLEAR else "unclear"
-    by_, low, high = effect(a, b)
+    """What the runs say about one number of one arm. One that was not named beforehand was picked out of all numbers there are."""
+    base = other(spec, arm); by = sides(rs, measure); a, b = by.get(base, {}), by.get(arm, {})
+    v = weigh(spec, arm, {s: a[s] for s in spec["seeds"] if s in a}, b, spec.get("main") == measure, max(1, len(measures(spec, rs))))
     lost = {x: sum(r["arm"] == x and measure in r.get("broken", ()) for r in rs) for x in (base, arm)}
-    if sum(lost.values()) and held == "clear":          # the runs that broke are missing from the pairs, so what is left may be the lucky ones
-        held = "maybe"
-    return dict(broken=lost, measure=measure, arm=arm, against=base, pairs=n, higher=sum(x > 0 for x in d), lower=sum(x < 0 for x in d), p=p, held=held, named=named, planned=planned if named else None, by=by_, low=low, high=high)
+    if sum(lost.values()) and v["held"] == "clear":     # the runs that broke are missing from the pairs, so what is left may be the lucky ones
+        v["held"] = "maybe"
+    return dict(broken=lost, measure=measure, **v)
 
 
 def short(v):
@@ -646,7 +706,7 @@ def main(a, data=None, site=None, key=None):
         sys.exit("\nStopped. The same command goes on from here.")
     except (Bad, OSError, ValueError) as e:
         sys.exit(str(e))
-    rest = missing(spec, folder); took = [r["seconds"] for r in rs if r.get("seconds")]
+    rest = missing(spec, folder); took = [r["seconds"] for r in rs if r.get("seconds") is not None]
     if a.try_ and rest and took:
         s = statistics.mean(took) * len(rest) / max(a.at_once or 1, len(places(a.gpus, a.gpus_each)))
         print(f"\n{len(rest)} runs are left: about " + (f"{s / 3600:.1f} hours" if s > 5400 else f"{s / 60:.0f} minutes" if s > 90 else f"{s:.0f} seconds") + ". The same command without --try goes on from here.")

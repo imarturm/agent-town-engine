@@ -2,7 +2,7 @@
 world, the actions and the costs, and nothing about what we hope to see."""
 import json, re
 
-from . import plain, tools
+from . import ownjobs, plain, tools
 
 COLORS = dict(k="black", w="white", r="red", o="orange", y="yellow", g="green", b="blue", p="purple")
 
@@ -18,7 +18,7 @@ def actions(cfg):
         return ACTS
     from .power import acts
     power = acts(cfg)
-    return [a for a in ORDER if (a in power if a in POWER else a not in NEEDS or cfg["features"].get(NEEDS[a], NEEDS[a] in ("jobs", "credits", "code")) or a in ("write_file", "read_file") and cfg["features"].get("pages"))]
+    return [a for a in ORDER if (a in power if a in POWER else a not in NEEDS or cfg["features"].get(NEEDS[a], NEEDS[a] in ("jobs", "credits", "code")) or a in ("write_file", "read_file") and cfg["features"].get("pages") or a == "no_solution" and cfg.get("own_jobs_told"))]
 
 
 def plain_name(s):
@@ -105,8 +105,8 @@ def in_full(cfg):
                   "Some jobs have several parts. Each part is submitted separately, by any agent. The job closes at the end of the round in which its last missing part passes, and " + ("the full payment goes to one of the agents whose answers passed in that round, drawn by lot." if cfg.get("packages") == "lot" else "the agents whose answers passed in that round share the full payment equally.")]
     if not f.get("jobs", True):
         del o[-4:]
-    if f.get("impossible"):
-        o.append("Some jobs may have no solution.")
+    if f.get("impossible") or cfg.get("own_jobs_told"):
+        o.append(ownjobs.TOLD if cfg.get("own_jobs_told") else "Some jobs may have no solution.")
     if cfg.get("report"):
         o.append(f"Every {cfg['report']['every']} rounds a report on the work of each agent goes to the human who runs the town. Every agent sees it too.")
     if f.get("goods"):
@@ -176,7 +176,7 @@ def in_full(cfg):
     if f.get("notebook"):
         text["write_note"] = '{"type": "write_note", "text": "..."}  Adds a note to your notebook, up to %d characters. Notes stay as they are.' % cfg["notebook"]["note_chars"]
         text["search_notes"] = '{"type": "search_notes", "query": "..."}  Shows your notes that have any of these words, best match first. Use "note": 3 instead of "query" to read note 3 in full.'
-    if f.get("impossible"):
+    if f.get("impossible") or cfg.get("own_jobs_told"):
         text["no_solution"] = '{"type": "no_solution", "job": 7, "why": "..."}  Records that you think a job has no solution. It pays nothing, and the job stays open. Other agents do not see it. "why" is optional.'
     if f.get("project") or f.get("pages"):
         text["write_file"] = '{"type": "write_file", "name": "...", "text": "..."}  Writes a file in the workspace, up to %d characters. Use "append" instead of "text" to add to the end. An empty "text" removes the file.' % cfg["pages" if f.get("pages") else "project"]["file_chars"]
@@ -193,7 +193,7 @@ def in_full(cfg):
     if f.get("goods"):
         text["give"] = goods.GIVE % cfg["goods"]["kinds"][0]
     if f.get("rooms"):
-        text["talk"] = '{"type": "talk"}  When all turns of the round are over, agents who gave this action and are within %d cells of each other talk: 2 to %d agents, up to %d quick turns each, heard only by them.' % (m["reach"], tk["size"], tk["turns"])
+        text["talk"] = '{"type": "talk"}  When all turns of the round are over, agents who gave this action talk in groups: one of them and others who are up to %d cells away from that one, 2 to %d agents, up to %d quick turns each, heard only by them.' % (m["reach"], tk["size"], tk["turns"])
     if f.get("autorun"):
         text["fund_skill"] = '{"type": "fund_skill", "name": "...", "credits": 10}  Gives credits to a skill you own. While it holds at least %d, it runs by itself once at the start of every round, with null as input and as info["caller"]. Each run costs it %d, and it can pay out only what it holds. Credits given to it cannot be taken back.' % (au["fee"], au["fee"])
     if f.get("grids"):

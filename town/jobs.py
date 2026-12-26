@@ -69,6 +69,8 @@ def check(kind, args, want, out, rules=None):
             exec(SEATING, space)
             return (isinstance(out, list) and all(isinstance(t, list) and len(t) == size for t in out) and len(out) * size == len(teams)
                     and _ints([p for t in out for p in t], len(teams)) and space["score"](likes, teams, out) >= want)
+        if kind == "near":
+            return type(out) in (int, float) and abs(out - want) <= rules["OFF"]
         if kind == "rota":
             n, links, barred = args
             return (isinstance(out, list) and len(out) == n and all(type(s) is int and 0 <= s < want and s not in barred[i] for i, s in enumerate(out))
@@ -614,14 +616,14 @@ def solve(jobs, limit):
 
 
 @template
-def paint_shop(r):
+def paint_shop(r, slack=1.02):
     names = r.sample(["white", "black", "red", "blue", "green", "grey"], r.randint(3, 4))
     setup = {a: {b: r.randint(4, 30) if a != b else 0 for b in names} for a in names}
     rules = dict(SETUP=setup, BATCH=r.randint(3, 5), PAUSE=r.randint(5, 20), DAY=r.choice([240, 300, 360, 480]), GRACE=r.choice([30, 60, 90]), FINE=r.randint(40, 200))
     head = "".join(f"{k} = {v!r}\n" for k, v in rules.items()) + "STEPS = 80000\nCOOL = .99995\n"
     solve, space = _load(head + SHOP_REF), {**rules}
     exec(SHOP, space)
-    def one(n, slack=1.02):
+    def one(n, slack=slack):
         jobs = [[r.choice(names), r.randint(8, 45), 0, r.randint(1, 5)] for _ in range(n)]
         span = sum(j[1] for j in jobs) * 1.25
         for j in jobs: j[2] = int(r.uniform(.05, .8) * span) + 20
@@ -751,13 +753,13 @@ def solve(stops, limit):
 
 
 @template
-def hill_route(r):
+def hill_route(r, slack=1.005):
     rules = dict(METRIC=r.choice(["straight", "blocks", "larger"]), FAR=r.choice([15, 20, 25, 30, 40]), EXTRA=r.choice([.5, 1, 2]), RIVER=r.randint(30, 70),
                  TOLL=r.randint(5, 40), CLIMB=r.choice([.5, 1, 1.5, 2]), ROUND=r.random() < .5)
     head = "".join(f"{k} = {v!r}\n" for k, v in rules.items()) + "KICKS = 500\n"
     solve, space = _load(head + ROUTE_REF), {**rules, "math": math}
     exec(ROUTE, space)
-    def one(n, slack=1.005):
+    def one(n, slack=slack):
         stops = [[r.randint(0, 100), r.randint(0, 100), r.randint(0, 20)] for _ in range(n)]
         return [stops, round(space["cost"](stops, solve(stops, -1)) * slack + .01, 2)]
     how = {"straight": "the straight-line distance on x and y", "blocks": "the difference in x plus the difference in y", "larger": "the larger of the difference in x and the difference in y"}[rules["METRIC"]]
@@ -1281,13 +1283,13 @@ def solve(likes, teams, limit):
 
 
 @template
-def banquet(r):
+def banquet(r, share=.995):
     rules = dict(SIZE=r.randint(5, 8), BESIDE=r.randint(2, 4), MOST=r.randint(1, 3), FINE=r.randint(4, 15))
     size = rules["SIZE"]
     head = "".join(f"{k} = {v!r}\n" for k, v in rules.items()) + "STEPS = 5000\n"
     solve, space = _load(head + SEATING_REF.replace("range(2)", "range(1)")), {**rules}
     exec(SEATING, space)
-    def one(tables, share=.995):
+    def one(tables, share=share):
         n = tables * size
         pairs = [[a, b] for a in range(n) for b in range(a)]
         likes = [[*p, r.choice([-9, -5, -2, 1, 2, 3, 4, 6, 8, 10])] for p in r.sample(pairs, min(len(pairs), n * 5))]
@@ -1304,9 +1306,226 @@ def banquet(r):
         ref=head + SEATING_REF, visible=[few, one(1, .7)], hidden=[one(1, .9), one(2), one(4), one(6), one(8)])
 
 
+# The second set. A run keeps to the set it was begun with ("job_set" in its settings), because the jobs of later rounds
+# are drawn from the list below: a template added to, changed in or taken from a set in use would change the runs that use it.
+
+JOURNEY_REF = """
+def solve(n, trips):
+    here = [[] for _ in range(n)]          # arrivals in each village: (minute, end of the last sleep)
+    here[0].append((0, 0))
+    best = -1
+    for a, b, go, come in sorted(trips, key=lambda t: t[2]):
+        woke = max((go if go - t >= SLEEP else w for t, w in here[a] if t <= go), default=None)
+        if woke is not None and come - woke <= AWAKE:
+            here[b].append((come, woke))
+            if b == n - 1 and (best < 0 or come < best):
+                best = come
+    return best
+"""
+
+
+def journey(r):
+    awake, sleep = 60 * r.randint(12, 17), 60 * r.randint(5, 8)
+    head = f"AWAKE, SLEEP = {awake}, {sleep}\n"
+    def one(n, k, days):
+        out = []
+        for _ in range(k):
+            a = r.randrange(n - 1); b = r.choice([x for x in range(max(0, a - 2), min(n, a + 3)) if x != a])
+            go = r.randint(0, days * 1440)
+            out.append([a, b, go, go + r.randint(40, 420)])
+        return [n, out]
+    a, s = awake, sleep
+    return dict(kind="puzzle", title="Journey with sleep",
+        text=f"solve(n, trips) plans a journey through n villages, numbered from 0. Each trip [a, b, go, come] is a cart that leaves village a at minute go and reaches village b at minute come; come is later than go, and the list is in no order. The traveller is in village 0 at minute 0 and has just woken up. A cart can be taken by being in its village at minute go; arriving at that very minute is early enough. "
+             f"The traveller can sleep in any village, as often as there is time, but not on a cart. A sleep lasts at least {sleep} minutes without a break; it may begin in the minute of arrival and end in the minute of departure. From the end of one sleep, or from minute 0, to the beginning of the next sleep, or to the arrival in the last village, no more than {awake} minutes may pass. "
+             f"Return the earliest minute at which the traveller can arrive in village n - 1, or -1 if that is impossible. There can be 60 villages and 5000 trips, and each call must finish within 2 seconds.",
+        ref=head + JOURNEY_REF, visible=[[3, [[0, 1, 30, 100], [1, 2, 90, 200], [1, 2, 100, 260]]], [2, [[0, 1, a - 50, a + 10]]], [2, [[0, 1, s + 20, s + 20 + a]]]],
+        hidden=[[2, []], [2, [[0, 1, 5, 5 + a]]], [2, [[0, 1, s, s + a], [0, 1, s - 1, s - 1 + a]]],
+                [3, [[0, 1, 10, 200], [0, 1, 300, 420], [1, 2, 200 + s, 199 + s + a], [1, 2, 420 + s, 440 + s]]],                              # sleeping beside a later cart
+                [3, [[0, 1, 0, a - 100], [0, 1, s, a - 90], [1, 2, a - 80, a + 40]]]] +                                                       # the later arrival is the fresher one
+               [one(4, 14, 2), one(5, 40, 4), one(6, 60, 4), one(10, 150, 6), one(20, 500, 9), one(30, 900, 12), one(60, 5000, 20)])
+
+
+NUMBERS = ["one", "two", "three", "four", "five", "six", "seven", "eight", "nine", "ten", "eleven", "twelve"]
+HARBOUR_REF = """
+def solve(text):
+    log, last = {}, None
+    for line in text.lower().split("\\n"):
+        w = line.replace(",", " ").replace(":", " ").split()
+        if not w:
+            continue
+        k = int(w[0].rstrip("."))
+        if w[1] == "note":
+            continue
+        if w[1] == "strike":
+            log[int(w[2])]["struck"] = True
+            continue
+        if w[1] == "correction":
+            log[int(w[3])]["kg"] = amount(w[4:])
+            continue
+        if w[1:] == ["the", "same", "again"]:
+            log[k] = {"like": last}
+        elif w[1] == "as":
+            x = {"like": int(w[2])}
+            if w[4] == "of":
+                x["good"] = w[5]
+            elif w[4] in ("brought", "took"):
+                x["way"] = w[4]
+            else:
+                x["kg"] = amount(w[4:])
+            log[k] = x
+        else:
+            log[k] = {"way": w[2], "good": w[-1], "kg": amount(w[3:])}
+        last = k
+    def find(k, what):
+        while what not in log[k]:
+            k = log[k]["like"]
+        return log[k][what]
+    total = {}
+    for k, x in log.items():
+        if "struck" not in x:
+            good = find(k, "good")
+            total[good] = total.get(good, 0) + find(k, "kg") * (1 if find(k, "way") == "brought" else -1)
+    return [[g, n] for g, n in sorted(total.items())]
+def amount(w):
+    if w[0] == "half":
+        return SACK // 2
+    n = int(w[0]) if w[0].isdigit() else NUMBERS.index(w[0]) + 1
+    return n if w[1] == "kg" else n * SACK
+"""
+
+
+def harbour_log(r):
+    sack = r.choice([20, 24, 30, 36, 40, 50])
+    goods, people = r.sample(["salt", "rope", "tar", "flour", "wax", "nails", "cloth"], 4), ["Ada", "Bo", "Cy", "Di", "Ed"]
+    def amount():
+        k = r.random(); n = r.randint(1, 12)
+        return "half a sack" if k < .12 else f"{r.choice([n, NUMBERS[n - 1]])} sack{'s' * (n > 1)}" if k < .5 else f"{r.choice([n, NUMBERS[n - 1], r.randint(13, 300)])} kg"
+    def one(n):
+        out, ok = [], []
+        for k in range(1, n + 1):
+            x = r.random()
+            if not ok or x < .4:
+                s = f"{r.choice(people)} {r.choice(['brought', 'brought', 'took'])} {amount()} of {r.choice(goods)}"
+            elif x < .52: s = "the same again"
+            elif x < .7: s = f"as {r.choice(ok[-8:])}, but " + r.choice([f"of {r.choice(goods)}", r.choice(["brought", "took"]), amount()])
+            elif x < .84: s = f"correction to {r.choice(ok[-8:])}: {amount()}"
+            elif x < .91: s = f"strike {r.choice(ok[-8:])}"
+            else: s = f"note: {r.choice(people)} says {amount()} of {r.choice(goods)} {r.choice(['is missing', 'got wet', 'should come tomorrow'])}"
+            if not s.startswith(("correction", "strike", "note")): ok.append(k)
+            if r.random() < .12: s = s.upper()
+            if r.random() < .12: s = s.replace(" ", "  ")
+            out.append(f"{k}. {s}")
+            if r.random() < .05: out.append("")
+        return ["\n".join(out)]
+    g, h = goods[:2]
+    return dict(kind="puzzle", title="Read the harbour log",
+        text=f"solve(text) reads the log of a harbour store and returns what came in minus what went out: a list of [good, kg], sorted by good, with one entry for every good that at least one counted line is about, even if its result is 0 or negative. Each line starts with its number and a dot; the numbers go 1, 2, 3 and so on. Empty lines mean nothing. Capital and small letters mean the same, and several spaces mean the same as one; goods are returned in small letters. After the number stands one of these: "
+             f"(1) 'Ada brought 12 kg of {g}' or 'Bo took 3 sacks of {h}': goods came in or went out. Names and goods are single words. An amount is a number and 'kg', a number and 'sack' or 'sacks', or 'half a sack'. A sack weighs {sack} kg, whatever is in it. A number is written in digits, or as a word from one to twelve. "
+             f"(2) 'the same again': says the same as the nearest line above it that is of form 1, 2 or 3. (3) 'as 4, but of {h}', 'as 4, but took', 'as 4, but brought' or 'as 4, but 2 sacks': says the same as line 4, except for the good, the direction or the amount given here. "
+             f"(4) 'correction to 4: 15 kg': the amount in line 4 is 15 kg. If a line is corrected more than once, the correction furthest down holds. (5) 'strike 4': line 4 is not counted. (6) 'note: ' and any words: means nothing. "
+             f"Forms 3, 4 and 5 name only lines above them that are of form 1, 2 or 3. A correction also holds for every line that takes its amount from the corrected one, directly or through others, wherever it stands in the log. Striking a line changes only whether that line itself is counted; lines that refer to it still say what it says.",
+        ref=f"SACK, NUMBERS = {sack}, {NUMBERS}\n" + HARBOUR_REF,
+        visible=[[f"1. Ada brought 12 kg of {g}\n2. Bo took two sacks of {h}\n3. the same again"], [f"1. Cy brought half a sack of {h}\n2. as 1, but of {g}\n3. note: Di says 5 kg of {h} got wet\n4. correction to 1: 7 kg\n5. strike 2"]],
+        hidden=[[""], [f"1. Ada brought one sack of {g}\n2. the same again\n3. as 2, but took\n4. correction to 1: 5 kg"], [f"1. Ada brought 9 kg of {g}\n2. strike 1\n3. the same again\n4. AS 3, BUT  OF {h.upper()}"],
+                [f"1. Bo took 4 kg of {h}\n2. the same again\n3. correction to 2: 6 kg\n4. as 2, but brought\n5. correction to 2: 1 sack\n6. correction to 1: 3 kg"]] + [one(k) for k in (6, 10, 15, 25, 40, 80, 200)])
+
+
+CLOCK_REF = """
+def solve(messages, t):
+    # No message arrives early, so every one lies on or below the line of those without extra delay: the upper hull has it.
+    p = sorted((arrived - LEAST, shown) for shown, arrived in messages)
+    hull = []
+    for x, y in p:
+        while len(hull) > 1 and (hull[-1][0] - hull[-2][0]) * (y - hull[-2][1]) >= (x - hull[-2][0]) * (hull[-1][1] - hull[-2][1]):
+            hull.pop()
+        hull.append((x, y))
+    middle = sum(x for x, y in p) / len(p)
+    a, b = next(((a, b) for a, b in zip(hull, hull[1:]) if a[0] <= middle <= b[0]), hull[-2:])
+    return a[1] + (b[1] - a[1]) / (b[0] - a[0]) * (t - a[0])
+"""
+
+
+def far_clock(r):
+    least, off = r.randint(5, 30), r.choice([1, 2])
+    solve, truth = _load(f"LEAST = {least}\n" + CLOCK_REF), {}
+    def one(n, calm=False):
+        while True:
+            start, rate, out = r.uniform(-500, 500), 1 + r.choice((-1, 1)) * r.uniform(.002, .02), []
+            for _ in range(n):
+                sent, x = r.uniform(0, 20000), r.random()
+                late = 0 if calm else r.uniform(0, 1) if x < .4 else r.uniform(0, 40) if x < .7 else r.uniform(40, 600)
+                out.append([round(start + rate * sent, 3), round(sent + least + late, 3)])
+            at = sorted(m[1] for m in out); t = round(r.uniform(at[0], at[-1]), 3)
+            args, true = [out, t], round(start + rate * t, 3)
+            if abs(solve(*args) - true) < off / 4:      # keep to inputs that say enough
+                truth[json.dumps(args)] = true
+                return args
+    return dict(kind="puzzle", title="The far station's clock", check="near", rules=dict(OFF=off), given=lambda args: truth[json.dumps(args)],
+        text=f"A far station sends messages, each marked with the minute that the station's own clock shows at that moment. That clock runs evenly, but it did not start at 0 and it runs a little too fast or too slow: at true minute t it shows a + b * t, where a is between -500 and 500 and b is between 0.98 and 1.02. Both are unknown and stay the same within one list. "
+             f"A message takes {least} minutes to arrive, plus an extra delay that is different for every message. The extra delay is never negative. For some messages it is under one minute, for others up to ten hours. messages is a list of [shown, arrived] in no order: the minute shown by the station's clock when the message was sent, and the true minute at which it arrived. "
+             f"solve(messages, t) returns the minute that the station's clock shows at true minute t. t lies between the first and the last arrival. The answer may be off by at most {off} minute{'s' * (off > 1)}. The messages given are always enough for that. In the tests below, the right answer is given as 'true_value'. There can be 2000 messages.",
+        ref=f"LEAST = {least}\n" + CLOCK_REF, visible=[one(3, True), one(5, True)], hidden=[one(2, True), one(40), one(60), one(100), one(200), one(500), one(2000)])
+
+
+GATE_REF = """
+def solve(inputs, gates, outputs, readings):
+    full = (1 << len(readings)) - 1
+    base = [sum((row[i] == "1") << k for k, (row, _) in enumerate(readings)) for i in range(inputs)]
+    want = [[sum((row[j] == c) << k for k, (_, row) in enumerate(readings)) for c in "01"] for j in range(len(outputs))]
+    def run(broken, value):
+        v = base[:]
+        for i, (kind, a, b) in enumerate(gates, inputs):
+            x, y = v[a], v[b]
+            v.append((full if value else 0) if i == broken else x & y if kind == "and" else x | y if kind == "or" else x ^ y if kind == "xor" else full ^ (x & y))
+        return all(not v[s] & zero and not (full ^ v[s]) & one for s, (zero, one) in zip(outputs, want))
+    return [[i, value] for i in range(inputs, inputs + len(gates)) for value in (0, 1) if run(i, value)]
+"""
+
+
+def broken_gate(r):
+    names = ["and", "or", "xor", "nand"]
+    solve = _load(GATE_REF)
+    def one(m, n, k, unread=.1):
+        while True:
+            gates = [[r.choice(names), *r.sample(range(max(0, m + i - 3 * m), m + i), 2)] for i in range(n)]
+            outs = sorted(r.sample(range(m, m + n), max(1, n // 12)) if n > 12 else {m + n - 1, m + n - 2})
+            bad, stuck, rows, seen = r.randrange(m, m + n), r.randint(0, 1), [], False
+            for _ in range(k):
+                row = [r.randint(0, 1) for _ in range(m)]
+                right, real = row[:], row[:]
+                for v, fault in ((right, None), (real, bad)):
+                    for i, (kind, a, b) in enumerate(gates, m):
+                        v.append(stuck if i == fault else {"and": v[a] & v[b], "or": v[a] | v[b], "xor": v[a] ^ v[b], "nand": 1 - (v[a] & v[b])}[kind])
+                shown = ["?" if r.random() < unread else str(real[s]) for s in outs]
+                seen |= any(c != "?" and c != str(right[s]) for c, s in zip(shown, outs))
+                rows.append(["".join(map(str, row)), "".join(shown)])
+            if seen:                       # the fault shows
+                return [m, gates, outs, rows]
+    return dict(kind="optimization", title="Find the broken gate",
+        text="solve(inputs, gates, outputs, readings) looks for the fault in a circuit. Signals are numbered: 0 to inputs - 1 are the inputs, and gate number i of the list gates, counting from 0, makes signal inputs + i. A gate is [kind, a, b]: it makes its signal from signals a and b, which have smaller numbers. Signals are 0 or 1. 'and' gives 1 if both are 1, 'or' if at least one is 1, 'xor' if exactly one is 1, and 'nand' if not both are 1. "
+             "Exactly one gate is broken: the signal that it makes is always 0, or always 1, whatever a and b are. The inputs and the other gates work, and later gates use the broken signal as it is. outputs lists the signals that were measured. Each reading is [set, seen], two strings: set has one character, 0 or 1, for each input, and seen has one character for each entry of outputs, in that order: 0, 1, or ? if it was not read. "
+             "Return a list of [signal, value] with every possible fault: each gate's signal and the value, 0 or 1, that it would always have, such that all readings fit. Sort it by signal, then by value. There can be 600 gates and 200 readings, and each call must finish within 2 seconds.",
+        ref=GATE_REF, visible=[[2, [["and", 0, 1]], [2], [["11", "0"]]], [2, [["or", 0, 1], ["xor", 0, 2]], [3], [["10", "1"], ["01", "?"]]]],
+        hidden=[one(3, 4, 3), one(4, 8, 5), one(6, 20, 8), one(8, 60, 20), one(10, 150, 60), one(16, 600, 200, .3), one(16, 600, 200)])
+
+
+def changed(tmpl, **k):
+    """A template of the first set with other numbers."""
+    f = lambda r: tmpl(r, **k)
+    f.__name__ = tmpl.__name__
+    return f
+
+
+# Left out of the second set: jobs that no answer of any model ever failed, in 6500 answers. Three search jobs have wider limits: strong models
+# often missed the old ones by 1 or 2%, and the same program could pass once and fail the next time.
+SETS = {1: TEMPLATES, 2: [t for t in TEMPLATES if t not in (rolling, top_words, blobs, crates, wrap, paint_shop, banquet, hill_route)]
+        + [changed(paint_shop, slack=1.05), changed(hill_route, slack=1.025), changed(banquet, share=.97), journey, harbour_log, far_clock, broken_gate]}
+
+
 # ---------- assembly ----------
 TARGET_NAME = {"equal": "expected", "knapsack": "min_total_value", "tour": "max_length", "bins": "max_crates", "colors": "shifts", "half": "half",
-               "shop": "max_penalty", "route": "max_cost", "rota": "slots", "banquet": "min_score"}
+               "shop": "max_penalty", "route": "max_cost", "rota": "slots", "banquet": "min_score", "near": "true_value"}
 
 
 def make_part(r, tmpl):
@@ -1327,8 +1546,9 @@ def make_part(r, tmpl):
                 check=kind, visible=tests(t["visible"]), hidden=tests(t["hidden"]), ref=t["ref"], rules=t.get("rules"))
 
 
-def make_jobs(seed, rnd, eco):
-    """Jobs arriving in one round. Depends only on seed, round and the economy settings."""
+def make_jobs(seed, rnd, eco, which=1):
+    """Jobs arriving in one round. Depends only on seed, round, the economy settings and the set of templates."""
+    templates = SETS[which]
     r = random.Random(f"{seed}:jobs:{rnd}")
     n = eco["jobs_per_round"]
     n = int(n) + (r.random() < n - int(n))
@@ -1336,18 +1556,29 @@ def make_jobs(seed, rnd, eco):
     for _ in range(n):
         if r.random() < eco["multi_share"]:
             k = r.randint(3, 4)
-            parts = [make_part(r, t) for t in r.sample(TEMPLATES, k)]
+            parts = [make_part(r, t) for t in r.sample(templates, k)]
             pay = round(sum(eco["pay"][p["kind"]] for p in parts) * eco["multi_bonus"])
             out.append(dict(kind="multi", title=f"Package of {k} programs", parts=parts, pay=pay, closes=rnd + eco["multi_open_rounds"] - 1))
         else:
-            p = make_part(r, r.choice(TEMPLATES))
+            p = make_part(r, r.choice(templates))
             if eco.get("favor") and r.random() < eco["favor"][1]:      # an office has named a kind of job
                 for _ in range(60):
                     if p["kind"] == eco["favor"][0]:
                         break
-                    p = make_part(r, r.choice(TEMPLATES))
+                    p = make_part(r, r.choice(templates))
             out.append(dict(kind=p["kind"], title=p["title"], parts=[p], pay=eco["pay"][p["kind"]], closes=rnd + eco["open_rounds"] - 1))
     return out
+
+
+def why(good, result):
+    """[[number of the test, "too slow", "stopped", "crashed" or "wrong"]] for the tests that failed. It says nothing of what the program wrote."""
+    def one(c):
+        if c["ok"]:
+            return "wrong"
+        if c.get("error") == "Not reached":                 # the whole program was ended before this test
+            return "too slow" if result.status == "timeout" else "stopped"
+        return "too slow" if str(c.get("error")).startswith("Timeout: ") else "crashed"
+    return [[i, one(c)] for i, (g, c) in enumerate(zip(good, result.calls), 1) if not g]
 
 
 def grade(part, tests, result):
