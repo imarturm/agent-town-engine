@@ -139,23 +139,36 @@ def create(db):
         db.execute(WRITINGS)
 
 
+fits = {}                                               # tables of a log, as it describes them -> what stands in for the rest
+
+
 def fit(db):
     """Logs from older engines lack tables and columns. Temporary empty ones stand in for them, on this
     connection only, so every query is written once and the log itself is never touched."""
     if db.execute("SELECT 1 FROM temp.sqlite_master WHERE name='fitted'").fetchone():
         return
-    main = {r[0] for r in db.execute("SELECT name FROM main.sqlite_master")}
+    here = [tuple(r) for r in db.execute("SELECT name, sql FROM main.sqlite_master ORDER BY name")]; key = hash(tuple(here))
+    if key not in fits:                                 # thousands of logs were made by the same engine, so this is worked out once
+        if len(fits) > 500:
+            fits.clear()
+        fits[key] = missing(db, {n for n, _ in here})
+    for sql in fits[key]:
+        db.execute(sql)
+    db.execute("CREATE TEMP VIEW fitted AS SELECT 1")
+
+
+def missing(db, main):
+    out = []
     for t, cols in TABLES.items():
         cols = re.sub(r" CHECK\([^)]*\)\)", "", cols.partition(", UNIQUE(")[0]).split(", ")
         if t not in main:
-            db.execute(f"CREATE TEMP TABLE {t} ({', '.join(c.split()[0] for c in cols)}, at)")
+            out.append(f"CREATE TEMP TABLE {t} ({', '.join(c.split()[0] for c in cols)}, at)")
             continue
         have = {r[1] for r in db.execute(f"PRAGMA main.table_info({t})")}
         more = [f"{(c.split(' DEFAULT ') + ['NULL'])[1]} AS {c.split()[0]}" for c in cols if c.split()[0] not in have]
         if more:
-            db.execute(f"CREATE TEMP VIEW {t} AS SELECT *, {', '.join(more)} FROM main.{t}")
-    db.execute(WRITINGS.replace("CREATE VIEW", "CREATE TEMP VIEW", 1))
-    db.execute("CREATE TEMP VIEW fitted AS SELECT 1")
+            out.append(f"CREATE TEMP VIEW {t} AS SELECT *, {', '.join(more)} FROM main.{t}")
+    return [*out, WRITINGS.replace("CREATE VIEW", "CREATE TEMP VIEW", 1)]
 
 
 def whole(x):
