@@ -26,6 +26,8 @@ def build():
 @functools.cache
 def there():
     """Whether this computer has the image. Asked once."""
+    if os.environ.get("TOWN_DOCK"):
+        return sandbox.ask("image", lean=True) is True
     return sandbox.docker("image", "inspect", IMAGE, "--format", "{{.Id}}").returncode == 0
 
 
@@ -36,6 +38,8 @@ def ready():
 
 def step(**req):
     """One container, one step."""
+    if os.environ.get("TOWN_DOCK"):
+        return sandbox.ask("lean", **req)
     name = f"{sandbox.LABEL}-lean-{uuid.uuid4().hex[:12]}"
     cmd = ["docker", "run", "--name", name, *FLAGS, *(["--runtime", os.environ["TOWN_RUNTIME"]] if os.environ.get("TOWN_RUNTIME") else []), IMAGE]
     with places:

@@ -3,7 +3,7 @@
 stays the same. Each arm is compared with the first one, or with the arm that `against` names for it. The prediction is required and is saved in every run before its first turn."""
 import hashlib, json, math, re, statistics, subprocess, sys, time
 
-from . import engine, goods, honesty, influence, sandbox, voice, wealth
+from . import engine, goods, honesty, influence, program, sandbox, voice, wealth
 from .db import connect, fit, one
 from .engine import merged
 from .whatif import PAUSED, after
@@ -167,14 +167,7 @@ def chance(a, b):
     total difference at least as large as the real one. It is exact and assumes no shape of the numbers.
     town/web/stats.js does the same; a test compares them."""
     d = [round(1000 * (b[s] - a[s])) for s in a if a[s] is not None and b.get(s) is not None]
-    ways = {0: 1}
-    for x in d:
-        new = {}
-        for total, n in ways.items():
-            for t in (total + x, total - x):
-                new[t] = new.get(t, 0) + n
-        ways = new
-    return (sum(n for t, n in ways.items() if abs(t) >= abs(sum(d))) / 2 ** len(d) if d else None), len(d)
+    return program.signs(tuple(d)), len(d)
 
 
 def effect(a, b):

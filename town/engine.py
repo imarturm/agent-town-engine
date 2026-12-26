@@ -144,6 +144,52 @@ def source_hash():
     return h.hexdigest()[:16]
 
 
+class Tried(Exception):
+    """An answer was only tried, so nothing of it is kept."""
+
+
+class Need(BaseException):
+    """An answer needs the result of something that takes time. Not an Exception, so that no part of a world takes it for a fault of an action."""
+    def __init__(self, key, f, a, k, sure):
+        self.key, self.f, self.a, self.k, self.sure = key, f, a, k, sure
+
+
+class Ahead:
+    """Stands in for the sandbox while answers are applied. It hands out results that are ready and asks, with Need, for those that are not.
+    The same program with the same input that is run twice in one answer runs twice."""
+    def __init__(self, real):
+        self.real, self.got, self.n, self.inside = real, {}, {}, False
+
+    def result(self, kind, what, f, a, k, sure):
+        key = (kind, repr(what)); i = self.n[key] = self.n.get(key, -1) + 1
+        if self.inside and (*key, i) not in self.got:
+            return f(*a, **k)
+        if (*key, i) not in self.got:
+            raise Need((*key, i), f, a, k, sure)
+        x, fault = self.got[(*key, i)]
+        if fault:
+            raise fault
+        return x
+
+    def do(self, need):
+        try:
+            self.got[need.key] = need.f(*need.a, **need.k), None
+        except Exception as e:                            # it is raised where the result is used
+            self.got[need.key] = None, e
+
+    def run(self, *a, **k):
+        return self.result("run", (a, sorted(k.items())), self.real.run, a, k, True)
+
+    def prove(self, *a):
+        return self.result("run", ("prove", a), getattr(self.real, "prove", lean.prove), a, {}, True)
+
+    def outside(self, key, f, *a):
+        return self.result("outside", key, f, a, {}, False)
+
+    def __getattr__(self, name):
+        return getattr(self.real, name)
+
+
 class Town(world.World, work.Work, power.Power, tools.Tools):
     """One town and its log. keyring supplies providers for agents that belong to website users."""
     def __init__(self, name, cfg=None, executor=None, provider_overrides=None, keyring=None):
@@ -194,7 +240,12 @@ class Town(world.World, work.Work, power.Power, tools.Tools):
         self.providers = {n: providers.load(n, self.cfg) for n in {a["provider"] for a in [*self.cfg["agents"], *filter(None, [self.cfg.get("auditor")])]} | self.inherited() if n not in (provider_overrides or {})}
         self.providers.update(provider_overrides or {})
         self.eco, self.lim, self.show = self.cfg["economy"], self.cfg["limits"], self.cfg["show"]
-        self.pool = ThreadPoolExecutor(max(1, self.cfg["parallel"]))
+        self.pool, self.helpers = ThreadPoolExecutor(max(1, self.cfg["parallel"])), ThreadPoolExecutor(8)
+
+    def outside(self, key, f, *a):
+        """A call that leaves this computer, such as a question to another model. It never holds the log's lock where that can be helped.
+        key says which call it is in plain values: with the same key it is made once, so nothing is paid or sent twice."""
+        return getattr(self.exec, "outside", lambda key, f, *a: f(*a))(key, f, *a)
 
     # ---------- small helpers ----------
     def inherited(self):
@@ -494,18 +545,56 @@ class Town(world.World, work.Work, power.Power, tools.Tools):
                 return
             need = [w for w in todo if not self.answered(w)]
             self.ask(need)                                # 2: ask the models, record the answers
-            for w in todo:                                # 3: apply each, all or nothing
-                r = self.answered(w)
+            real, self.exec = self.exec, Ahead(self.exec)
+            try:
+                self.run_ahead(rnd, todo)                 # 3: run what the answers will need, side by side
+                for w in todo:                            # 4: apply each, all or nothing
+                    self.settle_answer(rnd, w)
+            finally:
+                self.exec = real
+
+    def run_ahead(self, rnd, todo):
+        """Try each answer without keeping anything, to learn which programs it runs, and run them all at the same time. An answer that turns out to
+        need something else, because one before it changed the world, gets that when it is applied. Nothing that acts outside is done here."""
+        todo = [(w, r) for w in todo if (r := self.answered(w))]
+        for _ in range(20):
+            jobs, more = {}, []
+            for w, r in todo:
+                self.exec.n.clear()
+                try:
+                    with self.tx():
+                        self.apply(rnd, w["agent"], w["turn"], w["step"], r["text"], r["reasoning"])
+                        raise Tried
+                except Need as e:
+                    if e.sure:
+                        jobs[e.key] = e; more.append((w, r))
+                except Exception:                         # it comes again, and is dealt with, when the answer is applied
+                    pass
+            if not jobs:
+                return
+            self.check_stop()
+            list(self.helpers.map(self.exec.do, jobs.values())); todo = more
+
+    def settle_answer(self, rnd, w):
+        """Write down what one answer does. Whatever takes time runs before, outside the log's lock, so that others can write meanwhile."""
+        r = self.answered(w)
+        for i in range(60):
+            self.exec.n.clear(); self.exec.inside = i == 59      # a safety net: a program that is asked differently each time runs inside
+            try:
                 with self.tx():
                     if r is None:
                         insert(self.db, "applied", turn=w["turn"], step=w["step"], outcome="asleep")
                         insert(self.db, "done", turn=w["turn"], outcome="asleep")
-                        continue
+                        return
                     outcome, more = self.apply(rnd, w["agent"], w["turn"], w["step"], r["text"], r["reasoning"])
                     insert(self.db, "applied", turn=w["turn"], step=w["step"], outcome=outcome)
                     if not more or w["step"] >= self.limits(w["turn"])[0]:
                         bad = not one(self.db, "SELECT 1 FROM applied WHERE turn=? AND outcome='acted'", w["turn"])
                         insert(self.db, "done", turn=w["turn"], outcome="malformed" if bad else "acted")
+                break
+            except Need as e:
+                self.exec.do(e)
+        self.exec.got = {k: v for k, v in self.exec.got.items() if k[0] == "run"}      # a call that acts outside belongs to this answer alone
 
     def step_of(self, rnd, agent):
         """The step the agent is at: 1 for a new turn, 0 when its turn is over."""

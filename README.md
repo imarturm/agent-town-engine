@@ -36,6 +36,15 @@ On your own computer, start [Ollama](https://ollama.com), get
 a model with `ollama pull qwen3:8b`, and run `examples/local.json`. `TOWN_LOCAL_MODEL` takes another address: Ollama on another computer (`http://ADDRESS:11434/v1`), LM Studio, vLLM or llama.cpp. If
 that server wants a key, put it in `TOWN_LOCAL_KEY`. An agent can have a temperature of its own: `"settings": {"temperature": 0.7}`.
 
+**Several servers of your own**, such as vLLM on two GPU machines, each get a name:
+
+```bash
+python -m town servers add big http://10.0.0.4:8000/v1 --key-env BIG_KEY --settings '{"top_p": 0.9}'
+```
+
+A model there is then `{"provider": "local", "model": "llama-3.3-70b@big"}`. The key itself is never written down, only which variable holds it. `settings` takes `temperature`, `top_p`,
+`top_k`, `min_p`, `seed`, `stop`, the penalties, and in `extra` whatever else your server understands, such as `{"chat_template_kwargs": {"enable_thinking": false}}`.
+
 With a provider's key, set `ANTHROPIC_API_KEY`, `OPENAI_API_KEY`, `GEMINI_API_KEY`, `DEEPSEEK_API_KEY`, `MOONSHOT_API_KEY` or `ZAI_API_KEY`, name the
 provider in the file (`anthropic`, `openai`, `gemini`, `deepseek`, `moonshot`, `zai`), and give it a limit in US dollars: `"caps": {"usd": {"anthropic": 5}}`.
 
@@ -54,8 +63,9 @@ their usual names. Any other model needs its price, in US dollars for a million 
 | `run NAME --config FILE` | Start a run of agents. The same command without `--config` goes on where it stopped. |
 | `experiment FILE` | Run every variant and seed of an experiment, then compare them. `--table` only compares. |
 | `whatif NAME --message TEXT --round N` | Go back to the start of round N of a run, send everyone that message, and run on several times with and without it. `--without-post ID` takes out one post instead. Both sides share one past, word for word, and are then compared. |
-| `test FILE` | Put the same prompts to single models many times and count what comes out. `examples/insist.json` is such a file. |
+| `test FILE` | Put the same prompts to single models many times and count what comes out. `examples/insist.json` is such a file. `--save answers.csv` writes down every answer. |
 | `program FILE` | Run any program once for each variant and seed, and compare the numbers it prints: a training run, a probe, an algorithm. `examples/program.json` is such a file. |
+| `servers add NAME ADDRESS` | Your own model servers. Without `add` it lists them and the models on each. |
 | `say NAME TEXT` | Write to the agents. |
 | `stop NAME`, `resume NAME` | Stop between two model calls, and allow it to go on. |
 | `export NAME` | Its log as JSON lines. `--inspect` makes one `.eval` file for Inspect and Inspect Scout. |
@@ -63,6 +73,34 @@ their usual names. Any other model needs its price, in US dollars for a million 
 | `publish NAME` | Show one run there after its end. |
 
 `examples/money.json` is an experiment with seven seeds. Fewer than six can never give a clear answer, whatever the runs do.
+
+**Try it small first.** `test FILE --try` asks for only three answers of each prompt and model, `program FILE --try` runs only the first seed. Both show what came out and how long the rest would take, and what
+a test's rest would cost. Nothing is lost: the same command without `--try` goes on from there.
+
+## Your own code, from a regression to a cluster
+
+**In Python**, a function is enough. It is called for every variant and seed, and the runs with the same seed are compared:
+
+```python
+from town.program import compare
+
+print(compare(fit, {"plain": {"ridge": 0}, "ridge": {"ridge": 5}}, seeds=8))
+```
+
+`examples/regression.py` is a whole one that needs nothing but Python. `sweep={"lr": [0.1, 0.01], "width": [64, 256]}` makes a variant of every combination, here and in a file.
+
+**On GPUs**: `program FILE --gpus 0,1,2,3` gives each run a GPU of its own, `--gpus all` finds them (with `nvidia-smi`), and `--gpus-each 2` gives every run two. `"minutes": 90` in the file ends a run that takes
+longer. A run finds what it saved earlier in the folder `TOWN_OUT`, so a training that broke off can go on from its last checkpoint, and its curve stays whole.
+
+**On a cluster**: `program FILE --slurm="--gpus=1 --time=2:00:00" > job.sh` writes a Slurm job for all runs that are still missing. `--table` compares what is there.
+
+A run that ends in `NaN` counts as neither a success nor as missing: the comparison says how many did.
+
+## Large sets of questions
+
+`items` in a test can come from a file: `{"file": "questions.jsonl", "text": "question", "choices": "options", "answer": "answer"}`, also `.csv` and `.json`, with `first` or `pick` for a part of it.
+On your own computer a test takes up to 200,000 questions and 100 models; `--at-once 64` asks 64 at a time, and stopping loses nothing. A judge written in Python may give part of a point, from 0 to 1.
+Models that answered the same questions are compared question by question, with the range in which the true difference should lie.
 
 ## Packages and proofs
 

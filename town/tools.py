@@ -151,7 +151,7 @@ class Tools:
         n = one(self.db, "SELECT COUNT(*) FROM responses WHERE turn=? AND status LIKE 'asked%'", turn)
         if n >= c["each"]:
             raise refused(f"Only {c['each']} questions to models are allowed per turn")
-        company, x, err = self.keyring.ask(me, model, ASKED, text, (turn, n))
+        company, x, err = self.outside((turn, n, model, text), self.keyring.ask, me, model, ASKED, text, (turn, n))
         cost = x.cost_usd if x else getattr(err, "cost_usd", 0) or 0
         call = insert(self.db, "calls", turn=turn, provider=company, model=model)
         # beside the agent's own answers, so that every sum of costs has it; the status keeps it from being taken for one of them
@@ -166,7 +166,7 @@ class Tools:
         if not call:
             return False, "This tool is not connected now"
         try:
-            return call(t["server"], t["tool"], given if isinstance(given, dict) else {})
+            return self.outside((t["name"], json.dumps(given)), call, t["server"], t["tool"], given if isinstance(given, dict) else {})
         except mcp.Fault as e:
             return False, str(e)
 

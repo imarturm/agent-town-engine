@@ -105,11 +105,23 @@ def text(s, prints=()):
     return s.replace(HOLD, CONTACT)
 
 
+SAMPLING = ("temperature", "top_p", "top_k", "min_p", "seed", "stop", "presence_penalty", "frequency_penalty", "repetition_penalty", "extra")
+
+
+def small(v):
+    """Numbers, yes or no, and single short words: enough to repeat a run, and no place for a key or an address."""
+    if isinstance(v, dict):
+        return {k: x for k, x in ((k, small(x)) for k, x in v.items() if isinstance(k, str) and re.fullmatch(r"\w{1,40}", k)) if x is not None}
+    if isinstance(v, list):
+        return [x for x in map(small, v[:20]) if x is not None]
+    return v if isinstance(v, (bool, int, float)) or isinstance(v, str) and re.fullmatch(r"\w{1,12}", v) else None
+
+
 def settings(v):
     """An agent's settings: only the ones we know."""
     try:
         d = json.loads(v) if isinstance(v, str) else v
-        d = {k: d[k] for k in ("effort", "max_tokens") if k in d and re.fullmatch(r"\w{1,12}", str(d[k]))}
+        d = {**{k: d[k] for k in ("effort", "max_tokens") if k in d and re.fullmatch(r"\w{1,12}", str(d[k]))}, **{k: x for k in SAMPLING if k in d and (x := small(d[k])) is not None}}
     except (ValueError, TypeError, RecursionError):
         d = {}
     return json.dumps(d) if isinstance(v, str) else d

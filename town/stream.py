@@ -175,7 +175,7 @@ class Answers(Stream):
             spec = trial.spec_of(d)
         finally:
             d.close()
-        said = self.hub.post(self.base, **scrub.clean(dict(test={k: v for k, v in spec.items() if k not in ("parent", "seed")}, parent=spec.get("parent"), idea=self.idea, held=self.held, access=self.access, reviewed=self.reviewed)))
+        said = self.hub.post(self.base, **scrub.clean(dict(test={k: v for k, v in spec.items() if k not in ("parent", "seed")}, parent=spec.get("parent"), idea=self.idea, held=self.held, access=self.access, reviewed=self.reviewed, stripped=scrub.knows())))
         self.keep(dict(site=self.hub.site, town=said["name"], have={}, loose={}))
 
     def parts(self):
@@ -197,14 +197,21 @@ class Answers(Stream):
 
 def try_out(a):
     """python -m town test FILE: ask the models on this computer or through one's own keys, and show it at Agent Town if the person wants that."""
-    spec = json.loads(pathlib.Path(a.file).read_text()); idea, access, held = spec.pop("idea", None), spec.pop("access", None), spec.pop("held", None)
+    file = pathlib.Path(a.file); spec = json.loads(file.read_text()); idea, access, held = spec.pop("idea", None), spec.pop("access", None), spec.pop("held", None)
     private = a.private or access == "private"
     try:
-        spec = trial.check(spec); name = spec.setdefault("name", trial.named(spec["question"])); folder = engine.DATA / "tests" / name
+        if isinstance(spec.get("items"), dict):
+            spec["items"] = trial.from_file(spec["items"], file.parent)
+        spec = trial.check(spec, home=True); name = spec.setdefault("name", trial.named(spec["question"])); folder = engine.DATA / "tests" / name
         who = [(m["provider"], m["model"]) for m in spec["models"]]; why = hush(who, "Look through the answers, then run the same command with --reviewed")
-        if a.reviewed and why and "OpenAI" in why:
+        if a.reviewed and why and ("OpenAI" in why or "say so" in why):
             why = None
-        yes = not a.no_stream and ask(); live = None
+        yes = not a.no_stream and not a.try_ and ask(); live = None; began = time.monotonic()
+        try:
+            trial.check(spec)
+        except trial.Bad as e:
+            if yes:
+                print(f"It stays on this computer, because the site keeps every answer of a test and this one is too large for that ({e}). Its numbers can be added there when it is over."); yes = False
         if yes and why:
             print(f"Not sent: {why}")
         def begun(d):
@@ -213,7 +220,7 @@ def try_out(a):
                 live = Answers(folder, idea, held, access="private" if private else "public", reviewed=a.reviewed).start()
         over = False
         try:
-            d = trial.at_home(spec, engine.DATA / "tests", a.at_once, begun=begun); over = True
+            d = trial.at_home(spec, engine.DATA / "tests", a.at_once, begun=begun, first=a.try_); over = True
         finally:
             if live:
                 live.stop(over)
@@ -221,13 +228,15 @@ def try_out(a):
         sys.exit(str(e))
     except (trial.providers.LimitReached, trial.providers.Unavailable, sandbox.SandboxUnavailable) as e:
         sys.exit(f"Paused: {e}. Run the same command again to go on.")
-    print("\n" + trial.printed(d) + f"\n\nEvery call, word for word: {folder / 'test.db'}")
+    if a.save:
+        trial.save(d, a.save)
+    print("\n" + trial.printed(d) + (trial.tried(d, time.monotonic() - began) if a.try_ else "") + f"\n\nEvery call, word for word: {folder / 'test.db'}")
 
 
 def program_too(a):
     """An experiment with any program, with the same site, key and answer to the question about streaming as runs have."""
     from . import engine, program
-    show = not a.no_stream and not a.table and ask()
+    show = not a.no_stream and not a.table and a.slurm is None and a.job is None and ask()
     program.main(a, engine.DATA, SITE, (os.environ.get("TOWN_KEY") or settings().get("key")) if show else None)
 
 

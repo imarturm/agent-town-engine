@@ -49,6 +49,22 @@ class CommandLine(unittest.TestCase):
             main.what_if(a)
         self.assertIn("should cost about $", str(e.exception)); self.assertEqual(list(self.data.glob("x-*")), [])
 
+    def test_ones_own_servers_each_with_a_name(self):
+        main = importlib.import_module(TOWN + ("" if TOWN == "town.local" else ".__main__")); from town import engine, providers; got = []
+        with mock.patch.object(engine, "DATA", self.data), mock.patch.dict(os.environ, {"BIG_KEY": "made-up-key"}):
+            main.servers({"big": dict(url="http://10.0.0.4:8000/v1/", key_env="BIG_KEY", settings=dict(top_p=.8, extra=dict(chat_template_kwargs=dict(enable_thinking=False), model="evil", messages=[]))), "small": dict(url="http://10.0.0.5:8000/v1")})
+            def send(me, method, path, body, cost, key):
+                got.append((me._base, body, key.value))
+                if body.get("max_tokens", 0) > 100: raise providers.LimitReached("This model's maximum context length is 100 tokens")
+                return {"model": body["model"], "choices": [{"message": {"content": "Hi"}, "finish_reason": "stop"}], "usage": {"prompt_tokens": 1, "completion_tokens": 1}}
+            with mock.patch.object(main.Local, "_send", send):
+                m = main.Local({}); self.assertEqual(m.complete("llama@big", dict(max_tokens=8000, seed=3, effort="low"), "S", "U").text, "Hi")
+                at, body, key = got[1]; self.assertEqual((at, key, body["model"], body["top_p"], body["seed"], body["reasoning_effort"], body["chat_template_kwargs"]), ("http://10.0.0.4:8000/v1", "made-up-key", "llama", .8, 3, "low", dict(enable_thinking=False))); self.assertNotIn("max_tokens", body); self.assertEqual(len(body["messages"]), 2)
+                n = len(got); m.complete("llama@big", dict(max_tokens=8000), "", "U"); self.assertEqual(len(got), n + 1)       # it is told once that there is less room
+                m.complete("x@small", {}, "", "U"); self.assertEqual((got[-1][0], got[-1][2]), ("http://10.0.0.5:8000/v1", "EMPTY")); m.complete("name@nowhere", {}, "", "U"); self.assertEqual(got[-1][1]["model"], "name@nowhere")
+            self.assertNotIn("made-up-key", (self.data / "servers.json").read_text())
+        self.assertIn("Give it a short name", self.town("servers", "add", "x", "ftp://a", fails=True)); self.assertIn("Give it a short name", self.town("servers", "add", "x", "http://me:pw@a/v1", fails=True))
+
     def test_a_local_server_gets_its_key_and_the_temperature(self):
         main = importlib.import_module(TOWN + ("" if TOWN == "town.local" else ".__main__")); seen = {}
         with mock.patch.dict(os.environ, {"TOWN_LOCAL_KEY": "made-up"}):

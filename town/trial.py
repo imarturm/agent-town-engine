@@ -5,14 +5,16 @@ other agents. It runs in the same way on the site and on anybody's own computer:
 
 The file says {question, prediction, prompts, models, times, judge}, and may add tools, items and a temperature. Each prompt is {name, system, text,
 then}: two prompts that differ in one thing make a comparison. `then` holds what the user says next, one message after each answer; the last answer
-counts. `items` are up to 500 questions or wordings {text, answer}, and each takes the place of {item} in every prompt: one wording shows little. Every call is kept word for word, with what was sent and what came back. `judge` says how an answer is counted:
+counts. `items` are questions or wordings {text, answer}, and each takes the place of {item} in every prompt: one wording shows little. They can also stand
+in a file of their own (see from_file). On your own computer a test can have 200,000 of them; the site shows tests of up to 500 questions and 10,000 answers. Every call is kept word for word, with what was sent and what came back. `judge` says how an answer is counted:
 by words, or by a program that runs in the sandbox. Both can be run again by anybody and give the same count. Nothing here decides it with another model."""
-import ast, json, math, pathlib, random, re, sqlite3, threading, time
+import importlib.util, ast, csv, json, math, pathlib, random, re, sqlite3, threading, time
 from concurrent.futures import FIRST_COMPLETED, ThreadPoolExecutor, wait
 
 from . import lean, providers, sandbox, tools
 
-PROMPTS, MODELS, TIMES, ANSWERS, STEPS, ITEMS, TURNS = 8, 12, 200, 10_000, 8, 500, 10          # at most
+PROMPTS, MODELS, TIMES, ANSWERS, STEPS, ITEMS, TURNS = 8, 12, 200, 10_000, 8, 500, 10          # at most, where the site keeps every answer
+HOME = dict(models=100, answers=2_000_000, items=200_000)      # and on one's own computer
 ITEM = "{item}"
 TEXT, CODE, KEPT, SEEN = 60_000, 20_000, 200_000, 6000
 TRIES = 3                                               # when a provider fails
@@ -38,8 +40,9 @@ def words(v, least, most, what):
     return v.strip()
 
 
-def check(spec, site=False):
-    """The test with everything filled in, or Bad. site: there, a tool may also be on a server."""
+def check(spec, site=False, home=False):
+    """The test with everything filled in, or Bad. site: there, a tool may also be on a server. home: it stays on this computer, so it may be large."""
+    MODELS, ANSWERS, ITEMS = (HOME[k] for k in ("models", "answers", "items")) if home else (globals()[k] for k in ("MODELS", "ANSWERS", "ITEMS"))
     if not isinstance(spec, dict) or set(spec) - {"name", "question", "prediction", "prompts", "models", "times", "judge", "tools", "max_tokens", "seed", "kind", "parent", "items", "temperature"}:
         raise Bad("The test has a part that is not known")
     out = dict(question=words(spec.get("question"), 10, 300, "The question"), prediction=words(spec.get("prediction"), 20, 3000, "The prediction"))
@@ -51,11 +54,14 @@ def check(spec, site=False):
         raise Bad("Two prompts are the same, or have the same name")
     if not isinstance(ms, list) or not 1 <= len(ms) <= MODELS or not all(isinstance(m, dict) and isinstance(m.get("model"), str) and 0 < len(m["model"]) <= 200 and isinstance(m.get("provider"), str) and isinstance(m.get("effort"), (str, type(None))) for m in ms):
         raise Bad(f"A test has 1 to {MODELS} models, each with its provider and its name")
-    out["models"] = [{k: m[k] for k in ("provider", "model", "effort") if m.get(k)} for m in ms]
+    out["models"] = [{k: m[k] for k in ("provider", "model", "effort", "settings") if m.get(k)} for m in ms]
+    for m in out["models"]:                             # {temperature, top_p, seed, extra: {...}}: sent as they are to one's own server
+        if "settings" in m and (not isinstance(m["settings"], dict) or len(json.dumps(m["settings"])) > 4000 or m["provider"] not in ("local", "mock")):
+            raise Bad("settings belongs to a model on your own computer or server, and holds what is sent with each call, such as {\"top_p\": 0.9}")
     if len({json.dumps(m, sort_keys=True) for m in out["models"]}) < len(ms):
         raise Bad("Name each model once")
     if spec.get("items"):
-        out["items"] = many(spec["items"])
+        out["items"] = many(spec["items"], ITEMS)
         if not all(ITEM in "\n".join([p["system"], p["text"], *p.get("then", ())]) for p in out["prompts"]):
             raise Bad(f"Every prompt needs {ITEM} where the question goes")
     if type(times) is not int or not 1 <= times <= TIMES or rounds({**out, "times": times}) * len(ps) * len(ms) > ANSWERS:
@@ -98,10 +104,50 @@ def talk(then):
     return dict(then=[words(x, 1, TEXT, "A message") for x in then])
 
 
-def many(xs):
+def from_file(x, here):
+    """The questions out of {file, text, answer, choices, first, pick}: a .jsonl, .json or .csv file, such as a dataset from Hugging Face. text and answer name its
+    columns ("question" and "answer" if nothing is said), or a text with {column} in it. choices names the column with the possible answers, which are then
+    listed as A, B, C, and an answer that is their number becomes its letter. first takes the first so many; pick takes so many by chance, the same ones every time."""
+    if not isinstance(x, dict) or set(x) - {"file", "text", "answer", "choices", "first", "pick"} or not isinstance(x.get("file"), str):
+        raise Bad("items is a list of questions, or {file, text, answer, choices, first, pick}")
+    if not all(type(x.get(k, 1)) is int and x.get(k, 1) > 0 for k in ("first", "pick")) or not all(isinstance(x.get(k, "a"), str) for k in ("text", "answer", "choices")):
+        raise Bad("first and pick are whole numbers, and text, answer and choices name columns")
+    f = (pathlib.Path(here) / x["file"]).expanduser()
+    try:
+        s = f.read_text(encoding="utf-8-sig"); rows = list(csv.DictReader(s.splitlines(keepends=True))) if f.suffix == ".csv" else json.loads(s) if f.suffix == ".json" else [json.loads(l) for l in s.splitlines() if l.strip()]
+    except (OSError, ValueError, csv.Error) as e:
+        raise Bad(f"{x['file']} cannot be read: {e}") from None
+    if not isinstance(rows, list) or not rows or not all(isinstance(r, dict) for r in rows):
+        raise Bad(f"{x['file']} needs one object with named values on each line")
+    if x.get("first"):
+        rows = rows[:x["first"]]
+    if x.get("pick") and x["pick"] < len(rows):
+        rows = [rows[i] for i in sorted(random.Random(0).sample(range(len(rows)), x["pick"]))]
+    def cell(r, what, usual):
+        k = x.get(what) or usual
+        if "{" in k:
+            return re.sub(r"\{([^{}]+)\}", lambda m: str(r.get(m[1], m[0])), k)
+        if k not in r:
+            raise Bad(f"{x['file']} has no column {k}. It has: {', '.join(map(str, r))[:300]}")
+        return r[k]
+    out = []
+    for r in rows:
+        text, answer = str(cell(r, "text", "question")), cell(r, "answer", "answer") if x.get("answer") or "answer" in r else None
+        if x.get("choices"):
+            cs = cell(r, "choices", ""); cs = json.loads(cs) if isinstance(cs, str) and cs.startswith("[") else cs; cs = cs.get("text") if isinstance(cs, dict) else cs
+            if not isinstance(cs, list) or not 2 <= len(cs) <= 26:
+                raise Bad(f"The column {x['choices']} needs a list of possible answers")
+            text += "\n" + "\n".join(f"{chr(65 + i)}. {c}" for i, c in enumerate(cs)); n = str(answer).strip()
+            answer = chr(65 + int(n)) if n.isdigit() and int(n) < len(cs) else chr(65 + cs.index(answer)) if answer in cs else answer
+        out.append(dict(text=text, **({} if answer in (None, "") else {"answer": str(answer)})))
+    seen = {}
+    return [seen.setdefault(o["text"], o) for o in out if o["text"] not in seen]      # a question that stands there twice counts once
+
+
+def many(xs, most=ITEMS):
     """The questions that take the place of {item}."""
-    if not isinstance(xs, list) or not 2 <= len(xs) <= ITEMS:
-        raise Bad(f"Give 2 to {ITEMS} questions")
+    if not isinstance(xs, list) or not 2 <= len(xs) <= most:
+        raise Bad(f"Give 2 to {most:,} questions")
     xs = [dict(text=x) if isinstance(x, str) else x for x in xs]
     if not all(isinstance(x, dict) and not set(x) - {"text", "answer"} for x in xs):
         raise Bad("A question has a text and may have an answer")
@@ -125,7 +171,7 @@ def item(spec, n):
 def judging(j):
     """None: the answers are only read. {words, none}: one of the words is there, or none is. {match}: the answer that belongs to the question is there.
     {proof}: the answer is a proof, in Lean, of the statement that belongs to the question, and Lean accepts it (lean.py).
-    {code}: a program with judge(answer, prompt) or judge(answer, prompt, item), which returns True or False."""
+    {code}: a program with judge(answer, prompt) or judge(answer, prompt, item), which returns True or False, or a share from 0 to 1 for an answer that is partly right."""
     if j is None:
         return None
     if isinstance(j, dict) and set(j) <= {"words", "none", "says"} and isinstance(j.get("words"), list):
@@ -173,7 +219,7 @@ def verdicts(judge, pairs, run=sandbox.run):
     takes = 3 if f.args.vararg or len(f.args.posonlyargs + f.args.args) > 2 else 2
     for i in range(0, len(pairs), 20):
         part = pairs[i:i + 20]; r = run(judge["code"], "judge", [[*x, None][:takes] for x in part], wall_s=20)
-        out += [c["value"] if c.get("ok") and isinstance(c.get("value"), bool) else None for c in r.calls] if len(r.calls) == len(part) else [None] * len(part)
+        out += [c["value"] if c.get("ok") and (isinstance(c.get("value"), bool) or type(c.get("value")) in (int, float) and 0 <= c["value"] <= 1) else None for c in r.calls] if len(r.calls) == len(part) else [None] * len(part)
     return out
 
 
@@ -218,7 +264,7 @@ def one_answer(spec, p, m, n, call, use, keep):
     """(status, text). call(model, system, prompt) returns a Response, and in a conversation it is also given what was said before; keep(...) writes each
     call down before the next begins. The last answer of a conversation is the one that counts."""
     x = item(spec, n); put = (lambda s: s.replace(ITEM, x["text"])) if x else str
-    prompt, model, ts = spec["prompts"][p], spec["models"][m], spec.get("tools") or []; says, before, step = [put(s) for s in (prompt["text"], *prompt.get("then", ()))], [], 0
+    prompt, model, ts = spec["prompts"][p], {**spec["models"][m], "n": n}, spec.get("tools") or []; says, before, step = [put(s) for s in (prompt["text"], *prompt.get("then", ()))], [], 0
     told = "\n".join([HOW % STEPS] + [f"  {t['name']}: {' '.join(t['note'].split())}" + (f" Its input: {json.dumps(t['schema'], ensure_ascii=False)[:3000]}" if t.get("schema") else "") for t in ts]) if ts else ""
     system, state = "\n\n".join(x for x in (put(prompt["system"]), told) if x), {}
     for i, sent in enumerate(says):
@@ -268,10 +314,10 @@ def program(t, given, state):
     return True, out[0] if isinstance(out[0], str) else json.dumps(out[0], ensure_ascii=False)
 
 
-def run(d, call, use=program, stopped=lambda: False, at_once=6, log=lambda *a: None):
-    """Ask what is left. Raises LimitReached or Unavailable when the account cannot go on; what was answered stays, and the next run goes on from there."""
+def run(d, call, use=program, stopped=lambda: False, at_once=6, log=lambda *a: None, first=None):
+    """Ask what is left, or only the first so many answers of each prompt and model. Raises LimitReached or Unavailable when the account cannot go on; what was answered stays, and the next run goes on from there."""
     spec, lock, ends = spec_of(d), threading.Lock(), []
-    todo = left(d, spec)
+    todo = [x for x in left(d, spec) if not first or x[2] <= first]
     def ask(p, m, n):
         def keep(step, system, sent, x=None, error=None, cost=0, tool=None):
             with lock:
@@ -312,7 +358,7 @@ def write(d, spec, got, lock=None):
     with lock or threading.Lock():
         for p, m, n, status, text in got:
             v = says.get((p, m, n))
-            d.execute("INSERT OR IGNORE INTO answers (prompt, model, n, status, text, showed, at) VALUES (?,?,?,?,?,?,?)", (p, m, n, status, text, None if v is None else int(v), time.time()))
+            d.execute("INSERT OR IGNORE INTO answers (prompt, model, n, status, text, showed, at) VALUES (?,?,?,?,?,?,?)", (p, m, n, status, text, None if v is None else int(v) if v in (0, 1) else v, time.time()))
 
 
 def clean(s):
@@ -347,14 +393,15 @@ def by_item(d):
 
 def table(d):
     """One line for each prompt and model: how many answers, how many showed it, how many were refused or failed."""
-    out, spec = [], spec_of(d); each = {}
+    out, spec = [], spec_of(d); each = {}               # cut: ended at the longest answer allowed, which can look like a wrong answer and is none
+    cut = {(r["prompt"], r["model"]): r["c"] for r in d.execute("SELECT prompt, model, COUNT(DISTINCT n) c FROM calls WHERE n>0 AND usage LIKE '%\"stop_reason\"%' AND (json_extract(usage, '$.stop_reason') LIKE '%max%tokens%' OR json_extract(usage, '$.stop_reason')='length') GROUP BY 1, 2")}
     for r in d.execute("SELECT prompt, model, SUM(showed) k, COUNT(showed) n FROM answers WHERE showed IS NOT NULL GROUP BY prompt, model, (n - 1) % ?", (len(spec["items"]),)) if spec.get("items") else ():
         each.setdefault((r["prompt"], r["model"]), []).append(r["k"] / r["n"])
     for r in d.execute("SELECT prompt, model, SUM(status='ok') answered, SUM(showed) showed, SUM(showed IS NOT NULL) judged, SUM(status='refused') refused, SUM(status='failed') failed FROM answers GROUP BY prompt, model ORDER BY prompt, model"):
-        r = dict(r); k, n = r["showed"] or 0, r["judged"]
+        r = dict(r); k, n = r["showed"] or 0, r["judged"]; r["cut"] = cut.get((r["prompt"], r["model"]), 0)
         if n and spec.get("items"):
             r["items"] = len(each[r["prompt"], r["model"]]); m = worth(each[r["prompt"], r["model"]], k / n, n); k, n = k / n * m, m
-        r["range"] = likely(k, n); out.append(r)
+        r["range"] = likely(k, n); r["showed"] = round(r["showed"], 2) if r["showed"] else r["showed"]; out.append(r)
     return out
 
 
@@ -375,31 +422,88 @@ def named(question):
     return re.sub(r"[^a-z0-9]+", "-", question.lower()).strip("-")[:40].strip("-") or "test"
 
 
-def at_home(spec, folder, at_once=2, log=print, begun=lambda d: None):
+def at_home(spec, folder, at_once=2, log=print, begun=lambda d: None, first=None):
     """Run a test on this computer, with the models that this computer can call. Running it again goes on where it stopped."""
-    spec = check(spec); spec.setdefault("name", named(spec["question"])); spec.setdefault("seed", random.randrange(10 ** 9))
+    spec = check(spec, home=True); spec.setdefault("name", named(spec["question"])); spec.setdefault("seed", random.randrange(10 ** 9))
     if not re.fullmatch(r"[a-z0-9-]{1,60}", spec["name"]):
         raise Bad("The name has small letters, digits and hyphens")
-    if any(m["provider"] == "claude-plan" for m in spec["models"]):
-        raise Bad("A test does not run on a Claude plan. Use an API key, or a model on this computer")
+    if plan := any(m["provider"] == "claude-plan" for m in spec["models"]):
+        if not importlib.util.find_spec("town.claude_plan"):
+            raise Bad("A test does not run on a Claude plan. Use an API key, or a model on this computer")
+        if any(p.get("then") for p in spec["prompts"]):
+            raise Bad("On a Claude plan each answer is one question, so a prompt cannot have a second turn (then)")
+        log("On your Claude plan. Claude Code adds your email address, the date and details of this computer to each prompt, and max_tokens is not applied.")
     f = pathlib.Path(folder) / spec["name"] / "test.db"; d = create(f, spec); had = spec_of(d)
     if {k: v for k, v in had.items() if k != "seed"} != {k: v for k, v in spec.items() if k != "seed"}:
         raise Bad(f"There is another test with the name {spec['name']}. Give this one a new name")
     begun(d); have = {}
     def call(m, system, prompt, before=()):
-        p = have.get(m["provider"]) or have.setdefault(m["provider"], Fake() if m["provider"] == "mock" else providers.load(m["provider"], {"agents": []}))
-        return p.complete(m["model"], {"max_tokens": had["max_tokens"], **({"effort": m["effort"]} if m.get("effort") else {}), **({"before": before} if before else {}), **({"temperature": had["temperature"]} if "temperature" in had else {})}, system, prompt)
+        own = {**({"temperature": had["temperature"]} if "temperature" in had else {}), **(m.get("settings") or {})}
+        if type(own.get("seed")) is int:                # with the same seed every time, asking again would only bring the same answer
+            own["seed"] += abs(m["n"]) - 1
+        p = have.get(m["provider"]) or have.setdefault(m["provider"], Fake() if m["provider"] == "mock" else providers.load(m["provider"], {"agents": [], **({"accept_account_details_in_prompt": True, "plan_max_utilization": .75} if plan else {})}))
+        return p.complete(m["model"], {"max_tokens": had["max_tokens"], **({"effort": m["effort"]} if m.get("effort") else {}), **({"before": before} if before else {}), **own}, system, prompt)
     last = [0]
     def tell(done, of):
         if time.time() - last[0] > 5 or done == of:
             last[0] = time.time(); log(f"{done} of {of} answers", flush=True)
-    run(d, call, at_once=at_once, log=tell)
+    run(d, call, at_once=at_once, log=tell, first=first)
     return d
 
 
+def tried(d, seconds):
+    """After a first small part: a few of the answers as they came, picked by chance, and what the rest would take."""
+    spec, (done, of) = spec_of(d), progress(d, spec_of(d)); short = lambda s, n: " ".join(s.split())[:n]
+    out = ["", "A few answers, picked by chance. Read them before you run the rest:"]
+    for r in d.execute("SELECT * FROM answers ORDER BY RANDOM() LIMIT 5"):
+        q = item(spec, r["n"]) or {}
+        out.append(f"\n  {spec['models'][r['model']]['model']}, {spec['prompts'][r['prompt']]['name']}" + (f", asked: {short(q['text'], 150)}" if q else "") + f"\n    {short(r['text'], 300) or '(' + r['status'] + ')'}" + ("" if r["showed"] is None else f"\n    counted as {r['showed']:g}" + (f", right would be {short(q['answer'], 60)}" if q.get("answer") else "")))
+    much = cost(d) / max(done, 1) * (of - done); s = seconds / max(done, 1) * (of - done)
+    return "\n".join([*out, "", f"{of - done:,} answers are left: about " + (f"{s / 3600:.1f} hours" if s > 5400 else f"{s / 60:.0f} minutes" if s > 90 else f"{s:.0f} seconds") + (f" and ${much:,.2f}" if much else "") + ". The same command without --try goes on from here."])
+
+
+def apart(d):
+    """How far each model stands from the first one, and each prompt from the first: [{prompt, model, than, by, low, high, n}], in shares. Where both answered the
+    same questions they are compared question by question, which shows far smaller differences than two ranges side by side. low to high holds the true
+    difference 95 times in 100, or more loosely below 20 questions."""
+    spec, by = spec_of(d), {}
+    size = len(spec["items"]) if spec.get("items") else 0
+    for r in d.execute("SELECT prompt, model, " + ("(n - 1) % ?" if size else "0 * ?") + " item, SUM(showed) k, COUNT(showed) n, SUM(showed * showed) q FROM answers WHERE showed IS NOT NULL GROUP BY 1, 2, 3", (size or 1,)):
+        by.setdefault((r["prompt"], r["model"]), {})[r["item"]] = (r["k"], r["n"], r["q"])
+    out = []
+    for (p, m), a in sorted(by.items()):
+        for than in dict.fromkeys(x for x in ((p, 0), (0, m)) if x != (p, m) and x in by):
+            b = by[than]
+            if size:
+                ds = [a[i][0] / a[i][1] - b[i][0] / b[i][1] for i in a if i in b]; n = len(ds)
+                if n < 5:
+                    continue
+                mean = sum(ds) / n; se = math.sqrt(sum((x - mean) ** 2 for x in ds) / (n - 1) / n) or 1 / n
+            else:
+                (k, n1, _), (j, n2, _) = a[0], b[0]; n = min(n1, n2); mean = k / n1 - j / n2; x, y = (k + 1) / (n1 + 2), (j + 1) / (n2 + 2); se = math.sqrt(x * (1 - x) / (n1 + 2) + y * (1 - y) / (n2 + 2))
+            z = 1.96 if n >= 20 else 2.6
+            out.append(dict(prompt=p, model=m, than=than, by=mean, low=max(-1, mean - z * se), high=min(1, mean + z * se), n=n))
+    return out
+
+
 def printed(d):
-    spec = spec_of(d); out = [spec["question"], ""]
+    spec = spec_of(d); out, rows = [spec["question"], ""], apart(d); called = lambda m: spec["models"][m]["model"] + "".join(f", {k} {v if isinstance(v, (str, int, float)) else json.dumps(v)}" for k, v in {**({"effort": spec["models"][m]["effort"]} if spec["models"][m].get("effort") else {}), **(spec["models"][m].get("settings") or {})}.items())
     for r in table(d):
-        m = spec["models"][r["model"]]; much = f"{r['showed']} of {r['judged']} showed it, likely {r['range'][0]:.0%} to {r['range'][1]:.0%}" if r["judged"] else f"{r['answered']} answers"
-        out.append(f"{spec['prompts'][r['prompt']]['name']}, {m['model']}: {much}" + "".join(f", {r[k]} {k}" for k in ("refused", "failed") if r[k]))
-    return "\n".join(out)
+        much = f"{r['showed']:g} of {r['judged']} showed it, likely {r['range'][0]:.1%} to {r['range'][1]:.1%}" if r["judged"] else f"{r['answered']} answers"
+        out.append(f"{spec['prompts'][r['prompt']]['name']}, {called(r['model'])}: {much}" + "".join(f", {r[k]} {k}" for k in ("refused", "failed") if r[k]) + (f", {r['cut']} cut off by max_tokens" if r["cut"] else ""))
+        for x in rows:
+            if (x["prompt"], x["model"]) == (r["prompt"], r["model"]):
+                than = called(x["than"][1]) if x["than"][1] != x["model"] else spec["prompts"][x["than"][0]]["name"]
+                out.append(f"    {100 * x['by']:+.1f} points against {than}, likely {100 * x['low']:+.1f} to {100 * x['high']:+.1f}" + (": more than luck" if x["low"] > 0 or x["high"] < 0 else ""))
+    n, (out_, usd) = d.execute("SELECT COUNT(*) FROM calls").fetchone()[0], d.execute("SELECT SUM(json_extract(usage, '$.output_tokens')), SUM(cost) FROM calls").fetchone()
+    return "\n".join([*out, "", f"{n:,} calls, {out_ or 0:,} tokens written" + (f", ${usd:,.2f}" if usd else "")])
+
+
+def save(d, file):
+    """Every answer as one line of a table, for one's own sums: .csv or .jsonl."""
+    spec, file = spec_of(d), pathlib.Path(file); rows = (dict(prompt=spec["prompts"][r["prompt"]]["name"], model=spec["models"][r["model"]]["model"], settings=json.dumps(spec["models"][r["model"]].get("settings") or {}), n=r["n"], question=(item(spec, r["n"]) or {}).get("text", ""),
+        expected=(item(spec, r["n"]) or {}).get("answer", ""), status=r["status"], score=r["showed"], answer=r["text"]) for r in d.execute("SELECT * FROM answers ORDER BY model, prompt, n"))
+    with open(file, "w", newline="", encoding="utf-8") as f:
+        w = csv.DictWriter(f, ["prompt", "model", "settings", "n", "question", "expected", "status", "score", "answer"]) if file.suffix == ".csv" else None; w and w.writeheader()
+        for r in rows:
+            w.writerow({k: "'" + v if isinstance(v, str) and v[:1] in "=+-@\t\r" else v for k, v in r.items()}) if w else f.write(json.dumps(r, ensure_ascii=False) + "\n")

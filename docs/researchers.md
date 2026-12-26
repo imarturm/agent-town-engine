@@ -84,7 +84,7 @@ For everything else. Name a command, what differs and the seeds:
 ```
 
 `python -m town program FILE` runs the command once for each variant and seed, on your computer and with your rights, so run only files that you trust. The program prints its numbers as
-lines of JSON; `examples/program_descent.py` shows how, also for curves over time. `--at-once 4` runs four side by side, `--only-arm` and `--only-seed` run one job on a cluster,
+lines of JSON; `examples/program_descent.py` shows how, also for curves over time. `--at-once 4` runs four side by side, `--gpus 0,1,2,3` gives each run a GPU, `--slurm` writes a job for a cluster,
 `--table` only compares. With `TOWN_SITE` and `TOWN_KEY` set, numbers and settings go to the site: `--private` lets only you open them, `--no-stream` sends nothing.
 
 ## With your own AI

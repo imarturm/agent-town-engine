@@ -1,7 +1,7 @@
 """Host side of the sandbox. Agent code is only ever passed as data to a sealed
 container. If the container cannot be used, SandboxUnavailable is raised: there is
 no fallback that runs code directly."""
-import contextlib, fcntl, json, os, pathlib, re, selectors, subprocess, tempfile, threading, time, uuid
+import contextlib, fcntl, json, os, pathlib, re, selectors, socket, subprocess, tempfile, threading, time, uuid
 from dataclasses import dataclass, field
 
 from .db import whole
@@ -33,6 +33,21 @@ def _env():
     return {k: os.environ[k] for k in ("PATH", "HOME") if k in os.environ}
 
 
+def ask(what, **x):
+    """On a server the site may not speak to Docker itself: it asks town/dock.py, which decides what a container may do."""
+    q = json.dumps({what: x}).encode() + b"\n"          # first: what cannot be written down is the caller's mistake
+    try:
+        with socket.socket(socket.AF_UNIX) as s:
+            s.settimeout(LONGEST_WAIT + 300); s.connect(os.environ["TOWN_DOCK"]); s.sendall(q)
+            with s.makefile("rb") as f:
+                out = json.loads(f.readline() or b"{}")
+    except (OSError, ValueError) as e:
+        raise SandboxUnavailable(f"the program that starts sandboxes does not answer: {type(e).__name__}") from None
+    if "ok" not in out:
+        raise SandboxUnavailable(str(out.get("unavailable") or out.get("no") or "the program that starts sandboxes stopped"))
+    return out["ok"]
+
+
 def docker(*args, timeout=60):
     try:
         return subprocess.run(["docker", *args], capture_output=True, text=True, timeout=timeout, env=_env())
@@ -56,6 +71,8 @@ def _drain(pipe):
 
 
 def image_id(image=None):
+    if os.environ.get("TOWN_DOCK") and not image:
+        return ask("image")
     r = docker("image", "inspect", image or IMAGE, "--format", "{{.Id}}")
     if r.returncode and image:
         raise SandboxUnavailable(f"there is no Docker image named {image} on this computer")
@@ -101,6 +118,15 @@ FLAGS = [
 
 def run(*a, **k):
     """See run_: this one waits for a place first. No time limit of a program begins before it has one."""
+    if os.environ.get("TOWN_DOCK"):
+        k = dict(zip(("code", "entry", "calls"), a)) | k
+        if k.pop("image", None) or k.pop("load", None):
+            raise SandboxUnavailable("own images work only on one's own computer")
+        k["calls"] = [list(c) for c in k.get("calls") or ()]
+        try:
+            return Result(**ask("run", **k))
+        except (ValueError, TypeError) as e:
+            return Result("error", f"Bad input: {type(e).__name__}", calls=[{"ok": False, "error": "Not reached"} for _ in k["calls"]])
     with place():
         return run_(*a, **k)
 

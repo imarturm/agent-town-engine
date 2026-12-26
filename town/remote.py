@@ -46,7 +46,7 @@ class KeyedAPI(Provider):
     """One provider's official endpoint over plain HTTPS. Subclasses give the wire format: body() and read()."""
     real_money = True
     id = env = base = path = ""
-    listing, longest = "/models", 1000
+    listing, shortest, longest = "/models", 8, 1000
 
     def __init__(self, cfg, key=None, _base=None):       # _base is for tests alone
         for a in cfg.get("agents", []):
@@ -137,7 +137,7 @@ class KeyedAPI(Provider):
     def _send(self, method, path, body, risk, secret):
         """Errors are raised outside the except block: the HTTP library's own exceptions hold the request, key
         included, and Python would attach them to ours."""
-        if not re.fullmatch(rf"[\w.~+/=-]{{8,{self.longest}}}", secret.value, re.ASCII):
+        if not re.fullmatch(rf"[\w.~+/=-]{{{self.shortest},{self.longest}}}", secret.value, re.ASCII):
             raise fail(KeyRejected, f"no usable {self.label} key" + ("" if secret.value else f"; set {self.env}"))
         data, status, broke, end = bytearray(), 0, None, time.monotonic() + SECONDS
         try:
@@ -157,7 +157,7 @@ class KeyedAPI(Provider):
         if broke:
             raise fail(Down, f"{self.label}: {broke}", risk)
         try:
-            reply = scrub(json.loads(data), secret.value)
+            reply = json.loads(data); reply = scrub(reply, secret.value) if len(secret.value) >= 8 else reply      # shorter ones are placeholders such as EMPTY
             if isinstance(reply, list) and len(reply) == 1:      # Gemini wraps some errors in a list
                 reply = reply[0]
         except (ValueError, RecursionError):

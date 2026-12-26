@@ -7,23 +7,78 @@ from .engine import Stopped, open_town, run_dir
 
 
 class Local(remote.ChatAPI):
-    """Models on this computer, behind any program with the usual chat address, such as Ollama, LM Studio, vLLM or llama.cpp.
-    TOWN_LOCAL_MODEL is its address, and TOWN_LOCAL_KEY its key if it wants one."""
-    id, label, real_money = "local", "This computer", False
+    """Open models behind any program with the usual chat address, such as Ollama, LM Studio, vLLM, SGLang or llama.cpp, on this computer or another.
+    TOWN_LOCAL_MODEL is its address, and TOWN_LOCAL_KEY its key if it wants one. There can be any number of servers more, each with a name
+    (python -m town servers add NAME ADDRESS): "llama-3.3-70b@big" is the model llama-3.3-70b on the server big."""
+    id, label, real_money, shortest = "local", "This computer", False, 1
+    ASK = {"temperature", "top_p", "top_k", "min_p", "seed", "stop", "presence_penalty", "frequency_penalty", "repetition_penalty", "logit_bias"}      # sent on as they are
+    OURS = {"model", "messages", "stream", "n", "tools", "functions", "max_tokens"}
 
     def __init__(self, cfg):
-        self._base, self._http = os.environ.get("TOWN_LOCAL_MODEL", "http://127.0.0.1:11434/v1").rstrip("/"), remote.httpx2.Client(trust_env=False, timeout=remote.httpx2.Timeout(1800, connect=10))
+        self._base, self.full = os.environ.get("TOWN_LOCAL_MODEL", "http://127.0.0.1:11434/v1").rstrip("/"), set()
+        self._http = remote.httpx2.Client(trust_env=False, timeout=remote.httpx2.Timeout(1800, connect=10), limits=remote.httpx2.Limits(max_connections=None))
+        self.more = {k: (v, Local.at(self, v)) for k, v in servers().items()}
+
+    def at(self, x):
+        o = object.__new__(Local); o.__dict__.update(self.__dict__, _base=x["url"].rstrip("/"), full=set(), more={}); return o
 
     def complete(self, model, settings, system, prompt, meta=None):
+        name, _, on = model.rpartition("@")
+        if name and on in self.more:
+            x, there = self.more[on]; return there.ask(name, {**x.get("settings", {}), **settings}, system, prompt, os.environ.get(x.get("key_env") or "") or "EMPTY", on)
+        return self.ask(model, settings, system, prompt, os.environ.get("TOWN_LOCAL_KEY") or "this-computer", None)
+
+    def ask(self, model, settings, system, prompt, key, on):
+        body = {"model": model, **{k: v for k, v in settings.items() if k in self.ASK}, **({"reasoning_effort": settings["effort"]} if settings.get("effort") else {}), **{k: v for k, v in (settings.get("extra") or {}).items() if k not in self.OURS},
+                "messages": [*([{"role": "system", "content": system}] if system else []), *({"role": b["role"], "content": b["content"]} for b in settings.get("before") or ()), {"role": "user", "content": prompt}]}
         most = min(settings.get("max_tokens", remote.MAX_TOKENS), remote.MAX_TOKENS)
-        r = self._send("POST", self.path, {"model": model, "max_tokens": most, **({"temperature": settings["temperature"]} if "temperature" in settings else {}),
-                                           "messages": [{"role": "system", "content": system}, *({"role": b["role"], "content": b["content"]} for b in settings.get("before") or ()), {"role": "user", "content": prompt}]}, 0, remote.Secret(os.environ.get("TOWN_LOCAL_KEY") or "this-computer"))
+        for again in (False, True):
+            try:                                        # a small model has no room for a long answer: then the server says how much is left
+                r = self._send("POST", self.path, body if model in self.full else {**body, "max_tokens": most}, 0, remote.Secret(key)); break
+            except providers.LimitReached as e:
+                if again or model in self.full or not re.search(r"max_(completion_)?tokens|context|too long|maximum.*length", str(e), re.I):
+                    raise
+                self.full.add(model)
         try:
             text, think, usage, stop = self.read(r)
         except (KeyError, IndexError, TypeError, ValueError, AttributeError):
             raise remote.fail(providers.Down, "This computer: unreadable answer")
         think = think or (r["choices"][0]["message"].get("reasoning") or "")
-        return providers.Response(text, think, "raw" if think else "none", str(r.get("model") or model), {**usage, "stop_reason": stop}, 0.0, "")
+        return providers.Response(text, think, "raw" if think else "none", str(r.get("model") or model) + (f"@{on}" if on else ""), {**usage, "stop_reason": stop}, 0.0, "")
+
+
+def servers(new=None):
+    """{name: {url, key_env, settings}}: people's own model servers. A key itself is never written down, only the name of the variable that holds it."""
+    f = engine.DATA / "servers.json"
+    if new is not None:
+        f.parent.mkdir(parents=True, exist_ok=True); f.write_text(json.dumps(new, indent=1))
+    return json.loads(f.read_text()) if f.exists() else {}
+
+
+def my_servers(a):
+    have = servers()
+    if a.do == "add":
+        if not a.name or not re.fullmatch(r"[a-z0-9][a-z0-9.-]{0,30}", a.name) or not a.url or not re.fullmatch(r"https?://(?![^/]*@)[^\s\"'<>]{3,300}", a.url):
+            sys.exit("Give it a short name and its address, such as: servers add big http://10.0.0.4:8000/v1")
+        try:
+            more = json.loads(a.settings) if a.settings else {}
+        except ValueError:
+            more = None
+        if not isinstance(more, dict):
+            sys.exit('--settings is a JSON object, such as {"temperature": 0, "extra": {"chat_template_kwargs": {"enable_thinking": false}}}')
+        have = servers({**have, a.name: {"url": a.url, **({"key_env": a.key_env} if a.key_env else {}), **({"settings": more} if more else {})}})
+    elif a.do == "remove":
+        if a.name not in have:
+            sys.exit("There is no such server")
+        have = servers({k: v for k, v in have.items() if k != a.name})
+    for k, v in have.items():                           # which models are there, asked for free
+        try:
+            o = Local({}).more[k][1]; ms = sorted(o.listed(o._send("GET", "/models", None, 0, remote.Secret(os.environ.get(v.get("key_env") or "") or "EMPTY")))); said = ", ".join(f"{m}@{k}" for m in ms[:8]) + (f" and {len(ms) - 8} more" if len(ms) > 8 else "")
+        except (providers.Down, providers.LimitReached) as e:
+            said = f"does not answer now ({e})"
+        print(f"{k}  {v['url']}  {said}")
+    if not have:
+        print("No servers yet. Add one: servers add NAME http://ADDRESS:8000/v1")
 
 
 class Azure(remote.OpenAIAPI):
@@ -171,7 +226,9 @@ def main():
     p = sub.add_parser("say", help="write to the agents"); p.add_argument("name"); p.add_argument("text"); p.add_argument("--to", type=int)
     p = sub.add_parser("experiment", help="play every arm of an experiment file as agent runs side by side, and compare them"); p.add_argument("file"); p.add_argument("--at-once", type=int, default=2); p.add_argument("--table", action="store_true", help="only print the comparison so far")
     p = sub.add_parser("test", help="put the same prompts to single models many times and count what comes out"); p.add_argument("file"); p.add_argument("--at-once", type=int, default=2)
-    p.add_argument("--private", action="store_true", help="only you can open it at Agent Town"); p.add_argument("--no-stream", action="store_true", help="send nothing"); p.add_argument("--reviewed", action="store_true", help="you have looked through what OpenAI's models wrote")
+    p.add_argument("--private", action="store_true", help="only you can open it at Agent Town"); p.add_argument("--no-stream", action="store_true", help="send nothing"); p.add_argument("--reviewed", action="store_true", help="you have looked through what OpenAI's models wrote"); p.add_argument("--try", dest="try_", nargs="?", type=int, const=3, metavar="N", help="first only N answers for each prompt and model (3), with a few to read and what the rest would take"); p.add_argument("--save", metavar="FILE", help="every answer as a table, .csv or .jsonl")
+    p = sub.add_parser("servers", help="your own model servers, such as vLLM: a model on one is called MODEL@NAME"); p.add_argument("do", choices=("add", "remove", "list"), nargs="?", default="list"); p.add_argument("name", nargs="?"); p.add_argument("url", nargs="?")
+    p.add_argument("--key-env", metavar="VARIABLE", help="the environment variable that holds its key"); p.add_argument("--settings", metavar="JSON", help="sent with every call to it, unless a run says otherwise")
     program.options(sub.add_parser("program", help="run any program of yours once for each variant and seed, such as a training run, and compare the numbers it prints"))
     p = sub.add_parser("publish", help="show a run at Agent Town after its end"); p.add_argument("name"); p.add_argument("--title"); p.add_argument("--private", action="store_true")
     p = sub.add_parser("stream", help="whether your runs are shown at Agent Town while they run"); p.add_argument("to", choices=("on", "off", "show"), nargs="?", default="show")
@@ -188,6 +245,8 @@ def main():
             stream.settings(stream=a.to == "on")
         have = stream.settings()
         return print(f"Streaming is {'on' if have.get('stream') else 'off'}" + ("" if have.get("key") or os.environ.get("TOWN_KEY") or not have.get("stream") else f". It needs a key from {stream.SITE}/account: set TOWN_KEY"))
+    if a.cmd == "servers":
+        return my_servers(a)
     if a.cmd == "test":
         return stream.try_out(a)
     if a.cmd == "program":

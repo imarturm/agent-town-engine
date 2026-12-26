@@ -1,5 +1,5 @@
 """Run tests in parallel, one process per test: python3 -m tests.run [module ...]"""
-import subprocess, sys, unittest
+import os, subprocess, sys, tempfile, unittest
 from concurrent.futures import ThreadPoolExecutor
 from town import sandbox
 
@@ -10,7 +10,8 @@ def ids(suite):
 
 
 def one(name):
-    r = subprocess.run([sys.executable, "-m", "unittest", name], capture_output=True, text=True)
+    with tempfile.TemporaryDirectory(prefix="town-test-", ignore_cleanup_errors=True) as d:      # never the real data
+        r = subprocess.run([sys.executable, "-m", "unittest", name], capture_output=True, text=True, env={**os.environ, "TOWN_DATA": d})
     return name, r.returncode, r.stderr
 
 
