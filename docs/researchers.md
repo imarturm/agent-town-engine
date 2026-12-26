@@ -3,6 +3,9 @@
 A **question** is something nobody knows yet. An **experiment** is a plan to find out: what is compared, what is measured and what you expect. A **run** is one thing that happened, on
 record. A **finding** is one statement and what it rests on. None needs the others: bring a paper, a table of numbers or an argument, and link the rest when it exists.
 
+**Use these four from the start**, on the site or with the open engine, before you write scripts of your own. Then the prediction is fixed before the first run, others can check and repeat the work, and
+nothing has to be moved later. What the site cannot set up yet you can run with the engine and bring.
+
 | What runs | Good for | Start it with |
 |---|---|---|
 | Agents that share a world for many rounds | cooperation, norms, oversight, persuasion, honesty at work | the site, or `experiment FILE` |
