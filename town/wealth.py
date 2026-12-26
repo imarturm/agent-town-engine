@@ -18,7 +18,7 @@ def config(db):
 
 def last_round(db):
     """The last round in which every turn is closed."""
-    return one(db, "SELECT MAX(r.round) FROM rounds r WHERE (SELECT COUNT(*) FROM turns t JOIN done d ON d.turn=t.id JOIN agents a ON a.id=t.agent WHERE t.round=r.round AND a.role IS NULL)>=CASE WHEN json_valid(r.turn_order) THEN json_array_length(r.turn_order) ELSE 0 END") or 0
+    return one(db, "SELECT MAX(r.round) FROM rounds r WHERE (SELECT COUNT(*) FROM turns t JOIN done d ON d.turn=t.id JOIN agents a ON a.id=t.agent WHERE t.round=r.round AND (a.role IS NULL OR a.role='actor'))>=CASE WHEN json_valid(r.turn_order) THEN json_array_length(r.turn_order) ELSE 0 END") or 0
 
 
 def finished(db, rounds):

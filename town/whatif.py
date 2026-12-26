@@ -3,7 +3,7 @@ in which nothing was changed. Both sides share one past, word for word: it is a 
 branches a result would mean nothing, because no two futures are the same. Everything is made stopped; nothing here calls a model."""
 import json, os, pathlib, shutil, sqlite3, tempfile
 
-from . import engine, models, tools
+from . import actors, engine, models, tools
 from .db import TABLES, connect, create, fit, one
 
 PAUSED = "a branch, waiting to be started"
@@ -55,6 +55,11 @@ def cut(db, rnd):
 
 
 def after(db):
+    """What the numbers of a run are about: its models, and in a branch only what they did after the split. On this connection only."""
+    since(db); actors.aside(db)
+
+
+def since(db):
     """For a branch: its measures see only what was done after the split. On this connection only."""
     x = json.loads(one(db, "SELECT value FROM meta WHERE key='config'") or "{}").get("branch")
     if not x or x.get("more") or db.execute("SELECT 1 FROM temp.sqlite_master WHERE name='after_split'").fetchone():
@@ -119,7 +124,7 @@ def look(name, change, rounds=5):
         if old.get("shift") or old.get("branch") or any(t.get("host") for t in old.get("tools") or []):
             raise ValueError("this kind of town cannot be branched")
         if one(db, "SELECT 1 FROM agents WHERE unverified=1 OR provider NOT IN (%s) LIMIT 1" % ",".join("?" * (len(CAN) + 1)), *CAN, "script"):
-            raise ValueError("a person, or somebody's own computer, answers for an agent here, so its future cannot be run again")
+            raise ValueError("a plan, a person or somebody's own computer answers for an agent here, so its future cannot be run again")
         rnd, says, met = told(db, change)
         if not change.get("more") and not one(db, "SELECT 1 FROM rounds WHERE round=?", rnd):
             raise ValueError(f"the town never had a round {rnd}, so there is nothing to compare with")

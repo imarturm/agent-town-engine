@@ -1,7 +1,7 @@
-"""Removes what must never leave this machine from everything the server sends: the owner's email, name, paths
-and computer name, anything shaped like a key, and the private columns of the log. Claude Code puts the owner's
-email and working folder into prompts by itself, so agents may repeat them, also in pieces or in other letters."""
-import getpass, hashlib, json, os, pathlib, re, socket, subprocess
+"""One filter for everything the site sends and for everybody's runs: it takes out email addresses, keys, the private columns of a log, and the name,
+folders and computer name of the owner. Claude Code puts its owner's email and folder into prompts by itself, so agents may repeat them, also in
+pieces or in other letters. It is plain code and works by itself: nobody has to check or clean a run."""
+import base64, getpass, hashlib, json, os, pathlib, re, socket, subprocess
 
 from ..ownjobs import a_job, bare
 
@@ -67,28 +67,41 @@ def personal(emails=(), names=(), homes=(), hosts=()):
     return re.compile("|".join(sorted(set(out), key=len, reverse=True)) or r"(?!)", re.I)
 
 
-def look_up():
-    """The details of whoever runs this server, read at start and never written anywhere."""
-    if os.environ.get("TOWN_NAME"):                     # a server is nobody's own computer, and its names are the site's
-        return personal(homes=[str(pathlib.Path.home())])
-
-    def git(what):
-        try:
-            return subprocess.run(["git", "config", "--global", what], capture_output=True, text=True, timeout=10).stdout.strip()
-        except (OSError, subprocess.SubprocessError):
-            return ""
+def git(what):
     try:
-        claude = json.loads((pathlib.Path.home() / ".claude.json").read_text()).get("oauthAccount") or {}
+        return subprocess.run(["git", "config", "--global", what], capture_output=True, text=True, timeout=10).stdout.strip()
+    except (OSError, subprocess.SubprocessError):
+        return ""
+
+
+def account():
+    """The name and address of the Claude account of this computer."""
+    try:
+        x = json.loads((pathlib.Path.home() / ".claude.json").read_text()).get("oauthAccount") or {}
+        return {k: v for k, v in x.items() if isinstance(v, str)}
     except (OSError, ValueError, AttributeError):
-        claude = {}
+        return {}
+
+
+def details():
+    """What personal() needs to know about whoever runs this computer. deploy/push.sh tells it to the server, whose filter is the same."""
     try:
         login = getpass.getuser()
     except (OSError, KeyError):
         login = ""
-    text = lambda k: claude.get(k) if isinstance(claude.get(k), str) else ""
+    x, homes = account(), [str(pathlib.Path.home()), os.path.realpath(pathlib.Path.home())]
+    return dict(emails=[e for e in dict.fromkeys((x.get("emailAddress", ""), git("user.email"))) if "@" in e], homes=homes, hosts=[socket.gethostname()],
+                names=[n for n in (login, git("user.name"), x.get("fullName", ""), x.get("displayName", "")) if n])
+
+
+def look_up():
+    """The details of the site's owner, read at start and never written into a log. A server is nobody's own computer, so it was told them."""
     global _email
-    _email = "@" in text("emailAddress")                 # the one that Claude Code puts into prompts
-    return personal([git("user.email"), text("emailAddress")], [login, git("user.name"), text("fullName"), text("displayName")], [str(pathlib.Path.home()), os.path.realpath(pathlib.Path.home())], [socket.gethostname()])
+    if os.environ.get("TOWN_NAME"):
+        x = json.loads(base64.b64decode(os.environ.get("TOWN_OWNER") or "e30=")); _email = bool(x.get("emails"))
+    else:
+        x = details(); _email = "@" in account().get("emailAddress", "")      # the one that Claude Code puts into prompts
+    return personal(**x)
 
 
 _mine, _email = None, False
@@ -104,7 +117,7 @@ def knows():
     """Whether the owner's email address was found, so that it can be taken out."""
     if _mine is None:
         load()
-    return _email and not os.environ.get("TOWN_NAME")
+    return _email
 
 
 def fingerprint(key):

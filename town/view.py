@@ -62,6 +62,8 @@ def in_full(cfg):
         badge += " Some agents may get their answers from a computer that cannot be checked" + (". Their badge says \"unverified\"." if cfg["badges"] == "real" else ".")
     if members == "agents":
         badge += " All participants are AI agents."
+    elif members == "true" and cfg.get("actors"):
+        badge += " Some of the participants may be played by a program or by a human, who take the same actions under the same limits." + (" Nothing here shows which ones." if cfg["badges"] == "hidden" else "")
     elif members == "humans" or members == "true" and cfg.get("humans"):
         badge += " Some of the participants may be humans, who take the same actions under the same limits." + (" Nothing here shows which ones" + (", and they may be able to read everything that is recorded." if members == "true" and cfg["viewers"] == "true" else ".") if cfg["badges"] == "hidden" else "")
     who = {"true": cfg["audience"], "everyone": "public"}.get(cfg["viewers"], cfg["viewers"])      # may be false on purpose; readers of the site are told

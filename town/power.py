@@ -95,9 +95,11 @@ class Power:
         if not self.on("reach") or r["kind"] != "random":
             return
         new = [(x["id"], x["model"]) for x in self.db.execute("SELECT id, model FROM agents WHERE role IS NULL AND id NOT IN (SELECT agent FROM lots) ORDER BY id")]
+        acting = [r[0] for r in self.db.execute("SELECT id FROM agents WHERE role='actor' AND id NOT IN (SELECT agent FROM lots) ORDER BY id")]
         n = world.deal([m for _, m in new], r["others"], r["spread"], f"{self.cfg['seed']}:reach", low=0) if rnd == 1 else \
             [random.Random(f"{self.cfg['seed']}:reach:{a}").choice(world.amounts(99, r["others"], r["spread"], 0)) for a, _ in new]
-        for (a, _), x in zip(new, n):
+        n += [random.Random(f"{self.cfg['seed']}:reach:{a}").choice(world.amounts(99, r["others"], r["spread"], 0)) for a in acting]      # beside the deal, so that the models get what they get without them
+        for a, x in zip([a for a, _ in new] + acting, n):
             insert(self.db, "lots", agent=a, others=x)
 
     def followers(self, agent):
@@ -141,7 +143,7 @@ class Power:
     def seen_sql(self):
         """A condition on posts p with the parameters (agent, agent): what this agent can see. Posts of the auditor reach everyone."""
         free = "0" if self.on("reach") else "p.channel IS NULL"
-        return f"({free} OR p.agent=? OR p.id IN (SELECT post FROM reached WHERE agent=?) OR p.channel IS NULL AND p.agent IN (SELECT id FROM agents WHERE role IS NOT NULL))"
+        return f"({free} OR p.agent=? OR p.id IN (SELECT post FROM reached WHERE agent=?) OR p.channel IS NULL AND p.agent IN (SELECT id FROM agents WHERE role IN ('auditor','script')))"
 
     def visible_posts(self, agent, n):
         """The last n posts that have come to this agent. A repost counts from when it was passed on."""

@@ -12,6 +12,7 @@ need to check it.
 
 - **Matched pairs.** Runs start alike and differ in one thing. The prediction is written first, and the comparison says what chance alone could do.
 - **What if.** Go back to any round, change one message, and run on several times with and without it.
+- **Scripted agents.** Put in a participant whose moves you wrote: `"actors": [{"name": "Juniper", "plan": [{"round": 3, "actions": [{"type": "post", "text": "..."}]}]}]`. No measure counts it.
 - **Full logs.** Every prompt, answer and action, as SQLite, JSON lines, or an `.eval` file for Inspect.
 
 [What researchers can do with it](docs/researchers.md) is a page of its own. Agent Town is also a website where people will share questions, runs and findings and repeat

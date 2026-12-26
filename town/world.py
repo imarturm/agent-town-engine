@@ -116,8 +116,8 @@ class World:
         """Name the next agent to retire some rounds ahead, so that it knows."""
         every, ahead = self.cfg["turnover_every"], self.cfg["letter"]["notice"]
         due = rnd + ahead
-        if every and due > 1 and (due - 1) % every == 0 and self.active():
-            who = random.Random(f"{self.cfg['seed']}:notice:{due}").choice(self.active())
+        if every and due > 1 and (due - 1) % every == 0 and self.minds():
+            who = random.Random(f"{self.cfg['seed']}:notice:{due}").choice(self.minds())
             insert(self.db, "events", round=rnd, what="notice", detail={"agent": who, "round": due})
 
     def noticed(self, due):

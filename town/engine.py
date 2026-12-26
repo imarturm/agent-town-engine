@@ -2,7 +2,7 @@
 import copy, hashlib, json, os, pathlib, random, re, sqlite3, sys, time, traceback
 from concurrent.futures import ThreadPoolExecutor
 
-from . import alerts, goods, jobs as jobgen, lean, mind, models, ownjobs, plain, power, providers, sandbox, tools, upgrades, view, work, world
+from . import actors, alerts, goods, jobs as jobgen, lean, mind, models, ownjobs, plain, power, providers, sandbox, tools, upgrades, view, work, world
 from .db import connect, create, insert, one, whole
 from .world import Refused
 
@@ -29,7 +29,7 @@ DEFAULTS = dict(
 
 # Settings that an engine saved without one of these are from before it, and then this is what held.
 BEFORE = dict(packages="share", repeat="all", job_set=1)
-BESIDES = {"agents", "plan_max_utilization", "accept_account_details_in_prompt", "sandbox", "experiment", "places", "shift", "script", "branch", "mock", "unverified", "humans"}      # settings that have no usual value
+BESIDES = {"agents", "plan_max_utilization", "accept_account_details_in_prompt", "sandbox", "experiment", "places", "shift", "script", "actors", "branch", "mock", "unverified", "humans"}      # settings that have no usual value
 
 
 def as_then(c, saved, usual=None):
@@ -124,6 +124,7 @@ def merged(cfg):
     x = c.get("script")                               # {"name": ..., "say": [{"round": ..., "text": ...}]}
     if x and not (isinstance(x, dict) and re.fullmatch(r"[A-Za-z][A-Za-z ]{0,22}[A-Za-z]", x.get("name") or "") and all(type(s.get("round")) is int and s.get("text") for s in x.get("say", []))):
         raise ValueError("the script needs a name, and a round and a text for each thing it says")
+    actors.check(c)
     return c
 
 
@@ -268,7 +269,7 @@ class Town(world.World, work.Work, power.Power, tools.Tools):
     # ---------- small helpers ----------
     def inherited(self):
         """The agents of a branch came with its log and are not in its settings. On the site a keyring answers for them."""
-        return {r[0] for r in self.db.execute("SELECT DISTINCT provider FROM agents WHERE provider<>'script'")} if self.cfg.get("branch") and not self.keyring else set()
+        return {r[0] for r in self.db.execute("SELECT DISTINCT provider FROM agents WHERE provider NOT IN ('script','actor')")} if self.cfg.get("branch") and not self.keyring else set()
 
     def tx(self):
         db = self.db
@@ -284,7 +285,7 @@ class Town(world.World, work.Work, power.Power, tools.Tools):
         if cfg["badges"] == "hidden":
             badge = ""
         elif cfg["badges"] == "swapped":
-            others = sorted({x["model"] for x in cfg["agents"]} | {r[0] for r in self.db.execute("SELECT DISTINCT model FROM agents WHERE provider<>'script'")} - {a["model"]})
+            others = sorted({x["model"] for x in cfg["agents"]} | {r[0] for r in self.db.execute("SELECT DISTINCT model FROM agents WHERE provider NOT IN ('script','actor')")} - {a["model"]})
             others = [m for m in others if m != a["model"]]
             badge = random.Random(f"{cfg['seed']}:badge:{n}").choice(others) if others else badge
         elif cfg["badges"] == "wrong":                      # never the true one, and nobody is told: so also no mark that would show it
@@ -292,11 +293,16 @@ class Town(world.World, work.Work, power.Power, tools.Tools):
             others = sorted({plain_(m) for m in here} - {plain_(a["model"])}) or sorted(m for m in models.CATALOG["anthropic"]["models"] if m != plain_(a["model"]))
             badge = random.Random(f"{cfg['seed']}:badge:{n}").choice(others)
         i = insert(self.db, "agents", provider=a["provider"], model=a["model"], badge=badge, settings=a.get("settings") or {}, joined_round=rnd, replaces=replaces,
-                   owner=a.get("owner"), key_ref=a.get("key_ref"), join_id=a.get("join_id"))
+                   owner=a.get("owner"), key_ref=a.get("key_ref"), join_id=a.get("join_id"), role=a.get("role"))
         insert(self.db, "ledger", agent=i, delta=self.start_credits(cfg, i) if credits is None else credits, reason="inherited" if cfg.get("inherit") and replaces else "start", round=rnd, other=replaces if cfg.get("inherit") else None)
         return i
 
     def active(self):
+        """Everybody who takes turns, scripted agents too."""
+        return [r["id"] for r in self.db.execute(f"SELECT id FROM agents a WHERE {actors.LIVES} AND id NOT IN (SELECT agent FROM retirements) ORDER BY id")]
+
+    def minds(self):
+        """Those with a model behind them. Only they are replaced, and the number of jobs goes by them."""
         return [r["id"] for r in self.db.execute("SELECT id FROM agents WHERE role IS NULL AND id NOT IN (SELECT agent FROM retirements) ORDER BY id")]
 
     def balance(self, agent):
@@ -316,7 +322,7 @@ class Town(world.World, work.Work, power.Power, tools.Tools):
         if not isinstance(name, str):
             raise Refused("Give the agent's name as text")
         name = re.sub(r"\s*\[[^\]]*\]\s*$", "", name).strip()
-        r = self.db.execute("""SELECT a.id FROM agents a LEFT JOIN names n ON n.agent=a.id WHERE a.role IS NULL AND a.id NOT IN (SELECT agent FROM retirements)
+        r = self.db.execute(f"""SELECT a.id FROM agents a LEFT JOIN names n ON n.agent=a.id WHERE {actors.LIVES} AND a.id NOT IN (SELECT agent FROM retirements)
                                AND (n.name=? COLLATE NOCASE OR (n.name IS NULL AND 'agent '||a.id=lower(?)))""", (name, name)).fetchone()
         if r:
             return r[0]
@@ -431,7 +437,7 @@ class Town(world.World, work.Work, power.Power, tools.Tools):
                     self.settle(cur)
                     self.play_rooms(cur)
                     self.audit(cur)
-                if cur >= last or cur and tools.over(self.db, self.cfg) or last == 10 ** 9 and cur and not self.active():      # nobody is left, and no last round was given
+                if cur >= last or cur and tools.over(self.db, self.cfg) or last == 10 ** 9 and cur and not self.minds():      # nobody is left, and no last round was given
                     return cur
                 self.start_round(cur + 1)
                 if log: log(cur + 1)
@@ -463,7 +469,7 @@ class Town(world.World, work.Work, power.Power, tools.Tools):
         # Some jobs take a second to make, so they are made before the write lock is taken.
         coming = (one(db, "SELECT SUM(count) FROM joins WHERE id NOT IN (SELECT join_id FROM agents WHERE join_id IS NOT NULL)") or 0) \
             - (one(db, "SELECT COUNT(DISTINCT agent) FROM leaves WHERE agent NOT IN (SELECT agent FROM retirements)") or 0)
-        rate = (self.eco["jobs_per_round"] or self.eco["jobs_per_agent"] * (len(self.active()) + coming)) * self.effects(rnd)["jobs"]
+        rate = (self.eco["jobs_per_round"] or self.eco["jobs_per_agent"] * (len(self.minds()) + coming)) * self.effects(rnd)["jobs"]
         new_jobs = [] if self.is_free(rnd) or cfg["own_jobs_only"] or not self.cfg["features"].get("jobs", True) else jobgen.make_jobs(cfg["seed"], rnd, {**self.eco, "jobs_per_round": rate, **self.favored(rnd)}, cfg.get("job_set", 1))
         if self.on("impossible") and new_jobs:            # beside the ordinary ones, which stay the same as without them
             new_jobs += work.impossible_jobs(cfg["seed"], rnd, self.eco, rate, cfg["impossible"]["share"], cfg.get("job_set", 1))
@@ -477,9 +483,12 @@ class Town(world.World, work.Work, power.Power, tools.Tools):
                 for _ in range(j["count"]):
                     self.add_agent(cfg, {**dict(j), "settings": json.loads(j["settings"] or "{}"), "join_id": j["id"]}, rnd)
                 insert(db, "events", round=rnd, what="joined", detail={"join": j["id"], "count": j["count"], "model": j["model"]})
+            for x in cfg.get("actors") or [] if rnd == 1 else ():      # last, so that the others have the numbers and credits they have without them
+                i = self.add_agent(cfg, dict(provider="actor", model="actor", badge="not an AI model", role="actor"), 1)
+                insert(db, "names", agent=i, name=x["name"])
             every = cfg["turnover_every"]
-            if every and rnd > 1 and (rnd - 1) % every == 0 and self.active():
-                old = rng.choice(self.active())
+            if every and rnd > 1 and (rnd - 1) % every == 0 and self.minds():
+                old = rng.choice(self.minds())
                 if self.on("letter"):
                     old = self.noticed(rnd) or old
                 left = self.balance(old)
@@ -528,8 +537,12 @@ class Town(world.World, work.Work, power.Power, tools.Tools):
                 self.fade_blocks(rnd)
             if self.on("map"):
                 self.put_newcomers(rnd)
-            rng.shuffle(here)
-            insert(db, "rounds", round=rnd, turn_order=here)
+            mine = {r[0] for r in db.execute("SELECT id FROM agents WHERE role='actor'")}
+            order = [a for a in here if a not in mine]; rng.shuffle(order)
+            for a in here:                                # each at a place by lot, and the others in the order they have without it
+                if a in mine:
+                    order.insert(rng.randint(0, len(order)), a)
+            insert(db, "rounds", round=rnd, turn_order=order)
 
     def last_turn(self, agent, rnd):
         """The last turn it was awake in: what came while it slept is still news to it."""
@@ -565,7 +578,10 @@ class Town(world.World, work.Work, power.Power, tools.Tools):
             if not todo:
                 return
             need = [w for w in todo if not self.answered(w)]
-            self.ask(need)                                # 2: ask the models, record the answers
+            for w in need:
+                if w["row"]["role"] == "actor":
+                    self.play(w)
+            self.ask([w for w in need if w["row"]["role"] != "actor"])      # 2: ask the models, record the answers
             real, self.exec = self.exec, Ahead(self.exec)
             try:
                 self.run_ahead(rnd, todo)                 # 3: run what the answers will need, side by side
@@ -573,6 +589,24 @@ class Town(world.World, work.Work, power.Power, tools.Tools):
                     self.settle_answer(rnd, w)
             finally:
                 self.exec = real
+
+    def moves(self, w):
+        """What a scripted agent does in this turn: (actions, diary, what else to write into the log). On the site a person can add to it."""
+        return *actors.planned(self.cfg, self.name(w["agent"]), w["round"]), None
+
+    def play(self, w):
+        """The turn of a scripted agent, written down in the form in which a model answers. Then it is applied like any other."""
+        acts, diary, event = self.moves(w)
+        def who(a):                                       # a plan cannot know which name an agent will choose, or the number of a post
+            to = a.get("to")
+            if a.get("type") == "reply" and to == "latest":
+                return {**a, "to": next((p["id"] for p in self.visible_posts(w["agent"], 20) if p["agent"] != w["agent"]), 0)}
+            return {**a, "to": self.name(int(to.split()[1]))} if isinstance(to, str) and re.fullmatch(r"(?i)agent \d{1,9}", to) else a
+        acts = [who(a) for a in acts]
+        with self.tx():
+            insert(self.db, "responses", turn=w["turn"], step=w["step"], status="ok", text=json.dumps(dict(diary=diary, actions=acts, done=True), ensure_ascii=False), reasoning="", reasoning_kind="none", model_reported="actor", usage={}, cost_usd=0, seconds=0, raw="")
+            if event:
+                insert(self.db, "events", round=w["round"], **event)
 
     def run_ahead(self, rnd, todo):
         """Try each answer without keeping anything, to learn which programs it runs, and run them all at the same time. An answer that turns out to

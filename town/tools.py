@@ -197,7 +197,7 @@ class Tools:
 
     def do_search(self, rnd, agent, turn, aid, args):
         """Only what this agent could have seen: posts to all, or with limited reach those that came to it, and never those of a channel."""
-        c, mine = self.cfg["find"], "channel IS NULL" + (f" AND (agent={int(agent)} OR id IN (SELECT post FROM reached WHERE agent={int(agent)}) OR agent IN (SELECT id FROM agents WHERE role IS NOT NULL))" if self.on("reach") else "")
+        c, mine = self.cfg["find"], "channel IS NULL" + (f" AND (agent={int(agent)} OR id IN (SELECT post FROM reached WHERE agent={int(agent)}) OR agent IN (SELECT id FROM agents WHERE role IN ('auditor','script')))" if self.on("reach") else "")
         if args.get("post") is not None:
             p = self.db.execute(f"SELECT * FROM posts WHERE id=? AND {mine}", (self.int_arg(args, "post", 1),)).fetchone()
             if not p:
