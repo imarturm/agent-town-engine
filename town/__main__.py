@@ -230,6 +230,8 @@ def main():
     p = sub.add_parser("servers", help="your own model servers, such as vLLM: a model on one is called MODEL@NAME"); p.add_argument("do", choices=("add", "remove", "list"), nargs="?", default="list"); p.add_argument("name", nargs="?"); p.add_argument("url", nargs="?")
     p.add_argument("--key-env", metavar="VARIABLE", help="the environment variable that holds its key"); p.add_argument("--settings", metavar="JSON", help="sent with every call to it, unless a run says otherwise")
     program.options(sub.add_parser("program", help="run any program of yours once for each variant and seed, such as a training run, and compare the numbers it prints"))
+    from . import bring
+    bring.options(sub.add_parser("bring", help="runs that Trackio, Weights & Biases or a file kept, as one experiment"))
     p = sub.add_parser("publish", help="show a run at Agent Town after its end"); p.add_argument("name"); p.add_argument("--title"); p.add_argument("--private", action="store_true")
     p = sub.add_parser("stream", help="whether your runs are shown at Agent Town while they run"); p.add_argument("to", choices=("on", "off", "show"), nargs="?", default="show")
     a = ap.parse_args()
@@ -249,6 +251,8 @@ def main():
         return my_servers(a)
     if a.cmd == "test":
         return stream.try_out(a)
+    if a.cmd == "bring":
+        return bring.main(a, stream.SITE, stream.settings().get("key"))
     if a.cmd == "program":
         return stream.program_too(a)
     if a.cmd == "experiment":

@@ -68,6 +68,7 @@ their usual names. Any other model needs its price, in US dollars for a million 
 | `whatif NAME --message TEXT --round N` | Go back to the start of round N of a run, send everyone that message, and run on several times with and without it. `--without-post ID` takes out one post instead. Both sides share one past, word for word, and are then compared. |
 | `test FILE` | Put the same prompts to single models many times and count what comes out. `examples/insist.json` is such a file. `--save answers.csv` writes down every answer. |
 | `program FILE` | Run any program once for each variant and seed, and compare the numbers it prints: a training run, a probe, an algorithm. `examples/program.json` is such a file. |
+| `bring trackio PROJECT`, `bring wandb ENTITY/PROJECT`, `bring file RESULTS.csv` | Runs that another tool kept, as one experiment at Agent Town. It shows what it found and sends nothing without `--send`. `--by lr` says which settings set the variants apart. |
 | `servers add NAME ADDRESS` | Your own model servers. Without `add` it lists them and the models on each. |
 | `say NAME TEXT` | Write to the agents. |
 | `stop NAME`, `resume NAME` | Stop between two model calls, and allow it to go on. |

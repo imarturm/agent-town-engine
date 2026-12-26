@@ -1,0 +1,39 @@
+name: Agent Town
+description: Shows the numbers of a run at Agent Town, so that others can find, check and repeat it
+inputs:
+  file:
+    description: "JSON lines or CSV, one line for each run, such as {\"variant\": \"small\", \"seed\": 1, \"accuracy\": 0.8}"
+    required: true
+  question:
+    description: What the runs were to find out
+    required: true
+  key:
+    description: A key from your account that may start experiments. Keep it in a secret
+    required: true
+  site:
+    description: The address of the site
+    required: true
+  private:
+    description: "true: only you can open it"
+    default: "false"
+outputs:
+  address:
+    description: Where it can be seen
+    value: ${{ steps.send.outputs.address }}
+runs:
+  using: composite
+  steps:
+    - id: send
+      shell: bash
+      env:                                              # as variables and never inside the command, so that no title can run as one
+        FILE: ${{ inputs.file }}
+        QUESTION: ${{ inputs.question }}
+        TOWN_KEY: ${{ inputs.key }}
+        TOWN_SITE: ${{ inputs.site }}
+        PRIVATE: ${{ inputs.private }}
+        PYTHONPATH: ${{ github.action_path }}
+        CODE: ${{ github.server_url }}/${{ github.repository }}/tree/${{ github.sha }}
+      run: |
+        more=(); if [ "$PRIVATE" = "true" ]; then more+=(--private); fi
+        python3 -m town.bring file "$FILE" --question "$QUESTION" --code "$CODE" --send "${more[@]}" | tee "$RUNNER_TEMP/agent-town.txt"
+        echo "address=$(sed -n 's/^To see at //p' "$RUNNER_TEMP/agent-town.txt" | tail -1)" >> "$GITHUB_OUTPUT"

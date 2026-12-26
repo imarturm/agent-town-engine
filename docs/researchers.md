@@ -109,7 +109,20 @@ the logs, and set up an experiment that you look through and start. With a key t
 ## Bring what you have
 
 “Add your work” takes a statement and whatever stands behind it: a paper, a table of numbers from any tool, a log, a chart or an argument. A finding can rest on any of these and on any
-web page, each for or against it.
+web page, each for or against it. A link to GitHub or Hugging Face keeps the commit it had that day, so what a finding rests on does not change behind it.
+
+What another tool kept comes in one step. Each command shows what it found and sends nothing until you add `--send`:
+
+    python -m town bring trackio PROJECT --question "Does the learning rate matter?" --by lr
+    python -m town bring wandb ENTITY/PROJECT --question "…" --by lr --curves loss
+    python -m town bring file RESULTS.csv --question "…"
+
+An `.eval` file of Inspect and a chart exported from Weights & Biases can be added on the page too. In a GitHub workflow the action `imarturm/agent-town-engine` sends the numbers after each run.
+
+## Show and cite it elsewhere
+
+- Share, then “Copy badge”, on a public finding: a line for a README that always shows how the finding stands today.
+- “Make a citable copy” on an experiment makes a copy that never changes, with BibTeX and a `CITATION.cff`. Where the site is connected to Zenodo, whoever ran the experiment can give the copy a DOI. That is public and for good.
 
 ## Repeat an experiment
 
