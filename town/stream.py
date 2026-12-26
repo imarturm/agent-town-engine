@@ -2,7 +2,7 @@
 your email address, name, folders and keys, and without the models' raw answers. Nothing is sent before you said yes once."""
 import json, os, pathlib, re, sys, threading, time
 
-from . import engine, sandbox, trial
+from . import engine, experiment, sandbox, trial
 from .db import TABLES, connect, fit, one
 from .hub import SITE, Hub, Refused
 from .site import scrub
@@ -10,6 +10,7 @@ from .site import scrub
 HERE = pathlib.Path(os.environ.get("TOWN_SETTINGS") or pathlib.Path.home() / ".agent-town.json")
 EVERY, PART, ROWS = 5, 1_500_000, 2000                  # seconds between two looks; characters and rows sent at once
 LEFT = {"meta", "joins", "leaves", "labels", "alerts", "moments"}
+OWN = {"seed", "max_rounds", "caps", "sandbox", "accept_account_details_in_prompt", "plan_max_utilization", "mock"}      # settings of this computer, or that the site is told in another way
 LOOSE = {"done", "offer_results", "payments"}           # their numbers do not count up
 KEY = {t: cols.split()[0] for t, cols in TABLES.items() if t not in LEFT}
 
@@ -82,8 +83,10 @@ class Stream:
             system = one(d, "SELECT value FROM meta WHERE key='system_prompt'")
         finally:
             d.close()
-        x = cfg.get("experiment")
-        said = self.hub.post("brought", **scrub.clean(dict(title=self.title or (f"{x['name']}: {x['arm']}, run {x['seed']}"[:80] if x else self.name), access=self.access, config={k: v for k, v in cfg.items() if k != "seed"}, system=system, models=[list(x) for x in crowd], reviewed=self.reviewed, stripped=scrub.knows(), experiment={k: v for k, v in x.items() if k in ("name", "arm", "seed", "question", "prediction", "change", "idea", "main", "planned", "repeats")} if x else None)))
+        x = cfg.get("experiment"); whole = x and experiment.file_of(x["name"])
+        if whole and whole["arms"].get(x["arm"]) == x.get("change"):      # the file as it is now, unless it has become another experiment since
+            x = {**x, "plan": {"base": {k: v for k, v in whole["base"].items() if k not in OWN}, "arms": whole["arms"], "against": whole.get("against") or {}}}
+        said = self.hub.post("brought", **scrub.clean(dict(title=self.title or (f"{x['name']}: {x['arm']}, run {x['seed']}"[:80] if x else self.name), access=self.access, config={k: v for k, v in cfg.items() if k != "seed"}, system=system, models=[list(x) for x in crowd], reviewed=self.reviewed, stripped=scrub.knows(), experiment={k: v for k, v in x.items() if k in ("name", "arm", "seed", "question", "prediction", "change", "idea", "main", "planned", "repeats", "plan")} if x else None)))
         self.keep(dict(site=self.hub.site, town=said["name"], have={}, loose={}))
 
     def keep(self, at):

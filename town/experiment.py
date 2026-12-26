@@ -27,6 +27,21 @@ def configs(spec):
     return out
 
 
+ARMS = 50                                               # the most variants that the site takes in one experiment
+
+
+def file_of(name, new=None):
+    """The file of an experiment as it was last started on this computer, so that a run can be sent with all that its experiment compares (stream.py). new: keep this one."""
+    f = engine.DATA / "experiments" / "plans" / (hashlib.sha256(str(name).encode()).hexdigest()[:16] + ".json")
+    if new is not None:
+        f.parent.mkdir(parents=True, exist_ok=True); f.write_text(json.dumps(new))
+        return new
+    try:
+        return json.loads(f.read_text())
+    except (OSError, ValueError):
+        return None
+
+
 def called(name, arm, seed):
     """The folder of one town. An arm may have any name; one that no folder can have is written shorter, with a mark that keeps it apart."""
     n = f"x-{name}-{arm}-{seed}"
@@ -53,7 +68,9 @@ def start(spec, at_once=4):
     """Run them all, at_once at a time. Each is an ordinary run: it survives restarts, has its own off switch, and running this again continues."""
     todo, live = list(configs(spec).items()), {}
     folder = engine.DATA / "experiments"
-    folder.mkdir(parents=True, exist_ok=True)
+    folder.mkdir(parents=True, exist_ok=True); file_of(spec["name"], spec)
+    if len(spec["arms"]) > ARMS:
+        print(f"Agent Town shows experiments of up to {ARMS} variants. This one has {len(spec['arms'])}, so it can only stay on this computer.", flush=True)
     while todo or live:
         while todo and len(live) < at_once:
             name, cfg = todo.pop(0)
@@ -136,6 +153,26 @@ MEASURES = {
     **influence.MEASURES,
     **voice.MEASURES,
 }
+
+# Numbers that grow with the size of a team because they count a whole run, and numbers that need at least two agents. For runs whose teams or turns are not the same size.
+TOTALS = {"blocks placed", "characters in shared files", "pictures posted", "skills published", "skill uses", "chronicle edits", "upgrades bought", "project answers handed in", "proofs that Lean accepted", "pictures made by programs", "sounds made by programs",
+          "files agents can import", "agents retired at health 0", "extra steps bought", "map cells bought", "project: files changed", "project: agents who set a record", "auditor: concerns posted", "credits paid for reach", "channels opened", "credits paid to join channels", "channels sold or given", "channels that barred someone"}
+TOGETHER = ("private messages", "replies per post", "largest share of replies", "credits given", "units of goods given", "inequality", "share held by", "start and final", "wealth in round", "poorer half", "starting credits", "heard:", "answered:", "followers", "reposts", "offices:", "fund:")
+
+
+def uneven(measure, crews):
+    """What to mind about a measure when the kinds of run differ in size, or None. crews: [(agents, steps in a turn)], one for each kind."""
+    if len(set(crews)) < 2:
+        return None
+    if any(n == 1 for n, _ in crews) and measure.startswith(TOGETHER):
+        return f"“{measure}” is about what agents do with each other, so it says nothing about one agent alone."
+    if (" per turn" in measure or measure.startswith("turns ")) and len({s for _, s in crews}) > 1:
+        return f"“{measure}” goes by turns, and a turn is not equally long in these variants."
+    if measure in TOTALS:
+        whole = [n * s for n, s in crews]
+        return f"“{measure}” counts a whole run. " + ("All variants have the same number of steps in all, so that is fair." if len(set(whole)) == 1 else f"In a round the variants have up to {' and '.join(map(str, whole))} steps, so more is to be expected where there are more.")
+    return None
+
 
 # What a measure was called before; findings and links may still say it so.
 RENAMED = {"jobs completed": "share of jobs completed", "project: fewest repeats": "project: best score (lower is better)", "project score": "project: best answer handed in"}

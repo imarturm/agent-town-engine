@@ -29,7 +29,7 @@ DEFAULTS = dict(
 
 # Settings that an engine saved without one of these are from before it, and then this is what held.
 BEFORE = dict(packages="share", repeat="all", job_set=1)
-BESIDES = {"agents", "plan_max_utilization", "accept_account_details_in_prompt", "sandbox", "experiment", "places", "shift", "script", "actors", "branch", "mock", "unverified", "humans"}      # settings that have no usual value
+BESIDES = {"agents", "plan_max_utilization", "accept_account_details_in_prompt", "sandbox", "experiment", "places", "shift", "script", "actors", "branch", "mock", "unverified", "humans", "alone"}      # settings that have no usual value
 
 
 def as_then(c, saved, usual=None):
