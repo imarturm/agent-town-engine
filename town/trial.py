@@ -638,4 +638,4 @@ def save(d, file):
     with open(file, "w", newline="", encoding="utf-8") as f:
         w = csv.DictWriter(f, ["prompt", "model", "settings", "n", "question", "expected", "status", "score", "answer", *(["judged_by", "judge_asked", "judge_replied"] if m else [])]) if file.suffix == ".csv" else None; w and w.writeheader()
         for r in rows:
-            w.writerow({k: "'" + v if isinstance(v, str) and v[:1] in "=+-@\t\r" else v for k, v in r.items()}) if w else f.write(json.dumps(r, ensure_ascii=False) + "\n")
+            w.writerow({k: "'" + v if v and isinstance(v, str) and v[0] in "=+-@\t\r" else v for k, v in r.items()}) if w else f.write(json.dumps(r, ensure_ascii=False) + "\n")
