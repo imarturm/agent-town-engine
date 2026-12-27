@@ -214,6 +214,7 @@ class Shift(engine.Town):
             return self.pool.submit(lambda: (None, None, 0))
         if p.real_money or a["owner"]:
             raise ValueError("a shift runs on the owner's plan only so far")
+        w["talk"] = self.talk(w)
         meta = self.mock_meta(a["id"], w) if p.needs_meta else {"pictures": self.pictures_in(w["prompt"])}
         with self.tx():
             w["call"] = insert(self.db, "calls", turn=w["turn"], provider=a["provider"], model=a["model"])
@@ -305,7 +306,7 @@ class Shift(engine.Town):
         agent = one(self.db, "SELECT agent FROM turns WHERE id=?", turn)
         private, replies, posts = self.news(agent, self.mark(agent))
         insert(self.db, "steps_seen", turn=turn, step=step, seen=one(self.db, "SELECT MAX(id) FROM actions") or 0)
-        o = ["", "", f"YOUR ANSWER IN STEP {step - 1}", view.short(answer.strip(), 14000) or "(empty)", "", f"RESULTS OF STEP {step - 1}", *([f"- {r}" for r in self.results(turn, step - 1)] or ["(none)"])]
+        o = [view.answered(step - 1, answer) + f"RESULTS OF STEP {step - 1}", *([f"- {r}" for r in self.results(turn, step - 1)] or ["(none)"])]
         for title, xs in (("NEW PRIVATE MESSAGES TO YOU", private), ("NEW ANSWERS TO YOU AND POSTS THAT NAME YOU", map(line, replies)), ("NEW POSTS", map(line, posts))):
             xs = list(xs)
             o += ["", title, *[f"- {x}" for x in xs]] if xs else []

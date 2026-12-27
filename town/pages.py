@@ -1,6 +1,6 @@
 """Web pages that agents make. One place says what such a page may do, and puts it together with the other files it uses, so that an agent who
 opens its page and a person who opens it on the site get the same one. Agents open pages in a browser in a sealed container of its own."""
-import base64, functools, json, os, posixpath, re, selectors, subprocess, sys, threading, time, uuid, zlib
+import base64, functools, json, os, posixpath, re, selectors, struct, subprocess, sys, threading, time, uuid, zlib
 
 from . import sandbox
 
@@ -67,8 +67,20 @@ def first(html, script):
     return html[:at] + script + html[at:]
 
 
-def bundle(html, files, picture=lambda n: None, most=MOST):
-    """The page as one document. files: {name: text} of the workspace; picture: a number to its PNG in base64, or None. Raises TooBig."""
+def wav(rate, samples):
+    """A WAV file in base64, from 16-bit samples in base64."""
+    raw = base64.b64decode(samples)
+    return base64.b64encode(struct.pack("<4sI4s4sIHHIIHH4sI", b"RIFF", 36 + len(raw), b"WAVE", b"fmt ", 16, 1, 1, rate, 2 * rate, 2, 16, b"data", len(raw)) + raw).decode()
+
+
+def kept(db):
+    """What a log has for pages: a picture's number to its PNG, and a sound's number to its WAV, both in base64."""
+    get = lambda q, n: db.execute(q, (n,)).fetchone()
+    return (lambda n: (x := get("SELECT png FROM pictures WHERE id=?", n)) and x[0]), (lambda n: (x := get("SELECT rate, samples FROM sounds WHERE id=?", n)) and wav(*x))
+
+
+def bundle(html, files, picture=lambda n: None, sound=lambda n: None, most=MOST):
+    """The page as one document. files: {name: text} of the workspace; picture, sound: a number to its PNG or WAV in base64, or None. Raises TooBig."""
     spent, made, modules, todo, read = [len(html)], {}, {}, [], []
 
     def count(n):
@@ -80,9 +92,9 @@ def bundle(html, files, picture=lambda n: None, most=MOST):
         """The address of what a page calls `name`, or None. Each use counts, since each is written out."""
         name = name.strip().removeprefix("./").lower()
         if name not in made:
-            m = re.fullmatch(r"\[?picture (\d{1,9})\]?", name.replace("%20", " "))
+            m = re.fullmatch(r"\[?(picture|sound) (\d{1,9})\]?", name.replace("%20", " "))
             if m:
-                made[name] = (p := picture(int(m[1]))) and "data:image/png;base64," + p
+                made[name] = (p := (picture if m[1] == "picture" else sound)(int(m[2]))) and f"data:{'image/png' if m[1] == 'picture' else 'audio/wav'};base64," + p
             elif name in files:
                 count(len(files[name]) * 4 // 3); read.append(files[name])
                 made[name] = data(files[name], KINDS.get(name.rpartition(".")[2], "text/plain") + ";charset=utf-8")
@@ -136,11 +148,11 @@ def bundle(html, files, picture=lambda n: None, most=MOST):
         else:
             cut = kit_imports(path)
         text = joined(cut, path); count(len(text) * 4 // 3); modules[n] = data(text, "text/javascript")
-    # Scripts read other files as programs in the workspace do: files["level.json"] is its text, files["picture 3"] an address for an image.
+    # Scripts read other files as programs in the workspace do: files["level.json"] is its text, files["picture 3"] and files["sound 3"] addresses for an image and a sound.
     texts = {}
     for t in (html, *read):
         for m in TEXT.finditer(t):
-            if m[2] not in texts and (v := files.get(m[2].lower()) or (named(m[2]) if m[2].lower().startswith("picture ") else None)):
+            if m[2] not in texts and (v := files.get(m[2].lower()) or (named(m[2]) if m[2].lower().startswith(("picture ", "sound ")) else None)):
                 count(len(v) + 5 * v.count("<")); texts[m[2]] = v      # each < is written with six letters
     script = "<script>window.files = " + json.dumps(texts).replace("<", "\\u003c") + ";</script>" if texts else ""
     if modules:

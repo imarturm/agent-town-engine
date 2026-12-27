@@ -81,13 +81,29 @@ class KeyedAPI(Provider):
         effort = models.effort(self.id, model, settings.get("effort", EFFORT))
         seen = (meta or {}).get("pictures") if self.sees(model) else None
         before, hour = settings.get("before") or [], self.hour and bool(settings.get("hour"))
-        risk = models.worst_case(self.id, model, system + "".join(b.get("raw") or b["content"] for b in before) + prompt + " " * (2000 * len(seen or ())), most, hour)      # a picture of ours is well under 2,000 tokens
-        body = self.body(model, effort, most, system, prompt)
-        if seen:
-            self.show(body, prompt, seen)
+        size = system + "".join(b.get("raw") or b["content"] for b in before) + prompt + " " * (2000 * len(seen or ()))      # a picture of ours is well under 2,000 tokens
+        ask = lambda *x: self.once(model, effort, most, system, bool(settings.get("again")), hour, *x)
+        talk = settings.get("talk") if self.keeps(model) else None
+        if talk and len(talk["parts"]) > 1:
+            *earlier, last = talk["parts"] if self.sees(model) else [{**x, "pictures": {}} for x in talk["parts"]]
+            try:
+                r = ask(earlier, pieces(last) if last["pictures"] else last["content"], None, system + prompt + " " * talk["extra"])
+                r.usage["earlier_replies"] = len(earlier) // 2
+                return r
+            except LimitReached as e:                     # it does not take its own replies back, for one because the key is another one now: nothing was done or paid, and the text says it all
+                if type(e) is not LimitReached or f"{self.label} 400 " not in str(e):
+                    raise
+        return ask(before, prompt, seen, size)
+
+    def once(self, model, effort, most, system, again, hour, before, prompt, seen, size):
+        """One request. prompt: a text, or blocks that already have their pictures. size: a text at least as long as all that is read, for what it can cost."""
+        risk = models.worst_case(self.id, model, size, most, hour)
+        body = self.body(model, effort, most, system, prompt if isinstance(prompt, str) else "")
+        if seen or not isinstance(prompt, str):
+            self.show(body, blocks(prompt, seen) if isinstance(prompt, str) else prompt)
         if before:
             self.earlier(body, before)
-        if settings.get("again"):
+        if again:
             self.keep(body, prompt, model)
         if hour:
             self.longer(body)
@@ -221,6 +237,13 @@ def blocks(prompt, pictures=None):
     return out
 
 
+def pieces(part):
+    """What one message of a talk (engine.talk) says, with the pictures that are new in it. One that only the agent's own answer names comes at the end."""
+    named = {int(n) for n in re.findall(r"\[picture (\d{1,9})\]", part["content"])}
+    rest = "".join(f"\n[picture {n}]" for n in part["pictures"] if n not in named)
+    return blocks(part["content"] + rest, part["pictures"])
+
+
 class AnthropicAPI(KeyedAPI):
     id, env, hour = "anthropic", "ANTHROPIC_API_KEY", True
     base, path, listing = "https://api.anthropic.com", "/v1/messages", "/v1/models?limit=1000"
@@ -238,11 +261,14 @@ class AnthropicAPI(KeyedAPI):
     def sees(self, model):
         return True
 
-    def show(self, body, prompt, pictures):
-        body["messages"][0]["content"] = blocks(prompt, pictures)
+    def keeps(self, model):
+        return not models.find(self.id, model).get("budget")      # those before 4.6 forget the reasoning of earlier turns
+
+    def show(self, body, parts):
+        body["messages"][0]["content"] = parts
 
     def earlier(self, body, before):
-        body["messages"][:0] = [{"role": b["role"], "content": back(b, "content") or b["content"]} for b in before]
+        body["messages"][:0] = [{"role": b["role"], "content": back(b, "content") or (pieces(b) if "pictures" in b else b["content"])} for b in before]
 
     def keep(self, body, prompt, model):
         m = body["messages"][-1]
@@ -278,13 +304,24 @@ class OpenAIAPI(KeyedAPI):
             first["prompt_cache_breakpoint"] = {"mode": "explicit"}
         return {**b, "input": [{"role": "developer", "content": [first]}, {"role": "user", "content": prompt}]}
 
+    def keeps(self, model):
+        """From GPT-5.6 on. Older ones leave out the reasoning of earlier turns, whatever they are sent."""
+        return float((re.match(r"gpt-(\d+(?:\.\d+)?)", model) or [0, 0])[1]) >= 5.6
+
     def earlier(self, body, before):
-        body["input"][1:1] = [x for b in before for x in back(b, "output") or [{"role": b["role"], "content": b["content"]}]]
+        body["input"][1:1] = [x for b in before for x in back(b, "output") or [{"role": b["role"], "content": self.marked(blocks(b["content"])) if "pictures" in b and "prompt_cache_options" in body else b["content"]}]]
+        if self.keeps(body["model"]) and "reasoning" in body:
+            body["reasoning"]["context"] = "all_turns"
+
+    @staticmethod
+    def marked(parts):
+        """It looks only where this call has a mark, at the last 50 of them."""
+        mark = {"prompt_cache_breakpoint": {"mode": "explicit"}}
+        return [{"type": "input_text", "text": b["text"], **(mark if i >= len(parts) - 40 else {})} for i, b in enumerate(parts)]
 
     def keep(self, body, prompt, model):
-        if "prompt_cache_options" in body and (parts := blocks(prompt)):      # it looks only where this call has a mark, at the last 50 of them
-            mark = {"prompt_cache_breakpoint": {"mode": "explicit"}}
-            body["input"][-1]["content"] = [{"type": "input_text", "text": b["text"], **(mark if i >= len(parts) - 40 else {})} for i, b in enumerate(parts)]
+        if "prompt_cache_options" in body and (parts := blocks(prompt)):
+            body["input"][-1]["content"] = self.marked(parts)
 
     def read(self, r):
         parts = [c for o in r["output"] if o["type"] == "message" for c in o["content"]]
@@ -310,6 +347,9 @@ class GeminiAPI(KeyedAPI):
     def body(self, model, effort, most, system, prompt):
         return {"model": model, "store": False, "system_instruction": system, "input": prompt,
                 "generation_config": {"max_output_tokens": most, "thinking_level": effort, "thinking_summaries": "auto"}}
+
+    def keeps(self, model):
+        return True
 
     def earlier(self, body, before):
         said = lambda kind, t: {"type": kind, "content": [{"type": "text", "text": t}]}
@@ -337,8 +377,14 @@ class ChatAPI(KeyedAPI):
         return {"model": model, self.limit: most, **self.thinking, **({"reasoning_effort": effort} if effort else {}),
                 "messages": [{"role": "system", "content": system}, {"role": "user", "content": prompt}]}
 
+    REASONED = ("reasoning_content",)                      # the fields of a reply that hold its reasoning, to be sent back as they came
+
     def earlier(self, body, before):
-        body["messages"][1:1] = [{"role": b["role"], "content": b["content"]} for b in before]
+        body["messages"][1:1] = [{"role": b["role"], "content": self.seen(pieces(b)) if b.get("pictures") else b["content"], **self.reasoned(b, body["model"])} for b in before]
+
+    def reasoned(self, b, model):
+        said = back(b, "choices", 0, "message") if "tokens" in b else None
+        return {k: said[k] for k in self.REASONED if isinstance(said, dict) and said.get(k)}
 
     def read(self, r):
         c, u = r["choices"][0], r.get("usage") or {}
@@ -356,9 +402,20 @@ class MoonshotAPI(ChatAPI):
     id, env, base = "moonshot", "MOONSHOT_API_KEY", "https://api.moonshot.ai/v1"
     limit, thinking = "max_completion_tokens", {}          # K3 always reasons and rejects the switch
 
+    def keeps(self, model):
+        return True
+
 
 class ZaiAPI(ChatAPI):
     id, env, base = "zai", "ZAI_API_KEY", "https://api.z.ai/api/paas/v4"
+
+    def keeps(self, model):
+        return model != "glm-4.6"                          # the switch below came with 4.7
+
+    def earlier(self, body, before):
+        super().earlier(body, before)
+        if self.keeps(body["model"]):
+            body["thinking"] = {**body["thinking"], "clear_thinking": False}
 
     def verify(self, key=None):
         # Z.ai does not document its model list. It checks the key before the address, so 404 means the key is good.
@@ -379,7 +436,11 @@ SLUGS = {"deepseek-flash": "deepseek-v4.1-flash-1214"}
 class OpenRouterAPI(ChatAPI):
     """Another company's models through OpenRouter, for people who linked their account there. Always the maker's own servers, at most the
     maker's own price, and never another model instead."""
-    base = "https://openrouter.ai/api/v1"
+    base, REASONED = "https://openrouter.ai/api/v1", ("reasoning_details",)
+
+    def keeps(self, model):
+        """Where the maker does so without a switch, since OpenRouter does not hand such a switch on."""
+        return self.id in ("gemini", "moonshot") or model.startswith("glm-5.4")
 
     def __init__(self, company, cfg, key, _base=None):
         self.id, self.env = company, "no OpenRouter key"
@@ -421,8 +482,12 @@ class OpenRouterAPI(ChatAPI):
     def sees(self, model):
         return self.id == "gemini" or self.id == "openai" and "oss" not in model
 
-    def show(self, body, prompt, pictures):
-        body["messages"][1]["content"] = [b if b["type"] == "text" else {"type": "image_url", "image_url": {"url": "data:image/png;base64," + b["source"]["data"]}} for b in blocks(prompt, pictures)]
+    @staticmethod
+    def seen(parts):
+        return [b if b["type"] == "text" else {"type": "image_url", "image_url": {"url": "data:image/png;base64," + b["source"]["data"]}} for b in parts]
+
+    def show(self, body, parts):
+        body["messages"][1]["content"] = self.seen(parts)
 
     def price(self, model, usage, reply):
         paid = reply["usage"].get("cost")

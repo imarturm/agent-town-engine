@@ -56,6 +56,11 @@ class Provider:
     def complete(self, model, settings, system, prompt, meta=None) -> Response:
         raise NotImplementedError
 
+    def keeps(self, model):
+        """Does this model go on from its earlier reasoning when it gets its replies back? Then settings["talk"] has the turn as a conversation
+        (engine.talk), beside the prompt that says the same as one text."""
+        return False
+
 
 def named(cfg):
     return {a["provider"] for a in [*cfg["agents"], *filter(None, [cfg.get("auditor")])]}

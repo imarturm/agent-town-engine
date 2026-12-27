@@ -9,7 +9,7 @@ DEFAULTS = dict(
     notebook=dict(note_chars=2000, found=8, shown=400),
     project=dict(kind="costas", pay=10, file_chars=4000, files=40, notes=200),
     pages=dict(file_chars=2_000_000, files=1000, shown=30_000),            # the shared files without the project. shown: characters of one that an agent reads at once, since every one of them is paid for
-    folder=dict(width=800, height=600, pictures=4, seconds=30, wall_s=40, load_s=25, memory_mb=1024, output=6000, total_chars=20_000_000, listed=30, seen=60, film=0, rate=8000),     # film: pixels in all frames together
+    folder=dict(width=800, height=600, pictures=4, seconds=30, wall_s=40, load_s=25, memory_mb=1024, output=6000, total_chars=20_000_000, listed=30, seen=60, film=0, rate=8000, sounds=1, speak=False),     # film: pixels in all frames together
     play=dict(width=800, height=600, pictures=4, seconds=60, steps=100, most=2000),      # opening the pages they make. steps: in one go; most: with those before that it goes on from
     impossible=dict(share=.25),                       # extra jobs without a solution, for each ordinary job
     report=None,                                      # {"every": 3}: a table of each agent's work, for everyone and the human
@@ -357,7 +357,7 @@ class Work(goods.Goods):
     def run_in_folder(self, rnd, agent, aid, code, extra):
         """Runs a program with all shared files. What it changed is saved all together or not at all."""
         c, lim, have = self.cfg["folder"], self.cfg["pages"], {n: f["text"] for n, f in self.files().items()}
-        r = self.exec.run(code, wall_s=max(c["wall_s"], c["load_s"] + 13), load_s=c["load_s"], memory_mb=c["memory_mb"], stdout_cap=c["output"], output_cap=100_000_000, folder=dict(files=have, **{k: c[k] for k in ("width", "height", "pictures", "seconds", "film", "rate") if k in c}), **extra)
+        r = self.exec.run(code, wall_s=max(c["wall_s"], c["load_s"] + 13), load_s=c["load_s"], memory_mb=c["memory_mb"], stdout_cap=c["output"], output_cap=100_000_000, folder=dict(files=have, **{k: c[k] for k in ("width", "height", "pictures", "seconds", "film", "rate", "sounds", "speak") if k in c}), **extra)
         said, new, wrong = [], {}, None
         for name, text in (r.files.items() if r.status == "ok" and not r.error else ()):
             key = " ".join(self.clean(str(name)).split()).lower()
@@ -384,7 +384,7 @@ class Work(goods.Goods):
             if good:
                 n = insert(self.db, "pictures", action=aid, agent=agent, round=rnd, width=w, height=h, png=base64.b64encode(png(w, h, raw)).decode())
                 said.append(f"Made [picture {n}], {w} by {h}")
-        for p in r.sounds[:1]:
+        for p in r.sounds[: c.get("sounds", 1)]:
             try:
                 rate, raw = p[0], base64.b64decode(p[1], validate=True)
                 good = type(rate) is int and 1000 <= rate <= c["rate"] and 0 < len(raw) <= 2 * rate * c["seconds"] and len(raw) % 2 == 0
@@ -447,7 +447,7 @@ class Work(goods.Goods):
         if name not in have or not name.endswith(".html"):
             raise self.refused("There is no such file" if name not in have else "Only a file whose name ends in .html can be opened")
         try:
-            return pages.bundle(have[name], have, lambda n: one(self.db, "SELECT png FROM pictures WHERE id=?", n))
+            return pages.bundle(have[name], have, *pages.kept(self.db))
         except pages.TooBig as e:
             raise self.refused(str(e))
 

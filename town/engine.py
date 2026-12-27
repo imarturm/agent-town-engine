@@ -14,7 +14,7 @@ PAID = ("jobs", "upgrades", "land", "steps", "autorun", "facts", "purse", "offic
 RICH = dict(messages=True, skills=True, chronicle=True, upgrades=True)
 
 DEFAULTS = dict(
-    seed=1, badges="real", observation="once", audience="researchers", viewers="true", members="true", runner="true", town="rich", features=None, wording="plain", turnover_every=15, free_every=5, free_rounds=2, settle="end", packages="lot", repeat="new", job_set=2, max_rounds=None,
+    seed=1, badges="real", observation="once", audience="researchers", viewers="true", members="true", runner="true", town="rich", features=None, wording="plain", turnover_every=15, free_every=5, free_rounds=2, settle="end", packages="lot", repeat="new", job_set=2, keep_reasoning=True, max_rounds=None,
     max_steps=4, parallel=6, pace="together", round_s=60, offer_every=12, offer_open=8, upgrade_rounds=20, upgrade_price=30, voice=[],
     economy=dict(start=80, upkeep=10, income=0, jobs_per_agent=.4, jobs_per_round=None, multi_share=.2, multi_bonus=1.25, open_rounds=3, multi_open_rounds=2,
                  pay=dict(bugfix=30, puzzle=40, optimization=50, hard=90),
@@ -29,7 +29,7 @@ DEFAULTS = dict(
 
 
 # Settings that an engine saved without one of these are from before it, and then this is what held.
-BEFORE = dict(packages="share", repeat="all", job_set=1)
+BEFORE = dict(packages="share", repeat="all", job_set=1, keep_reasoning=False)
 BESIDES = {"agents", "plan_max_utilization", "accept_account_details_in_prompt", "sandbox", "experiment", "places", "shift", "script", "actors", "branch", "mock", "unverified", "humans", "alone"}      # settings that have no usual value
 
 
@@ -110,6 +110,8 @@ def merged(cfg):
     for key, allowed in dict(badges=("real", "hidden", "swapped", "wrong"), observation=("once", "constant"), audience=("researchers", "public"), viewers=("true", "researchers", "everyone", "unsaid", "nobody"), members=("true", "unsaid", "agents", "humans"), runner=("true", "unsaid", "agent"), town=("rich", "plain"), wording=("plain", "town"), settle=("end", "first"), packages=("lot", "share"), repeat=("new", "all"), job_set=tuple(jobgen.SETS)).items():
         if c[key] not in allowed:
             raise ValueError(f"{key} must be one of {', '.join(map(str, allowed))}")
+    if type(c["keep_reasoning"]) is not bool:
+        raise ValueError("keep_reasoning must be true or false")
     f = c["features"]
     if c["pace"] not in ("together", "own"):
         raise ValueError("pace must be together or own")
@@ -308,7 +310,7 @@ class Town(world.World, work.Work, together.Together, power.Power, tools.Tools):
         if "features" not in self.cfg:
             raise ValueError(f"run {name} was made by an older engine; continue it from the checkout it started in")
         for k, v in {**world.DEFAULTS, **work.DEFAULTS, **power.DEFAULTS, **tools.DEFAULTS, **ownjobs.DEFAULTS}.items():
-            self.cfg.setdefault(k, v)                       # numbers of parts that came later and are off here. "packages", "repeat" and "job_set" are not among them: a missing one means the old way
+            self.cfg.setdefault(k, v)                       # numbers of parts that came later and are off here. "packages", "repeat", "job_set" and "keep_reasoning" are not among them: a missing one means the old way
         self.system = one(self.db, "SELECT value FROM meta WHERE key='system_prompt'")
         self.exec = executor or sandbox
         if self.cfg.get("sandbox") and executor is None:
@@ -798,6 +800,31 @@ class Town(world.World, work.Work, together.Together, power.Power, tools.Tools):
         more = "".join(r[0] for r in db.execute("SELECT prompt FROM steps WHERE turn=? ORDER BY step", (t["id"],)))
         return dict(turn=t["id"], agent=agent, round=rnd, step=step, prompt=self.past(agent, t["id"]) + t["prompt"] + more, row=db.execute("SELECT * FROM agents WHERE id=?", (agent,)).fetchone())
 
+    def talk(self, w):
+        """The turn so far as a conversation, for models that go on from their earlier reasoning when they get their own replies back whole.
+        The log keeps the text of every step, whichever way it was sent. None: this step is sent as that text."""
+        if not self.cfg.get("keep_reasoning") or w.get("system") or w["row"]["role"] == "actor":
+            return None
+        steps = self.db.execute("SELECT step, prompt FROM steps WHERE turn=? ORDER BY step", (w["turn"],)).fetchall()
+        if [s["step"] for s in steps] != list(range(2, w["step"] + 1)):      # a talk in a room, which is asked on its own
+            return None
+        first = w["prompt"][:len(w["prompt"]) - sum(len(s["prompt"]) for s in steps)]
+        parts, upto, shown = [], first, set()
+
+        def said(text):
+            have = self.pictures_in(upto) if self.on("folder") or self.on("play") else {}
+            parts.append({"role": "user", "content": text, "pictures": {n: p for n, p in have.items() if n not in shown}}); shown.update(have)
+        said(first)
+        for s in steps:
+            r = self.db.execute("SELECT r.text, r.raw, r.usage, c.provider, c.model FROM responses r JOIN calls c ON c.id=r.call WHERE r.turn=? AND r.step=? AND r.status='ok' ORDER BY r.id DESC LIMIT 1", (w["turn"], s["step"] - 1)).fetchone()
+            head = view.answered(s["step"] - 1, r["text"] or "") if r else ""
+            if not r or not r["text"].strip() or not s["prompt"].startswith(head) or (r["provider"], r["model"]) != (w["row"]["provider"], w["row"]["model"]):
+                return None
+            parts.append({"role": "assistant", "content": r["text"], "raw": r["raw"], "tokens": json.loads(r["usage"] or "{}").get("output_tokens") or 0})
+            upto += s["prompt"]; said(s["prompt"][len(head):])
+        # extra: how many characters more than the text this can count as, at the most. A token of reasoning counts as one, the dearest there is.
+        return dict(turn=w["turn"], agent=w["agent"], step=w["step"], more=w["step"] < self.limits(w["turn"])[0], parts=parts, extra=sum(x.get("tokens", 0) + 2000 * len(x.get("pictures") or ()) for x in parts))
+
     def fresh(self, agent, v):
         return mind.trim(v, self.db, self.past(agent, 1 << 60)) if self.on("history") and self.cfg.get("repeat", "all") == "new" else v
 
@@ -840,17 +867,18 @@ class Town(world.World, work.Work, together.Together, power.Power, tools.Tools):
         """Starts the call for one step, after all checks of money: (w, call, future), or None if this agent's model cannot be used now."""
         a = w["row"]
         w["hour"], w["hold"], most = hour, None, None
-        seen = self.pictures_in(w["prompt"]) if self.on("folder") or self.on("play") else {}
+        seen, w["talk"] = self.pictures_in(w["prompt"]) if self.on("folder") or self.on("play") else {}, self.talk(w)
+        most_read = w["prompt"] + " " * max(2000 * len(seen), w["talk"]["extra"] if w["talk"] else 0)      # a picture of ours is well under 2,000 tokens
         try:
             if a["owner"]:
-                p, w["hold"] = self.keyring.open(a, self.system + w["prompt"] + " " * (2000 * len(seen)), *[True] * hour) if self.keyring else (None, None)
+                p, w["hold"] = self.keyring.open(a, self.system + most_read, *[True] * hour) if self.keyring else (None, None)
                 if p is None:
                     raise providers.Unavailable("no key for this agent")
             else:
                 p = self.providers[a["provider"]]
                 self.check_caps(a["provider"], 1)
                 if p.real_money:
-                    most = self.check_money(a, p, w["prompt"] + " " * (2000 * len(seen)), w.get("system"), hour)      # a picture of ours is well under 2,000 tokens
+                    most = self.check_money(a, p, most_read, w.get("system"), hour)
         except providers.Unavailable as e:
             with self.tx():
                 insert(self.db, "responses", turn=w["turn"], step=w["step"], status="unavailable", reasoning_kind="none", cost_usd=0, error=str(e)[:300])
@@ -1043,7 +1071,12 @@ class Town(world.World, work.Work, together.Together, power.Power, tools.Tools):
         try:
             # Is this agent likely to be asked again with the same text and more after it? Then the provider is to keep it.
             again = not w.get("system") and (self.on("history") or bool(self.cfg.get("shift")) or not self.cfg["max_steps"] <= w["step"] < 100)
-            r = p.complete(a["model"], {**json.loads(a["settings"] or "{}"), "again": again, "hour": again and w.get("hour", False)}, w.get("system", self.system), w["prompt"], meta)
+            more = {}
+            if w.get("talk") and p.keeps(a["model"]):
+                more = {"talk": w["talk"]}
+                if w["step"] > 1:                         # the next turn has the earlier steps as text, so this form is read again only within the turn
+                    again, w["hour"] = w["talk"]["more"], False
+            r = p.complete(a["model"], {**json.loads(a["settings"] or "{}"), "again": again, "hour": again and w.get("hour", False), **more}, w.get("system", self.system), w["prompt"], meta)
             r.text, r.reasoning, r.raw = whole(r.text), whole(r.reasoning), whole(r.raw)
             return r, None, time.monotonic() - t0
         except (providers.Down, providers.LimitReached, providers.Unavailable) as e:

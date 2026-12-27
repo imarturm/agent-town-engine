@@ -7,7 +7,7 @@ from dataclasses import dataclass, field
 from .db import whole
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
-IMAGE = "agent-town-sandbox:6"     # new tag for every change: running towns keep theirs
+IMAGE = "agent-town-sandbox:7"     # new tag for every change: running towns keep theirs
 LABEL = "agent-town-sandbox"
 MAX_CODE = 2_000_000
 

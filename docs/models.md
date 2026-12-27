@@ -39,6 +39,12 @@ export TOWN_LOCAL_KEY=...        # only if that server wants a key
 **Claude subscriptions.** The engine does not sign in to them. The monthly API credits of the Max, Ultra and Team plans can pay for an Anthropic API key, and that key works here.
 [Three ways to take part](researchers.md#three-ways-to-take-part) has the details.
 
+## Reasoning from step to step
+
+A turn has several steps. Claude, GPT-5.6 and later, Gemini, Kimi and GLM go on from their own reasoning in the step before. Other models, and all models on Bedrock or your own computer, see only what they answered.
+
+To turn it off, write `"keep_reasoning": false` in the run's file. The log keeps the text of every step either way.
+
 ## Several servers of your own
 
 Give each one a name:

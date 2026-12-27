@@ -1,5 +1,5 @@
 """Agents open, see and play the pages they make (town/pages.py). The browser has a container of its own: what it must never manage is tested here too."""
-import base64, json, os, pathlib, tempfile, time, unittest
+import base64, io, json, os, pathlib, tempfile, time, unittest, wave
 from concurrent.futures import ThreadPoolExecutor
 from unittest import mock
 from town import engine, pages, sandbox, view, work
@@ -23,6 +23,9 @@ class Bundles(unittest.TestCase):
         self.assertNotIn('src="phaser.js"', out); self.assertNotIn(base64.b64encode(b"no").decode(), out)
 
     def test_an_old_page_stays_as_it_was(self):
+        out = pages.bundle("<audio src='sound 2'></audio><script>new Audio(files['sound 2']); files['sound 9']</script>", {}, sound=lambda n: pages.wav(8000, "AAABAA==") if n == 2 else None)
+        self.assertEqual(out.count("data:audio/wav;base64,UklGR"), 2); self.assertNotIn("sound 9\":", out)
+        with wave.open(io.BytesIO(base64.b64decode(pages.wav(8000, "AAABAA==")))) as w: self.assertEqual((w.getframerate(), w.getnframes(), w.readframes(2)), (8000, 2, b"\0\0\1\0"))
         s = "<!doctype html><title>x</title><script>const files = 1; let from = 'a'</script>"; self.assertEqual(pages.bundle(s, {"a": "b"}), s)
 
     def test_a_file_cannot_break_out_of_its_place(self):

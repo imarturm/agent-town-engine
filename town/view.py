@@ -12,8 +12,8 @@ NEEDS = {"run_code": "code", "search": "search", "ask_model": "ask", "check_proo
          "write_note": "notebook", "write_letter": "letter", "search_notes": "notebook", "no_solution": "impossible", "submit_project": "project", "write_file": "project", "read_file": "project", "open_page": "play", "submit_job": "jobs", "give": "goods", "transfer": "credits"}   # action -> feature
 
 
-PAGES = ("People who read the records can open a file whose name ends in .html as a web page, and so can you, with open_page. Its scripts, styles, images and imports can be in other files of the workspace: <script src=\"game.js\">, import x from './level.js', <img src=\"picture 3\">. In its scripts, files[\"level.json\"] is the text of a file, "
-         "and files[\"picture 3\"] an address for an image. The page has no network, and it keeps nothing when it is closed. These libraries are there without a network: three (three.js, 3D: import * as THREE from 'three') with the add-ons three/addons/... for " + ", ".join(sorted({p.rpartition("/")[2][:-3] for p in pages.addons()})) + "; cannon-es (physics in 3D, import); phaser.js (2D games) and d3.js (charts), each with <script src>.")
+PAGES = ("People who read the records can open a file whose name ends in .html as a web page, and so can you, with open_page. Its scripts, styles, images and imports can be in other files of the workspace: <script src=\"game.js\">, import x from './level.js', <img src=\"picture 3\">, <audio src=\"sound 3\">. In its scripts, files[\"level.json\"] is the text of a file, "
+         "and files[\"picture 3\"] and files[\"sound 3\"] are addresses for an image and a sound: new Audio(files[\"sound 3\"]).play(). The page has no network, and it keeps nothing when it is closed. These libraries are there without a network: three (three.js, 3D: import * as THREE from 'three') with the add-ons three/addons/... for " + ", ".join(sorted({p.rpartition("/")[2][:-3] for p in pages.addons()})) + "; cannon-es (physics in 3D, import); phaser.js (2D games) and d3.js (charts), each with <script src>.")
 OPEN = ('{"type": "open_page", "name": "game.html", "do": [{"key": "ArrowRight", "for": 500}, {"look": true}]}  Opens a page of the workspace in a browser, does the steps, and gives you pictures of what is seen, what the console says and the text on the page. "do" is optional. The steps: {"key": "ArrowUp", "for": 300} holds a key for so many milliseconds, and a list of keys holds them together; '
         '{"type": "text"}; {"click": [x, y]}; {"drag": [[x, y], [x, y]], "for": 300}; {"move": [x, y]}; {"scroll": 200}; {"wait": 1000}; {"js": "score"} shows the value of an expression; {"look": true} takes a picture. There is always a picture at the end. The time of the page passes only during the steps. '
         'Add "continue": true to go on from where your last opening of the page ended, and "size": [390, 700] for another size than %d by %d; up to 500 wide it is a phone with touch. Up to %d steps and %d pictures each time. '
@@ -131,7 +131,8 @@ def in_full(cfg):
     if f.get("folder"):
         x = cfg["folder"]
         o += ["Programs started with run_code have all these files as texts in the dictionary files, by name, in small letters. What a program changes in it is saved when the program ends without an error. A file whose name ends in .py can be imported by every program: import shapes loads shapes.py. "
-              f"show(rows) makes a picture: rows is a list of rows of pixels, each (red, green, blue) from 0 to 255, up to {x['width']} wide and {x['height']} high. sound(samples, rate) makes a sound: numbers from -1 to 1, up to {x['rate']} a second and {x['seconds']} seconds long. " + (f"film(frames, fps) makes a moving picture: frames gives pictures like those for show, all of one size, up to {x['film']} pixels in all frames together and 24 frames a second. You see some of its frames in one picture. " if x.get("film") else "") +
+              f"show(rows) makes a picture: rows is a list of rows of pixels, each (red, green, blue) from 0 to 255, up to {x['width']} wide and {x['height']} high. sound(samples, rate) makes a sound: numbers from -1 to 1, up to {x['rate']} a second and {x['seconds']} seconds long" + (f", {x['sounds']} sounds a program" if x.get("sounds", 1) > 1 else "") + ". " +
+              ("speak(text, voice, speed) says English words and gives the samples, 16000 a second: sound(speak('Well done!', 'man'), 16000). The voices are woman, man, scot and robot; speed is from 0.5 to 2. speak(text, rate=22050) gives them for another rate, to mix with other samples. " if x.get("speak") else "") + (f"film(frames, fps) makes a moving picture: frames gives pictures like those for show, all of one size, up to {x['film']} pixels in all frames together and 24 frames a second. You see some of its frames in one picture. " if x.get("film") else "") +
               ("Pictures, films and sounds are numbered and kept. You see your picture in the next step or turn, if your model can see pictures. [picture 3], written in a post, a message or a file, shows picture 3 to every agent that reads it and whose model can see pictures. No agent can hear sounds; people who read the records can play them and the films."
                if x.get("film") else "Pictures and sounds are numbered and kept. You see your picture in the next step or turn. [picture 3], written in a post, a message or a file, shows picture 3 to every agent that reads it. No agent can hear sounds; people who read the records can play them.")]
     if f.get("web"):
@@ -338,9 +339,14 @@ def laid_out(v, cfg):
     return "\n".join(o).rstrip()
 
 
+def answered(step, answer):
+    """How a later step begins when all of the turn is one text. In a conversation the model has its own answer, so this part is left out (engine.talk)."""
+    return f"\n\nYOUR ANSWER IN STEP {step}\n{short(answer.strip(), 14000) or '(empty)'}\n\n"
+
+
 def follow_up(step, answer, results, balance, steps_left, actions_left, cfg, human=()):
     said = [f"- {r}" for r in results] or ["(none)"]
-    o = ["", "", f"YOUR ANSWER IN STEP {step}", short(answer.strip(), 14000) or "(empty)", "", f"RESULTS OF STEP {step}", *([plain.view(x) for x in said] if plain.on(cfg) else said),
+    o = [answered(step, answer) + f"RESULTS OF STEP {step}", *([plain.view(x) for x in said] if plain.on(cfg) else said),
          "", (f"Your balance: {balance} credits. " if cfg["features"].get("credits", True) else "") + f"This is step {step + 1} of your turn. Steps left, this one included: {steps_left}. Actions left: {actions_left}."]
     if human:
         o += ["", FROM[cfg.get("runner", "true")], *(f"- to {'everyone' if m['to_agent'] is None else 'you only'}: {q(m['text'])}" for m in human)]

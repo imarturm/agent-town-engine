@@ -130,7 +130,7 @@ class Folder(importlib.abc.MetaPathFinder, importlib.abc.Loader):
 
     def exec_module(self, module):
         name = module.__name__.lower() + ".py"
-        module.__dict__.update({k: self.space[k] for k in ("files", "show", "sound", "film", "use")})
+        module.__dict__.update({k: self.space[k] for k in ("files", "show", "sound", "speak", "film", "use")})
         exec(compile(self.files[name], f"<file {name}>", "exec"), module.__dict__)
 
     def changed(self):
@@ -188,10 +188,82 @@ def makers(most):
         top = most.get("rate", 8000)
         if not 1000 <= rate <= top or not 0 < len(samples) <= rate * most["seconds"]:
             raise ValueError(f"a sound has 1000 to {top} samples a second and lasts at most {most['seconds']} seconds")
-        if made["sounds"]:
-            raise ValueError("one run can make one sound")
+        if len(made["sounds"]) >= most.get("sounds", 1):
+            raise ValueError(f"one run can make at most {most.get('sounds', 1)} sounds")
         made["sounds"].append([rate, base64.b64encode(struct.pack(f"<{len(samples)}h", *(int(32767 * min(1.0, max(-1.0, float(x)))) for x in samples))).decode()])
     return made, show, sound, film
+
+
+VOICES = {"woman": "slt", "man": "rms", "scot": "awb", "robot": "kal16"}
+
+
+class Wave(ctypes.Structure):
+    _fields_ = [("type", ctypes.c_char_p), ("rate", ctypes.c_int), ("n", ctypes.c_int), ("channels", ctypes.c_int), ("samples", ctypes.POINTER(ctypes.c_short))]
+
+
+class Voice(ctypes.Structure):
+    _fields_ = [("name", ctypes.c_char_p), ("features", ctypes.c_void_p)]
+
+
+def load_voices(seconds):
+    """speak(). The voices are loaded now, because nothing can open a file after the lock."""
+    try:
+        flite = ctypes.CDLL("libflite.so.1", mode=ctypes.RTLD_GLOBAL)
+        for x in ("usenglish", "cmulex"):
+            ctypes.CDLL(f"libflite_{x}.so.1", mode=ctypes.RTLD_GLOBAL)
+        flite.flite_init()
+        flite.flite_text_to_wave.restype, flite.flite_text_to_wave.argtypes = ctypes.POINTER(Wave), [ctypes.c_char_p, ctypes.POINTER(Voice)]
+        flite.delete_wave.argtypes = [ctypes.POINTER(Wave)]
+        flite.feat_set_float.argtypes = [ctypes.c_void_p, ctypes.c_char_p, ctypes.c_float]
+        voices = {}
+        for name, x in VOICES.items():
+            get = getattr(ctypes.CDLL(f"libflite_cmu_us_{x}.so.1"), f"register_cmu_us_{x}")
+            get.restype, get.argtypes = ctypes.POINTER(Voice), [ctypes.c_char_p]
+            voices[name] = get(None)
+    except (OSError, AttributeError):                   # an image of somebody's own, made before there were voices
+        return no_voices
+
+    def speak(text, voice="woman", speed=1, rate=16000):
+        text, speed, rate = str(text), float(speed), int(rate)
+        if voice not in voices:
+            raise ValueError("the voices are " + ", ".join(voices))
+        if not .5 <= speed <= 2 or not 1000 <= rate <= 48000:
+            raise ValueError("speed is from 0.5 to 2, and rate from 1000 to 48000")
+        for a, b in zip("\u2018\u2019\u201c\u201d\u2013\u2014\u2026", ("'", "'", '"', '"', ", ", ", ", "...")):
+            text = text.replace(a, b)
+        text = "".join(c for c in unicodedata.normalize("NFKD", text) if not unicodedata.combining(c))
+        if any(c.isalpha() and not c.isascii() for c in text) or not any(c.isalnum() and c.isascii() for c in text):
+            raise ValueError("speak reads English words and numbers, and there are none in this text, or other letters too")
+        # A piece at a time: the time limit can only stop a program between two of them, and one endless word takes the library very long.
+        words = [w[i:i + 40] for w in re.sub(r"[^ -~]+", " ", text).split() for i in range(0, len(w), 40)]
+        pieces, size = [[]], 0
+        for w in words:
+            if pieces[-1] and (size > 300 or size > 60 and pieces[-1][-1][-1] in ".!?"):
+                pieces.append([]); size = 0
+            pieces[-1].append(w); size += len(w) + 1
+        raw, own = array.array("h"), 16000
+        for p in pieces:
+            flite.feat_set_float(voices[voice].contents.features, b"duration_stretch", 1 / speed)
+            wave = flite.flite_text_to_wave(" ".join(p).encode("ascii"), voices[voice])
+            if not wave:
+                raise ValueError("this text could not be spoken")
+            own = wave.contents.rate
+            raw.frombytes(ctypes.string_at(wave.contents.samples, 2 * wave.contents.n))
+            flite.delete_wave(wave)
+            if len(raw) > own * seconds:
+                raise ValueError(f"this text takes longer than {seconds} seconds to say")
+        if rate == own:
+            return [x / 32768 for x in raw]
+        out, last = [], len(raw) - 1
+        for i in range(len(raw) * rate // own):
+            at = i * own / rate; k = int(at); a = raw[k]
+            out.append((a + (raw[min(k + 1, last)] - a) * (at - k)) / 32768)
+        return out
+    return speak
+
+
+def no_voices(*_, **__):
+    raise ValueError("speech is not available here")
 
 
 def load_packages(names):
@@ -220,6 +292,7 @@ def main():
     resource.setrlimit(resource.RLIMIT_CORE, (0, 0))
     resource.setrlimit(resource.RLIMIT_NPROC, (0, 0))
     signal.signal(signal.SIGALRM, on_alarm)
+    speak = load_voices(req["folder"]["seconds"]) if (req.get("folder") or {}).get("speak") else no_voices
     if not lock():
         sys.exit(97)
 
@@ -239,7 +312,7 @@ def main():
     if req.get("folder"):
         folder = Folder(req["folder"]["files"])
         made, space["show"], space["sound"], space["film"] = makers(req["folder"])
-        space["files"], folder.space = folder.files, space
+        space["files"], space["speak"], folder.space = folder.files, speak, space
         sys.meta_path.insert(0, folder)
     signal.setitimer(signal.ITIMER_REAL, req["load_s"])
     try:
