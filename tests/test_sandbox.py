@@ -2,8 +2,8 @@
 import base64, functools, os, pathlib, tempfile, time, unittest
 from unittest import mock
 from tests import sealed
-from town import sandbox
-from town.sandbox import run
+from world import sandbox
+from world.sandbox import run
 
 SECRET = "canary-7f3a91"
 
@@ -12,7 +12,7 @@ class Escapes(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
         sealed()
-        os.environ["TOWN_CANARY"] = SECRET
+        os.environ["AGENT_TOWN_CANARY"] = SECRET
         (sandbox.ROOT / "data").mkdir(exist_ok=True)          # a fresh checkout has none
         cls.dir = tempfile.TemporaryDirectory(dir=sandbox.ROOT / "data")
         cls.file = pathlib.Path(cls.dir.name) / "canary.py"
@@ -214,7 +214,7 @@ class Works(unittest.TestCase):
     def test_numpy(self):
         r = run("import numpy as np\na = np.random.default_rng(1).random((50, 50))\nprint(np.linalg.solve(a, a[0]).shape, abs(np.fft.ifft(np.fft.fft(a[0])) - a[0]).max() < 1e-9, np.random.normal(size=2).shape)", numpy=True)
         self.assertEqual((r.status, r.stdout.strip()), ("ok", "(50,) True (2,)"), r)
-        self.assertIn("ModuleNotFoundError", run("import numpy").error)          # older towns stay as they were
+        self.assertIn("ModuleNotFoundError", run("import numpy").error)          # older worlds stay as they were
 
     def test_common_library(self):
         r = run("import re, json, math, heapq, datetime, statistics, random, hashlib, decimal, collections\n"

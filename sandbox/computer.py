@@ -1,4 +1,4 @@
-"""Runs one command on the computer that the agents of a run share (town/computer.py), as root inside its sealed container.
+"""Runs one command on the computer that the agents of a run share (world/computer.py), as root inside its sealed container.
 Reads one JSON question, prints one JSON answer. The agents own this computer and may have changed anything on it, this answer too:
 whoever reads it checks it. Shared files stand in /world. The rest of the disk is theirs and is not part of the records."""
 import base64, hashlib, json, os, pathlib, subprocess, sys, time

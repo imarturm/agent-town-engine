@@ -7,7 +7,7 @@
   "rounds": 5,
   "seeds": [1, 2, 3, 4, 5, 6],
   "base": {
-    "town": "plain",
+    "preset": "plain",
     "job_set": 2,
     "turnover_every": 0,
     "features": {"jobs": false, "credits": false, "code": false},

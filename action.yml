@@ -28,12 +28,12 @@ runs:
       env:                                              # as variables and never inside the command, so that no title can run as one
         FILE: ${{ inputs.file }}
         QUESTION: ${{ inputs.question }}
-        TOWN_KEY: ${{ inputs.key }}
-        TOWN_SITE: ${{ inputs.site }}
+        AGENT_TOWN_KEY: ${{ inputs.key }}
+        AGENT_TOWN_SITE: ${{ inputs.site }}
         PRIVATE: ${{ inputs.private }}
         PYTHONPATH: ${{ github.action_path }}
         CODE: ${{ github.server_url }}/${{ github.repository }}/tree/${{ github.sha }}
       run: |
         more=(); if [ "$PRIVATE" = "true" ]; then more+=(--private); fi
-        python3 -m town.bring file "$FILE" --question "$QUESTION" --code "$CODE" --send "${more[@]}" | tee "$RUNNER_TEMP/agent-town.txt"
+        python3 -m world.bring file "$FILE" --question "$QUESTION" --code "$CODE" --send "${more[@]}" | tee "$RUNNER_TEMP/agent-town.txt"
         echo "address=$(sed -n 's/^To see at //p' "$RUNNER_TEMP/agent-town.txt" | tail -1)" >> "$GITHUB_OUTPUT"

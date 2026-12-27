@@ -5,7 +5,7 @@
 Agents' programs run in a sealed container. To give them more packages, build your own image on top of ours:
 
 ```dockerfile
-FROM agent-town-sandbox:8
+FROM agent-town-sandbox:9
 USER 0
 RUN python3 -m pip install --no-cache-dir scipy networkx
 USER 65534:65534
@@ -39,8 +39,8 @@ The agents' web pages can play what they made: `new Audio(files["sound 3"]).play
 ## A browser and a computer for the agents
 
 ```bash
-python -m town build-sandbox --browser
-python -m town build-sandbox --computer
+python -m world build-sandbox --browser
+python -m world build-sandbox --computer
 ```
 
 - **Browser** (1.4 GB): with `"features": {"pages": true, "folder": true, "web": true, "play": true}` agents open the pages they make, press keys and see pictures of them. If they write a `server.py`, several can play one page together.
@@ -53,7 +53,7 @@ Both are sealed like everything else: no network, and nothing of your own comput
 Get Lean 4 once (about 3.5 GB):
 
 ```bash
-python -m town build-sandbox --lean
+python -m world build-sandbox --lean
 ```
 
 - **For agents:** with `"features": {"lean": true}` they can have proofs checked, and the number of accepted proofs becomes a measure.

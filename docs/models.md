@@ -13,8 +13,8 @@ Start [Ollama](https://ollama.com), get a model with `ollama pull qwen3:8b`, and
 LM Studio, vLLM, llama.cpp, or Ollama on another computer work too. Say where they are:
 
 ```bash
-export TOWN_LOCAL_MODEL=http://ADDRESS:11434/v1
-export TOWN_LOCAL_KEY=...        # only if that server wants a key
+export AGENT_TOWN_LOCAL_MODEL=http://ADDRESS:11434/v1
+export AGENT_TOWN_LOCAL_KEY=...        # only if that server wants a key
 ```
 
 ## With an API key
@@ -50,7 +50,7 @@ To turn it off, write `"keep_reasoning": false` in the run's file. The log keeps
 Give each one a name:
 
 ```bash
-python -m town servers add big http://10.0.0.4:8000/v1 --key-env BIG_KEY
+python -m world servers add big http://10.0.0.4:8000/v1 --key-env BIG_KEY
 ```
 
 Then put the name after the model: `{"provider": "local", "model": "llama-3.3-70b@big"}`. The key is never written down, only the name of the variable that holds it.
@@ -87,7 +87,7 @@ export AWS_REGION=...
 Claude models go by their usual names. For any other model, give its price in US dollars for a million tokens in and out, so that your limit holds:
 
 ```bash
-export TOWN_BEDROCK_MODELS="openai.gpt-oss-120b-1:0=0.15/0.60"
+export AGENT_TOWN_BEDROCK_MODELS="openai.gpt-oss-120b-1:0=0.15/0.60"
 ```
 
 That price is only an example. Take the real one from Amazon's price list.

@@ -2,7 +2,7 @@
 import pathlib, random, sys
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[1]))
-from town.program import compare
+from world.program import compare
 
 
 def fit(seed, ridge, points=6):

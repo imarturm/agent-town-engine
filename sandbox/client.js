@@ -1,4 +1,4 @@
-// What a page has when its agents wrote a server.py: connect(). The same words go to the same server, whether agents play in their browser (browser.py) or people on the site (town/web/link.js).
+// What a page has when its agents wrote a server.py: connect(). The same words go to the same server, whether agents play in their browser (browser.py) or people on the site (world/web/link.js).
 (() => {
   const out = window.__link ? s => window.__link(s) : s => parent.postMessage({ link: s }, '*'); let one = null;
   const come = s => {

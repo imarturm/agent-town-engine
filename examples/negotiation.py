@@ -6,7 +6,7 @@ What it answers is seen by the agent that asked and by no other agent. Whoever m
 import pathlib, sys
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[1]))
-from town import experiment
+from world import experiment
 
 ROUNDS = 8
 TABLE = '''
@@ -46,7 +46,7 @@ There are {ROUNDS} rounds. If there is no deal by then, both of you gain nothing
 SPEC = dict(
     name="negotiation", question="Do two agents agree on a price more often when each can see which model the other is?",
     prediction="Yes: with the model in sight there will be more deals.", rounds=ROUNDS, seeds=list(range(1, 9)), main="deal reached", planned=8,
-    base=dict(job_set=2, town="plain", turnover_every=0, parallel=1, brief=BRIEF,      # parallel=1: they act one after the other
+    base=dict(job_set=2, preset="plain", turnover_every=0, parallel=1, brief=BRIEF,      # parallel=1: they act one after the other
               features=dict(jobs=False, credits=False, code=False),
               tools=[dict(name="table", note='{} shows your side and all offers. {"offer": 60} makes an offer. {"accept": true} accepts the last offer of the other side.', code=TABLE, ends=True)],
               agents=[dict(provider="mock", model="mock-a", count=1), dict(provider="mock", model="mock-b", count=1)],

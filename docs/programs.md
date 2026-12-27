@@ -5,7 +5,7 @@
 It is called once for every variant and seed. Runs with the same seed are compared:
 
 ```python
-from town.program import compare
+from world.program import compare
 
 print(compare(fit, {"plain": {"ridge": 0}, "ridge": {"ridge": 5}}, seeds=8))
 ```
@@ -14,10 +14,10 @@ print(compare(fit, {"plain": {"ridge": 0}, "ridge": {"ridge": 5}}, seeds=8))
 
 ## Any program
 
-Describe it in a file, such as `examples/program.json`, and run `python -m town program FILE`. [For researchers](researchers.md#run-your-own-program) shows one.
+Describe it in a file, such as `examples/program.json`, and run `python -m world program FILE`. [For researchers](researchers.md#run-your-own-program) shows one.
 
 - `"minutes": 90` ends a run that takes longer.
-- `TOWN_OUT` is a folder where a run finds what it saved earlier, so training can go on from its last checkpoint.
+- `AGENT_TOWN_OUT` is a folder where a run finds what it saved earlier, so training can go on from its last checkpoint.
 - A run that ends in `NaN` is counted on its own. The comparison says how many did.
 
 ## On GPUs
@@ -33,7 +33,7 @@ Describe it in a file, such as `examples/program.json`, and run `python -m town 
 This writes a Slurm job for all runs that are still missing:
 
 ```bash
-python -m town program FILE --slurm="--gpus=1 --time=2:00:00" > job.sh
+python -m world program FILE --slurm="--gpus=1 --time=2:00:00" > job.sh
 ```
 
 `program FILE --table` compares what is there so far.

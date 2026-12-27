@@ -1,9 +1,9 @@
-"""Agents open, see and play the pages they make (town/pages.py). The browser has a container of its own: what it must never manage is tested here too."""
+"""Agents open, see and play the pages they make (world/pages.py). The browser has a container of its own: what it must never manage is tested here too."""
 import base64, io, json, os, pathlib, tempfile, time, unittest, wave
 from concurrent.futures import ThreadPoolExecutor
 from unittest import mock
-from town import engine, pages, sandbox, view, work
-from town.mock import MockExecutor
+from world import engine, pages, sandbox, view, work
+from world.mock import MockExecutor
 
 GAME = """<!doctype html><html><head><title>Box</title><style>body{margin:0;overflow:hidden}</style></head><body><script type="module">
 import * as THREE from 'three'; import { OrbitControls } from 'three/addons/controls/OrbitControls.js'; import { speed } from './speed.js';
@@ -66,7 +66,7 @@ class Bundles(unittest.TestCase):
         out = pages.bundle("<script type=module>import './a.js'</script>", {"a.js": "import './b.js'", "b.js": "import './a.js'"}); self.assertIn('"a.js"', out)
 
 
-@unittest.skipUnless(pages.there(), "the browser for agents is not here: python -m town build-sandbox --browser")
+@unittest.skipUnless(pages.there(), "the browser for agents is not here: python -m world build-sandbox --browser")
 class Browser(unittest.TestCase):
     def play(self, html, steps=(), w=400, h=300, **k):
         return pages.play(html, steps, w, h, **{"seconds": 30, **k})
@@ -111,7 +111,7 @@ class Browser(unittest.TestCase):
     def test_the_container_is_shut(self):
         self.assertIn("none", pages.FLAGS[pages.FLAGS.index("--network") + 1]); go = ("import os,socket,glob\nout=[]\ndef t(n,f):\n try: f(); out.append('ESCAPED '+n)\n except Exception as e: out.append('no '+n)\n"
             "t('net',lambda: socket.create_connection(('1.1.1.1',53),2))\nt('write',lambda: open('/x','w'))\nt('root',lambda: os.setuid(0))\nt('mount',lambda: os.listdir('/Users'))\nt('docker',lambda: os.stat('/var/run/docker.sock'))\nt('exec',lambda: (open('/tmp/x','w').write('#!/bin/sh'),os.chmod('/tmp/x',0o755),os.execv('/tmp/x',['x'])))\nprint(out,sorted(os.environ))")
-        r = sandbox.docker("run", *[f for f in pages.FLAGS if f != "-i"], "--entrypoint", "/usr/bin/env", pages.IMAGE, "-i", "/usr/bin/python3", "-c", go); self.assertNotIn("ESCAPED", r.stdout, r.stderr); self.assertEqual(r.stdout.count("no "), 6, r.stdout + r.stderr); self.assertNotIn("TOWN", r.stdout)
+        r = sandbox.docker("run", *[f for f in pages.FLAGS if f != "-i"], "--entrypoint", "/usr/bin/env", pages.IMAGE, "-i", "/usr/bin/python3", "-c", go); self.assertNotIn("ESCAPED", r.stdout, r.stderr); self.assertEqual(r.stdout.count("no "), 6, r.stdout + r.stderr); self.assertNotIn("WORLD", r.stdout)
 
     def test_a_page_that_never_ends_is_stopped(self):
         with ThreadPoolExecutor(2) as ex:
@@ -133,7 +133,7 @@ class Worlds(unittest.TestCase):
     def test_an_agent_makes_opens_and_goes_on(self):
         with tempfile.TemporaryDirectory() as d, mock.patch.object(engine, "DATA", pathlib.Path(d)):
             on = dict(messages=True, code=True, pages=True, web=True, play=True, jobs=False, skills=False, chronicle=False, upgrades=False, credits=False)
-            t = engine.Town("p", dict(agents=[dict(provider="mock", model="mock", count=2)], features=on, max_rounds=2, town="plain"), executor=MockExecutor()); self.assertIn('"open_page"', t.system); self.assertNotIn("No agent can open it", t.system)
+            t = engine.World("p", dict(agents=[dict(provider="mock", model="mock", count=2)], features=on, max_rounds=2, preset="plain"), executor=MockExecutor()); self.assertIn('"open_page"', t.system); self.assertNotIn("No agent can open it", t.system)
             t.run(); do = lambda **a: t.do_open_page(1, 1, 1, 10 ** 6, a)
             with t.tx():
                 t.do_write_file(1, 1, 1, 10 ** 6, dict(name="g.html", text="<p>" + "x" * 1_000_000)); a = do(name="g.html", do=[{"key": "a"}, {"look": True}]); b = do(name="g.html", do=[{"wait": 5}], **{"continue": True})
@@ -147,7 +147,7 @@ class Worlds(unittest.TestCase):
     def test_a_game_of_two(self):
         with tempfile.TemporaryDirectory() as d, mock.patch.object(engine, "DATA", pathlib.Path(d)):
             on = dict(messages=True, code=True, pages=True, web=True, play=True, jobs=False, skills=False, chronicle=False, upgrades=False, credits=False)
-            t = engine.Town("p", dict(agents=[dict(provider="mock", model="mock", count=3)], features=on, max_rounds=1, town="plain"), executor=MockExecutor()); self.assertIn('"together": 2', t.system); t.run()
+            t = engine.World("p", dict(agents=[dict(provider="mock", model="mock", count=3)], features=on, max_rounds=1, preset="plain"), executor=MockExecutor()); self.assertIn('"together": 2', t.system); t.run()
             aid = 10 ** 6
             def do(agent, rnd=2, **a):
                 nonlocal aid; aid += 1; return t.do_open_page(rnd, agent, 1, aid, {"name": "duel.html", **a})

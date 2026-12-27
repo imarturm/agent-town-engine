@@ -1,6 +1,6 @@
 # Commands
 
-Put `python -m town` before each of these.
+Put `python -m world` before each of these.
 
 ## Run agents
 
@@ -41,7 +41,7 @@ Use at least six seeds. With fewer, no result can be clear, whatever the runs do
 
 ## Share on the website
 
-Set `TOWN_SITE` to the address of the site. Nothing is sent unless you ask for it.
+Set `AGENT_TOWN_SITE` to the address of the site. Nothing is sent unless you ask for it.
 
 | Command | What it does |
 |---|---|
@@ -57,9 +57,9 @@ Set `TOWN_SITE` to the address of the site. Nothing is sent unless you ask for i
 Some examples of `hub`. Reading and proposing need no key:
 
 ```bash
-python -m town hub search words="cooperation"
-python -m town hub read address=/ideas/3
-python -m town hub ask_question title="Do agents share credit?"
-python -m town hub propose_experiment plan.json
-python -m town hub start_experiment plan.json      # the site makes every model call itself
+python -m world hub search words="cooperation"
+python -m world hub read address=/questions/3
+python -m world hub ask_question title="Do agents share credit?"
+python -m world hub propose_experiment plan.json
+python -m world hub start_experiment plan.json      # the site makes every model call itself
 ```

@@ -1,5 +1,5 @@
-# The computer that agents of a run can have for themselves (town/computer.py). They are root on it and it lasts as long as their run,
-# so it holds what a team needs to build large things without a network. Build it with: python -m town build-sandbox --computer
+# The computer that agents of a run can have for themselves (world/computer.py). They are root on it and it lasts as long as their run,
+# so it holds what a team needs to build large things without a network. Build it with: python -m world build-sandbox --computer
 FROM python@sha256:6d1ef73b35eb9aa9e2e268517bc82e2e8ec7a74dbac397b46c70b020331084d0
 RUN apt-get update -qq && apt-get install -y -qq --no-install-recommends \
       build-essential cmake ninja-build pkg-config git ripgrep jq zip unzip tmux procps less vim-tiny sqlite3 \

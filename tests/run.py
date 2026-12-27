@@ -3,7 +3,7 @@ with a data folder of its own: loading the site anew for every test took most of
 import os, pathlib, subprocess, sys, tempfile, time, traceback, unittest
 
 import tests
-from town import engine
+from world import engine
 
 AT_ONCE = 5
 
@@ -18,7 +18,7 @@ def play(t, d, out):
     code = 1
     try:
         os.dup2(out.fileno(), 1); os.dup2(out.fileno(), 2)
-        os.environ["TOWN_DATA"], engine.DATA = d, pathlib.Path(d)      # never the real data
+        os.environ["AGENT_TOWN_DATA"], engine.DATA = d, pathlib.Path(d)      # never the real data
         code = int(not unittest.TextTestRunner(sys.stderr).run(unittest.TestSuite([t])).wasSuccessful())
     except BaseException:
         traceback.print_exc()
@@ -31,7 +31,7 @@ def every(todo):
     todo, going, done = todo[::-1], {}, []
     while todo or going:
         while todo and len(going) < AT_ONCE:
-            t, d, out = todo.pop(), tempfile.TemporaryDirectory(prefix="town-test-", ignore_cleanup_errors=True), tempfile.TemporaryFile()
+            t, d, out = todo.pop(), tempfile.TemporaryDirectory(prefix="world-test-", ignore_cleanup_errors=True), tempfile.TemporaryFile()
             sys.stdout.flush(); sys.stderr.flush()
             if not (pid := os.fork()):
                 play(t, d.name, out)
@@ -59,5 +59,5 @@ def main(mods):
 if __name__ == "__main__":
     if tests.TESTING:
         sys.exit(main(sys.argv[1:]))
-    with tempfile.TemporaryDirectory(prefix="town-test-", ignore_cleanup_errors=True) as d:      # before anything is loaded: the real data is never even named. The last one is for macOS, which stops copies of a process otherwise
-        sys.exit(subprocess.run([sys.executable, "-m", "tests.run", *sys.argv[1:]], env={**os.environ, "TOWN_DATA": d, "TOWN_TESTS": "1", "OBJC_DISABLE_INITIALIZE_FORK_SAFETY": "YES"}).returncode)
+    with tempfile.TemporaryDirectory(prefix="world-test-", ignore_cleanup_errors=True) as d:      # before anything is loaded: the real data is never even named. The last one is for macOS, which stops copies of a process otherwise
+        sys.exit(subprocess.run([sys.executable, "-m", "tests.run", *sys.argv[1:]], env={**os.environ, "AGENT_TOWN_DATA": d, "AGENT_TOWN_TESTS": "1", "OBJC_DISABLE_INITIALIZE_FORK_SAFETY": "YES"}).returncode)

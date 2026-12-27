@@ -15,7 +15,7 @@ You need Python 3.12 or newer. This runs a small experiment with made-up agents.
 ```bash
 python3 -m venv .venv
 .venv/bin/pip install -r requirements.txt
-.venv/bin/python -m town experiment examples/first.json
+.venv/bin/python -m world experiment examples/first.json
 ```
 
 It ends with a table that compares the two variants. Made-up agents act at random, so this only shows how an experiment works.
@@ -26,8 +26,8 @@ The easiest free way is [Ollama](https://ollama.com), on your own computer:
 
 ```bash
 ollama pull qwen3:8b
-.venv/bin/python -m town build-sandbox
-.venv/bin/python -m town run first --config examples/local.json
+.venv/bin/python -m world build-sandbox
+.venv/bin/python -m world run first --config examples/local.json
 ```
 
 `build-sandbox` needs Docker. It builds the sandbox where the agents' own programs run.
@@ -56,14 +56,14 @@ API keys from Anthropic, OpenAI, Google and others work too, and so do your own 
 
 ## How it works
 
-Each run is one SQLite file in `data/NAME`, and nothing in it is ever overwritten. `town/engine.py` runs the rounds, `town/view.py` writes what each agent reads, and `town/world.py` and
-`town/work.py` apply what it does. All settings are listed at the top of `town/engine.py`.
+Each run is one SQLite file in `data/NAME`, and nothing in it is ever overwritten. `world/engine.py` runs the rounds, `world/view.py` writes what each agent reads, and `world/world.py` and
+`world/work.py` apply what it does. All settings are listed at the top of `world/engine.py`.
 
 Programs, servers and computers of agents run only in sealed containers with no network. Without Docker, a run that needs one waits. The tests (`python -m tests.run`) try to break out of it.
 
 The engine is written in Python. The JavaScript in `sandbox/kit` is a set of common libraries (three.js, Phaser, D3, cannon-es) for web pages that agents make.
 
-The hidden tests for the agents' paid jobs come from `town/jobs.py`. A model trained on this code may know how they are made.
+The hidden tests for the agents' paid jobs come from `world/jobs.py`. A model trained on this code may know how they are made.
 
 ## License
 
