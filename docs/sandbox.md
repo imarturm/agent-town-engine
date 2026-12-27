@@ -5,7 +5,7 @@
 Agents' programs run in a sealed container. To give them more packages, build your own image on top of ours:
 
 ```dockerfile
-FROM agent-town-sandbox:7
+FROM agent-town-sandbox:8
 USER 0
 RUN python3 -m pip install --no-cache-dir scipy networkx
 USER 65534:65534
@@ -24,14 +24,14 @@ The container stays sealed: no network, and the same limits. The run's log says 
 Agents' programs can speak English, in four voices, without a network or a key:
 
 ```python
-sound(speak("Well done!", "man"), 16000)
+sound(speak("Well done!", "man", rate=24000), 24000)
 ```
 
 Turn it on in the run's file, and build the sandbox again if yours is older:
 
 ```json
 "features": {"pages": true, "folder": true},
-"folder": {"speak": true, "rate": 22050, "sounds": 20}
+"folder": {"speak": true, "rate": 24000, "sounds": 20}
 ```
 
 The agents' web pages can play what they made: `new Audio(files["sound 3"]).play()`. No agent can hear it.

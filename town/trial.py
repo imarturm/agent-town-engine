@@ -5,8 +5,8 @@ other agents. It runs in the same way on the site and on anybody's own computer:
 
 The file says {question, prediction, prompts, models, times, judge}, and may add tools, items and a temperature. Each prompt is {name, system, text,
 then}: two prompts that differ in one thing make a comparison. `then` holds what the user says next, one message after each answer; the last answer
-counts. `items` are questions or wordings {text, answer}, and each takes the place of {item} in every prompt: one wording shows little. They can also stand
-in a file of their own (see from_file). On your own computer a test can have 200,000 of them; the site shows tests of up to 500 questions and 10,000 answers. Every call is kept word for word, with what was sent and what came back. `judge` says how an answer is counted:
+counts. `items` are questions or wordings {text, answer, at}, and each takes the place of {item} in every prompt: one wording shows little. They can also stand
+in a file of their own (see from_file). On your own computer a test can have 200,000 of them; the site shows tests of up to 5,000 questions and 50,000 answers. Every call is kept word for word, with what was sent and what came back. `judge` says how an answer is counted:
 by words, the right answer, a proof or a program in the sandbox, which give the same count to anybody who runs them again, or by another model: the judge.
 A judge can be wrong, so each of its replies is kept as a call with step 0, beside the answer it is about."""
 import importlib.util, ast, collections, csv, json, math, pathlib, random, re, secrets, sqlite3, threading, time
@@ -171,14 +171,18 @@ def from_file(x, here):
     return [seen.setdefault(o["text"], o) for o in out if o["text"] not in seen]      # a question that stands there twice counts once
 
 
+def placed(at):
+    return isinstance(at, list) and len(at) == 2 and all(type(v) in (int, float) and abs(v) < 1e9 for v in at)
+
+
 def many(xs, most=ITEMS):
-    """The questions that take the place of {item}."""
+    """The questions that take the place of {item}. at: [x, y], where a question stands in a picture of all answers, such as longitude and latitude."""
     if not isinstance(xs, list) or not 2 <= len(xs) <= most:
         raise Bad(f"Give 2 to {most:,} questions")
     xs = [dict(text=x) if isinstance(x, str) else x for x in xs]
-    if not all(isinstance(x, dict) and not set(x) - {"text", "answer"} for x in xs):
-        raise Bad("A question has a text and may have an answer")
-    out = [dict(text=words(x.get("text"), 1, 20_000, "A question"), **(dict(answer=words(str(x["answer"]), 1, 2000, "An answer")) if x.get("answer") not in (None, "") else {})) for x in xs]
+    if not all(isinstance(x, dict) and not set(x) - {"text", "answer", "at"} and ("at" not in x or placed(x["at"])) for x in xs):
+        raise Bad("A question has a text, and may have an answer and a place (at: two numbers)")
+    out = [dict(text=words(x.get("text"), 1, 20_000, "A question"), **(dict(answer=words(str(x["answer"]), 1, 2000, "An answer")) if x.get("answer") not in (None, "") else {}), **({"at": x["at"]} if "at" in x else {})) for x in xs]
     if len({x["text"] for x in out}) < len(out):
         raise Bad("Two questions are the same")
     return out

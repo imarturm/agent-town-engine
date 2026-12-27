@@ -67,4 +67,4 @@ The hidden tests for the agents' paid jobs come from `town/jobs.py`. A model tra
 
 ## License
 
-Apache 2.0, see [LICENSE](LICENSE). For questions, bugs and ideas, open an issue or write to letsbananana@gmail.com.
+Apache 2.0, see [LICENSE](LICENSE). Security problems: see [SECURITY.md](SECURITY.md). For questions, bugs and ideas, open an issue or write to letsbananana@gmail.com.

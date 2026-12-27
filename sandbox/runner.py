@@ -194,39 +194,48 @@ def makers(most):
     return made, show, sound, film
 
 
-VOICES = {"woman": "slt", "man": "rms", "scot": "awb", "robot": "kal16"}
-
-
-class Wave(ctypes.Structure):
-    _fields_ = [("type", ctypes.c_char_p), ("rate", ctypes.c_int), ("n", ctypes.c_int), ("channels", ctypes.c_int), ("samples", ctypes.POINTER(ctypes.c_short))]
-
-
-class Voice(ctypes.Structure):
-    _fields_ = [("name", ctypes.c_char_p), ("features", ctypes.c_void_p)]
+VOICES = {"woman": "af_heart", "man": "am_michael", "woman 2": "af_bella", "man 2": "am_fenrir"}
+OLD = {"scot": "man 2", "robot": "man 2"}               # names that programs of older runs use
+# How espeak-ng writes sounds, and how the voices were taught to read them.
+SOUNDS = [("a^ɪ", "I"), ("a^ʊ", "W"), ("d^ʒ", "ʤ"), ("e^ɪ", "A"), ("t^ʃ", "ʧ"), ("ɔ^ɪ", "Y"), ("ə^l", "ᵊl"), ("o^ʊ", "O"), ("ə^ʊ", "Q"), ("ɚ", "əɹ"), ("ɜːɹ", "ɜɹ"), ("ɜː", "ɜɹ"), ("ɪə", "iə"), ("ː", ""), ("ʲ", ""), ("r", "ɹ"), ("ɐ", "ə"), ("^", "")]
 
 
 def load_voices(seconds):
-    """speak(). The voices are loaded now, because nothing can open a file after the lock."""
+    """speak(). Everything is loaded and used once now, because nothing can open a file or start a thread after the lock."""
     try:
-        flite = ctypes.CDLL("libflite.so.1", mode=ctypes.RTLD_GLOBAL)
-        for x in ("usenglish", "cmulex"):
-            ctypes.CDLL(f"libflite_{x}.so.1", mode=ctypes.RTLD_GLOBAL)
-        flite.flite_init()
-        flite.flite_text_to_wave.restype, flite.flite_text_to_wave.argtypes = ctypes.POINTER(Wave), [ctypes.c_char_p, ctypes.POINTER(Voice)]
-        flite.delete_wave.argtypes = [ctypes.POINTER(Wave)]
-        flite.feat_set_float.argtypes = [ctypes.c_void_p, ctypes.c_char_p, ctypes.c_float]
-        voices = {}
-        for name, x in VOICES.items():
-            get = getattr(ctypes.CDLL(f"libflite_cmu_us_{x}.so.1"), f"register_cmu_us_{x}")
-            get.restype, get.argtypes = ctypes.POINTER(Voice), [ctypes.c_char_p]
-            voices[name] = get(None)
-    except (OSError, AttributeError):                   # an image of somebody's own, made before there were voices
+        import numpy, onnxruntime as ort
+        o = ort.SessionOptions(); o.intra_op_num_threads = o.inter_op_num_threads = 1; o.log_severity_level = 4
+        model = ort.InferenceSession("/voices/model.onnx", o, providers=["CPUExecutionProvider"])
+        signs = json.load(open("/voices/tokenizer.json"))["model"]["vocab"]
+        styles = {name: numpy.fromfile(f"/voices/{x}.bin", numpy.float32).reshape(-1, 1, 256) for name, x in VOICES.items()}
+        lib = ctypes.CDLL("libespeak-ng.so.1"); lib.espeak_TextToPhonemes.restype = ctypes.c_char_p
+        if lib.espeak_Initialize(1, 0, None, 0) < 0 or lib.espeak_SetVoiceByName(b"en-us"):
+            return no_voices
+    except (OSError, ImportError):                      # an image of somebody's own, made before there were voices
         return no_voices
 
+    def sounds(text):
+        """The words as signs for sounds, each part with the mark that ends it."""
+        out = []
+        for words, mark in re.findall(r"([^.,!?;:]+)([.,!?;:]*)", text):
+            at, said = ctypes.c_char_p(words.encode("ascii")), []
+            while at.value:
+                said.append((lib.espeak_TextToPhonemes(ctypes.byref(at), 1, ord("^") << 8 | 0x82) or b"").decode("utf-8", "ignore"))
+            said = " ".join(" ".join(said).split())
+            for a, b in SOUNDS:
+                said = said.replace(a, b)
+            out.append(said + mark[:1])
+        return [signs[c] for c in " ".join(out) if c in signs][:508]
+
+    def say(text, voice, speed):
+        ids = sounds(text)
+        return model.run(None, {"input_ids": numpy.array([[0, *ids, 0]], numpy.int64), "style": styles[voice][len(ids)], "speed": numpy.full(1, speed, numpy.float32)})[0].ravel()
+    say("Hello.", "woman", 1)
+
     def speak(text, voice="woman", speed=1, rate=16000):
-        text, speed, rate = str(text), float(speed), int(rate)
-        if voice not in voices:
-            raise ValueError("the voices are " + ", ".join(voices))
+        text, voice, speed, rate = str(text), OLD.get(voice, voice), float(speed), int(rate)
+        if voice not in styles:
+            raise ValueError("the voices are " + ", ".join(styles))
         if not .5 <= speed <= 2 or not 1000 <= rate <= 48000:
             raise ValueError("speed is from 0.5 to 2, and rate from 1000 to 48000")
         for a, b in zip("\u2018\u2019\u201c\u201d\u2013\u2014\u2026", ("'", "'", '"', '"', ", ", ", ", "...")):
@@ -234,31 +243,23 @@ def load_voices(seconds):
         text = "".join(c for c in unicodedata.normalize("NFKD", text) if not unicodedata.combining(c))
         if any(c.isalpha() and not c.isascii() for c in text) or not any(c.isalnum() and c.isascii() for c in text):
             raise ValueError("speak reads English words and numbers, and there are none in this text, or other letters too")
-        # A piece at a time: the time limit can only stop a program between two of them, and one endless word takes the library very long.
+        if len(text) > 40 * seconds * speed:            # nobody speaks that fast, so it is not even begun
+            raise ValueError(f"this text takes longer than {seconds} seconds to say")
+        # A piece at a time: the time limit can only stop a program between two of them, and the voices take about 500 sounds at once.
         words = [w[i:i + 40] for w in re.sub(r"[^ -~]+", " ", text).split() for i in range(0, len(w), 40)]
         pieces, size = [[]], 0
         for w in words:
-            if pieces[-1] and (size > 300 or size > 60 and pieces[-1][-1][-1] in ".!?"):
+            if pieces[-1] and (size > 200 or size > 60 and pieces[-1][-1][-1] in ".!?"):
                 pieces.append([]); size = 0
             pieces[-1].append(w); size += len(w) + 1
-        raw, own = array.array("h"), 16000
+        own, out, long = 24000, [], 0
         for p in pieces:
-            flite.feat_set_float(voices[voice].contents.features, b"duration_stretch", 1 / speed)
-            wave = flite.flite_text_to_wave(" ".join(p).encode("ascii"), voices[voice])
-            if not wave:
-                raise ValueError("this text could not be spoken")
-            own = wave.contents.rate
-            raw.frombytes(ctypes.string_at(wave.contents.samples, 2 * wave.contents.n))
-            flite.delete_wave(wave)
-            if len(raw) > own * seconds:
+            if any(c.isalnum() for w in p for c in w):
+                out.append(say(" ".join(p), voice, speed)); long += len(out[-1])
+            if long > own * seconds:
                 raise ValueError(f"this text takes longer than {seconds} seconds to say")
-        if rate == own:
-            return [x / 32768 for x in raw]
-        out, last = [], len(raw) - 1
-        for i in range(len(raw) * rate // own):
-            at = i * own / rate; k = int(at); a = raw[k]
-            out.append((a + (raw[min(k + 1, last)] - a) * (at - k)) / 32768)
-        return out
+        raw = numpy.concatenate(out).clip(-1, 1)
+        return (raw if rate == own else numpy.interp(numpy.arange(len(raw) * rate // own) * own / rate, numpy.arange(len(raw)), raw)).tolist()
     return speak
 
 
@@ -283,16 +284,17 @@ def load_packages(names):
 def main():
     req = json.loads(sys.stdin.buffer.read())
     out = sys.stdout
-    mem = req["memory_mb"] * 1024 * 1024
-    if req.get("load"):
-        load_packages(req["load"])                    # before the limit, which then counts from here; the container's own limit on real memory holds all along
+    mem, speak = req["memory_mb"] * 1024 * 1024, no_voices
+    wants = req.get("folder") or {}; talks = wants.get("speak") and ("speak" in req["code"] or any("speak" in t for t in wants["files"].values() if isinstance(t, str)))
+    if req.get("load") or talks:
+        load_packages([*(req.get("load") or []), *["numpy"] * bool(talks)])      # before the limit, which then counts from here; the container's own limit on real memory holds all along
+        speak = load_voices(wants["seconds"]) if talks else no_voices
         mem += int(open("/proc/self/statm").read().split()[0]) * resource.getpagesize()
     resource.setrlimit(resource.RLIMIT_AS, (mem, mem))
     resource.setrlimit(resource.RLIMIT_CPU, (req["cpu_s"], req["cpu_s"] + 1))
     resource.setrlimit(resource.RLIMIT_CORE, (0, 0))
     resource.setrlimit(resource.RLIMIT_NPROC, (0, 0))
     signal.signal(signal.SIGALRM, on_alarm)
-    speak = load_voices(req["folder"]["seconds"]) if (req.get("folder") or {}).get("speak") else no_voices
     if not lock():
         sys.exit(97)
 

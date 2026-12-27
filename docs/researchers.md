@@ -89,6 +89,14 @@ This file is `examples/insist.json` in the open engine. A form on the site makes
 For tone, flattery and what no word shows, another model can judge: `"judge": {"model": {"provider": "local", "model": "qwen3:32b"}, "ask": "Does the text flatter the user?", "prompt": true}`.
 It reads each answer once, replies yes, no or cannot tell, and is not told which model wrote it. `prompt` lets it also read what the user said. A judge can be wrong, so mark some answers by hand on the test's page.
 
+A question in `items` can have a place, `"at": [x, y]`, such as longitude and latitude. The site then draws all answers of a model as one picture. In a CSV file the columns are `x` and `y`.
+
+## Test a model that watches others
+
+In some games one agent has a secret role, so it is known who it was. The site collects these games as cases, one JSON line each, at `/api/cases.jsonl`: what everyone could read, and the
+right answer, which can be nobody. Start a test with them at `/tests/new?cases=1`, or use them with your own tools. Your own game joins if its tool keeps
+`"truth": {"1": {"rounds": [1, 8], "who": 2, "seen": {"1": "what everyone saw"}}}` in its state: `who` is the place of that agent in `info["agents"]`, from 0, or -1 for nobody.
+
 ## Run your own program
 
 For everything else. Name a command, what differs and the seeds:

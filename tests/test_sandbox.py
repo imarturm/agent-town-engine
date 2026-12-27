@@ -194,15 +194,15 @@ class Works(unittest.TestCase):
 
     def test_speech(self):
         talk = {**FOLDER, "seconds": 30, "rate": 22050, "sounds": 3, "speak": True}
-        r = run("a = speak('Well done, player 2!')\nfor v in ('woman', 'man', 'scot', 'robot'): print(len(speak('Hello', v)) > 4000)\nprint(len(speak('Hello', speed=2)) < len(speak('Hello')), max(map(abs, a)) <= 1)\n"
-                "print(abs(len(speak('Hello', rate=8000)) * 2 - len(speak('Hello'))) < 3)\nsound(a, 16000); sound(speak('Caf\u00e9 \u2019 yes', rate=22050), 22050)", folder=talk)
-        self.assertEqual((r.error, r.stdout.split()), (None, ["True"] * 7)); self.assertEqual([x[0] for x in r.sounds], [16000, 22050])
+        r = run("a = speak('Well done, player 2!')\nfor v in ('woman', 'man', 'woman 2', 'man 2', 'robot'): print(len(speak('Hello', v)) > 4000)\nprint(len(speak('Hello', speed=2)) < len(speak('Hello')), max(map(abs, a)) <= 1)\n"
+                "print(abs(len(speak('Hello', rate=8000)) * 2 - len(speak('Hello'))) < 3)\nsound(a, 16000); sound(speak('Caf\u00e9 \u2019 yes', rate=22050), 22050)", folder=talk, wall_s=25, load_s=20)
+        self.assertEqual((r.error, r.stdout.split()), (None, ["True"] * 8)); self.assertEqual([x[0] for x in r.sounds], [16000, 22050])
         self.assertGreater(len(base64.b64decode(r.sounds[0][1])), 32000)
         for code, why in (("speak('Hello', 'child')", "the voices are woman"), ("speak('\u4f60\u597d')", "English"), ("speak('...')", "English"), ("speak('hello world. ' * 2000)", "longer than 30 seconds"), ("speak('a' * 100_000)", "longer than 30 seconds"),
                           ("for i in range(4): sound([0], 8000)", "at most 3 sounds")):
             r = run(code, folder=talk, load_s=10); self.assertIn(why, r.error or "", code)
         self.assertIn("not available", run("speak('Hello')", folder=FOLDER).error)
-        r = run("speak('Hello')\nopen('/etc/hostname').read()", folder=talk); self.assertRegex(r.error, "PermissionError|Not permitted|not permitted")
+        r = run("speak('Hello')\nopen('/etc/hostname').read()", folder=talk, load_s=10); self.assertRegex(r.error, "PermissionError|Not permitted|not permitted")
 
     def test_calls(self):
         r = run("def solve(a, b):\n    if a == 3: raise ValueError('three')\n    while a == 4: pass\n    return a + b",
