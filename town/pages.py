@@ -45,7 +45,19 @@ MODULE = re.compile(r"""\btype\s{0,8}=\s{0,8}["']?module\b""", re.I)
 IMPORT = re.compile(r"""\b(from\s{0,8}|import\s{0,8}\(?\s{0,8})(["'])([^"'\n]{1,200})\2""")
 URL = re.compile(r"""\burl\(\s{0,8}(?:"([^"\n]{1,300})"|'([^'\n]{1,300})'|(\[?picture \d{1,9}\]?|[^\s"'()]{1,300}))\s{0,8}\)""", re.I)
 TEXT = re.compile(r"""\bfiles\[\s{0,8}(["'`])([^"'`\n]{1,60})\1\s{0,8}\]""")
+THREE = re.compile(r"(?:https?://[\w.-]{1,80}/(?:npm/|ajax/libs/)?three(?:@[\w.^~-]{1,20})?|three)(?:/build/three\.module(?:\.min)?\.js|/(?:examples/jsm|addons)/([\w./-]{1,120}\.js)|/)?")
+PLAIN = re.compile(r"https?://[\w.-]{1,80}/(?:[\w@.^~-]{1,60}/){0,6}(phaser|d3)(?:\.v\d+)?(?:\.min)?\.js", re.I)
 CLOSED, HEAD, HTML, DOCTYPE = (re.compile(x, re.I) for x in (r"</script", r"<head\b", r"<html\b", r"<!doctype"))
+
+
+@functools.lru_cache(64)
+def at_home(address):
+    """The name under which a library stands here, for the address of the same one on the internet, which a sealed page cannot reach. Otherwise the address as it was."""
+    m = THREE.fullmatch(address)
+    if m:
+        return "three/addons/" + m[1] if m[1] else "three"
+    m = PLAIN.fullmatch(address)
+    return m[1].lower() + ".js" if m else address
 
 
 @functools.lru_cache(64)
@@ -92,6 +104,7 @@ def bundle(html, files, picture=lambda n: None, sound=lambda n: None, most=MOST,
 
     def named(name):
         """The address of what a page calls `name`, or None. Each use counts, since each is written out."""
+        name = at_home(name.strip())
         name = found(name.strip().removeprefix("./"))
         if name not in made:
             m = re.fullmatch(r"\[?(picture|sound) (\d{1,9})\]?", name.replace("%20", " "))
@@ -109,6 +122,7 @@ def bundle(html, files, picture=lambda n: None, sound=lambda n: None, most=MOST,
 
     def module(spec, base=""):
         """The name a module has on this page, or None if there is no such module. Its own imports are looked at later, in `todo`."""
+        spec = at_home(spec)
         where = posixpath.normpath(posixpath.join(posixpath.dirname(base), spec)) if spec.startswith(".") else spec
         if not (where in MODULES or where == "three/three.core.js" or where.startswith("three/addons/") and where[13:] in addons()):
             where = found(where)

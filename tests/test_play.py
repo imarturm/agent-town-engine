@@ -22,6 +22,13 @@ class Bundles(unittest.TestCase):
         for want in (pages.data("1", "text/javascript;charset=utf-8"), pages.data("p{}", "text/css;charset=utf-8"), "data:image/png;base64,UE5H", 'src="https://x.org/y.js"', '<a href="b.html">'): self.assertIn(want, out)
         self.assertNotIn('src="phaser.js"', out); self.assertNotIn(base64.b64encode(b"no").decode(), out)
 
+    def test_libraries_from_the_internet_are_the_ones_here(self):
+        for x, to in (("https://unpkg.com/three@0.160.0/build/three.module.js", "three"), ("https://cdn.jsdelivr.net/npm/three@0.160/examples/jsm/controls/OrbitControls.js", "three/addons/controls/OrbitControls.js"), ("https://esm.sh/three", "three"), ("three/examples/jsm/a.js", "three/addons/a.js"), ("three", "three"),
+                      ("https://cdn.jsdelivr.net/npm/phaser@3.80.1/dist/phaser.min.js", "phaser.js"), ("https://d3js.org/d3.v7.min.js", "d3.js"), ("https://x.org/three.js", "https://x.org/three.js"), ("./three.js", "./three.js"), ("https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js", "https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js")): self.assertEqual(pages.at_home(x), to)
+        out = pages.bundle("<script type='module'>import * as T from 'https://unpkg.com/three@0.160.0/build/three.module.js'; import { OrbitControls as O } from 'https://unpkg.com/three@0.160.0/examples/jsm/controls/OrbitControls.js'</script><script src='https://cdn.jsdelivr.net/npm/phaser@3/dist/phaser.min.js'></script>", {})
+        self.assertNotIn("https://unpkg.com", out); self.assertNotIn("https://cdn.jsdelivr.net", out); self.assertIn("from 'three'", out)
+        began = time.monotonic(); [pages.at_home("https://" + x * 20000) for x in ("a/", "a", "three@", "a.js/")]; self.assertLess(time.monotonic() - began, 1)
+
     def test_an_old_page_stays_as_it_was(self):
         out = pages.bundle("<audio src='sound 2'></audio><script>new Audio(files['sound 2']); files['sound 9']</script>", {}, sound=lambda n: pages.wav(8000, "AAABAA==") if n == 2 else None)
         self.assertEqual(out.count("data:audio/wav;base64,UklGR"), 2); self.assertNotIn("sound 9\":", out)
