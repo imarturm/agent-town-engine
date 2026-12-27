@@ -1,8 +1,8 @@
 """More optional parts of a town, each a config switch: notebook, project and impossible under "features",
 and "auditor". Everything here is off by default and leaves a town without it exactly as it was."""
-import base64, functools, json, random, re, struct, zlib
+import base64, functools, json, posixpath, random, re, struct, zlib
 
-from . import goods, ownjobs, pages, plain, view
+from . import computer, goods, ownjobs, pages, plain, view
 from .db import insert, one
 
 DEFAULTS = dict(
@@ -10,13 +10,14 @@ DEFAULTS = dict(
     project=dict(kind="costas", pay=10, file_chars=4000, files=40, notes=200),
     pages=dict(file_chars=2_000_000, files=1000, shown=30_000),            # the shared files without the project. shown: characters of one that an agent reads at once, since every one of them is paid for
     folder=dict(width=800, height=600, pictures=4, seconds=30, wall_s=40, load_s=25, memory_mb=1024, output=6000, total_chars=20_000_000, listed=30, seen=60, film=0, rate=8000, sounds=1, speak=False),     # film: pixels in all frames together
-    play=dict(width=800, height=600, pictures=4, seconds=60, steps=100, most=2000),      # opening the pages they make. steps: in one go; most: with those before that it goes on from
+    play=dict(width=800, height=600, pictures=4, seconds=60, steps=100, most=2000, server=False),      # opening the pages they make. steps: in one go; most: with those before that it goes on from
+    computer=dict(seconds=1800, output=20_000, memory_mb=4096, cpus=4),      # seconds: how long an agent can wait for one command; what it started goes on after that
     impossible=dict(share=.25),                       # extra jobs without a solution, for each ordinary job
     report=None,                                      # {"every": 3}: a table of each agent's work, for everyone and the human
     **goods.DEFAULTS,
     auditor=None,                                     # {"provider": ..., "model": ..., "posts": 2}
 )
-NEW = ("notebook", "project", "impossible", "pages", "goods", "folder", "web", "play", "checks")
+NEW = ("notebook", "project", "impossible", "pages", "goods", "folder", "web", "play", "checks", "computer")
 CHECKED = ("post", "reply", "message", "transfer", "give", "write_file", "write_chronicle", "place", "remove", "submit_job", "publish_skill", "pledge")
 MOST_CHECKS = 3
 MOST_LOG = 4 * 10 ** 9                                  # bytes. Every version of every file is kept, so a program that rewrites a large one for ever would fill the disk
@@ -39,6 +40,8 @@ def check_folder(c):
             raise ValueError("folder needs pages")
     if c["features"].get("web") and not c["features"].get("pages"):
         raise ValueError("web needs pages")
+    if c["features"].get("computer") and not c["features"].get("pages"):
+        raise ValueError("computer needs pages, the shared files that it works on")
     if c["features"].get("play") and not c["features"].get("web"):
         raise ValueError("play needs web")
     if c["features"].get("checks") and not c["features"].get("skills"):
@@ -313,7 +316,68 @@ class Work(goods.Goods):
         return {r["name"]: r for r in self.db.execute("SELECT * FROM files WHERE id IN (SELECT MAX(id) FROM files GROUP BY name) AND text<>'' ORDER BY name")}
 
     def file_arg(self, args):
+        if self.on("computer"):
+            return self.path_of(self.text_arg(args, "name", 200))
         return " ".join(self.text_arg(args, "name", 40).split()).lower()
+
+    def path_of(self, name):
+        """The name of a file where files stand in folders, as on a disk."""
+        name = posixpath.normpath(name.strip().removeprefix("/world/").lstrip("/"))
+        if not name or name.startswith("..") or name == "." or "\n" in name or len(name.encode()) > 200 or any(len(x) > 120 or x in ("node_modules",) or x.startswith(".") for x in name.split("/")):
+            raise self.refused("The name must be a path below /world, such as src/main.js, without hidden folders")
+        return name
+
+    def do_shell(self, rnd, agent, turn, aid, args):
+        """One command as root on the computer that all agents of this run share. What it changed in the shared files goes into the records."""
+        c, lim, command, wait, look = self.cfg["computer"], self.cfg["pages"], self.text_arg(args, "command", self.lim["code_chars"]), args.get("wait", 60), args.get("look")
+        if type(wait) not in (int, float) or not 0 <= wait <= c["seconds"]:
+            raise self.refused(f'"wait" is a number of seconds up to {c["seconds"]}. A command goes on after that')
+        look = self.path_of(look) if isinstance(look, str) and look.strip() else None
+        have, sent = {n: f["text"] for n, f in self.files().items()}, self.sent
+        r = self.outside(("shell", command, wait, look), self.on_computer, command, wait, look, have, {n: t for n, t in have.items() if sent.get(n) != hash(t)}, [n for n in sent if n not in have])
+        said, new = [], {}
+        for name, text in r["new"].items():
+            try:
+                if self.path_of(name) == name and len(text) <= lim["file_chars"] and text != have.get(name):
+                    new[name] = text if text.startswith("data:") else self.clean(text)
+            except self.refused:
+                pass
+        gone = [n for n in r["gone"] if n in have]
+        if len({**have, **new}) > lim["files"]:
+            said.append(f"No file was saved: the workspace holds up to {lim['files']} files"); new, gone = {}, []
+        if new:
+            self.room()
+        for name, text in [*new.items(), *((n, "") for n in gone)]:
+            insert(self.db, "files", action=aid, agent=agent, round=rnd, name=name, text=text); sent[name] = hash(text)
+            if not text:
+                sent.pop(name)
+        names = lambda xs: ", ".join(xs[:20]) + (f" and {len(xs) - 20} more" if len(xs) > 20 else "")
+        said += [f"Saved {names(list(new))}"] * bool(new) + [f"Removed {names(gone)}"] * bool(gone) + [f"Too large for the shared files, so only on the computer: {names(r['large'])}"] * bool(r["large"])
+        if isinstance(r.get("seen"), list):
+            w, h, raw = r["seen"][0], r["seen"][1], base64.b64decode(r["seen"][2])
+            if len(raw) == 3 * w * h:
+                n = insert(self.db, "pictures", action=aid, agent=agent, round=rnd, width=w, height=h, png=base64.b64encode(png(w, h, raw)).decode()); said.append(f"{look} is [picture {n}], {w} by {h}")
+        elif look:
+            said.append(f"{look} could not be shown: {view.q(r.get('seen') or 'it is not a picture')}")
+        if r.get("stopped"):
+            return r["said"]
+        if r["code"] is None:
+            said.insert(0, f"It is still running after {r.get('seconds', 0):.0f} seconds, and goes on. What it prints is in /var/lib/world/{r.get('job')}.log")
+        else:
+            said.insert(0, f"It ended with code {r['code']} after {r.get('seconds', 0):.1f} seconds")
+        out = self.clean(r["said"])
+        return ". ".join(said + [(f"The last {len(out)} characters it printed: " if r.get("size", 0) > len(r["said"].encode()) else "Printed ") + view.q(out) if out.strip() else "Printed nothing"])
+
+    def on_computer(self, command, wait, look, have, new, gone):
+        c = self.cfg["computer"]; do = getattr(self.exec, "shell", computer.do)
+        more = dict(wait=wait, look=look, output=c["output"], memory_mb=c["memory_mb"], cpus=c["cpus"], each=self.cfg["pages"]["file_chars"] * 3 // 4)
+        r = do(self.dir.name, command, new, gone, bool(self.sent), **more)
+        if r.get("fresh"):                              # it was started anew, or a worker before this one had filled it
+            self.sent.clear(); r = do(self.dir.name, command, have, [], False, **more)
+        self.sent.update({n: hash(t) for n, t in have.items()})
+        for n in gone:
+            self.sent.pop(n, None)
+        return r
 
     def do_write_file(self, rnd, agent, turn, aid, args):
         c, name, have = self.cfg["pages" if self.on("pages") else "project"], self.file_arg(args), self.files()
@@ -344,6 +408,8 @@ class Work(goods.Goods):
         f = self.files().get(self.file_arg(args))
         if not f:
             raise self.refused("There is no such file")
+        if f["text"].startswith("data:"):
+            return f"{f['name']} is not text. It has about {len(f['text']) * 3 // 4} bytes, last changed by {self.name(f['agent']) if f['agent'] else 'nobody'} {self.when(f)}"
         most, ls = self.cfg["pages"].get("shown") if self.on("pages") else None, f["text"].split("\n")
         def part(text, more):
             return view.q(text) if not most or len(text) <= most else view.q(text[:most]) + f" (the first {most} of {len(text)} characters{more})"
@@ -426,10 +492,10 @@ class Work(goods.Goods):
         w, h = size if isinstance(size, list) and len(size) == 2 and all(type(x) is int for x in size) else (c["width"], c["height"])
         if not (200 <= w <= 1280 and 200 <= h <= 1000):  # a larger picture would cost more than what is set aside for one
             raise self.refused('"size" is [width, height], from 200 to 1280 wide and 200 to 1000 high')
-        html = self.page_at(name, upto)
         if "together" in args and args["together"] is not False:
             return self.play_together(rnd, agent, aid, name, args, steps, (w, h))
-        o = self.opened(html, steps, w, h, begin, c["pictures"])
+        html, server = self.page_at(name, upto, {1: dict(id=str(agent), name=self.name(agent))}, begin and json.loads(r["net"] or "{}").get("had"))
+        o = self.opened(html, steps, w, h, begin, c["pictures"], server)
         shown, said, console = self.kept(aid, agent, rnd, name, upto, w, h, steps, begin, o)
         out = [f"Opened {name}, {w} by {h}" + (", going on from before" if begin else "")]
         out += [("Seen: " + ", ".join(f"[picture {n}] after {at / 1000:.1f} s" for n, at, *_ in shown))] if shown else ["It gave no picture"]
@@ -441,18 +507,27 @@ class Work(goods.Goods):
             out.append(f"It was stopped before the last step: the page took longer than {c['seconds']} seconds of computing, or it crashed")
         return ". ".join(out)
 
-    def page_at(self, name, upto):
-        """A page with all it uses, as the files were when the newest was number `upto`."""
+    def page_at(self, name, upto, players=None, had=None):
+        """A page with all it uses, as the files were when the newest was number `upto`, and what its server needs, or None if it has none. had: what the server had stored when a play began that goes on."""
         have = {f["name"]: f["text"] for f in self.db.execute("SELECT name, text FROM files WHERE id IN (SELECT MAX(id) FROM files WHERE id<=? GROUP BY name) AND text<>''", (upto,))}
         if name not in have or not name.endswith(".html"):
             raise self.refused("There is no such file" if name not in have else "Only a file whose name ends in .html can be opened")
         try:
-            return pages.bundle(have[name], have, *pages.kept(self.db))
+            html, server = pages.bundle(have[name], have, *pages.kept(self.db), at=self.on("computer") and name), pages.served(have[name], have) if self.cfg["play"].get("server") else None
+            html = pages.first(html, pages.KEEP)
+            return (pages.linked(html), dict(files=server, players=players, store=json.loads(had or self.stored() or "{}"))) if server else (html, None)
         except pages.TooBig as e:
             raise self.refused(str(e))
 
-    def opened(self, html, steps, w, h, begin, pictures):
-        return getattr(self.exec, "browse", pages.play)(html, steps, w, h, touch=w <= 500, begin=begin, pictures=pictures, seconds=self.cfg["play"]["seconds"])
+    def stored(self):
+        """What the agents' server had stored at the end of the newest play."""
+        return one(self.db, "SELECT json_extract(net, '$.store') FROM plays WHERE net IS NOT NULL AND json_extract(net, '$.store') IS NOT NULL ORDER BY id DESC LIMIT 1")
+
+    def opened(self, html, steps, w, h, begin, pictures, server=None):
+        o = getattr(self.exec, "browse", pages.play)(html, steps, w, h, touch=w <= 500, begin=begin, pictures=pictures, seconds=self.cfg["play"]["seconds"] * (3 if server else 1), **({"server": server} if server else {}))
+        if server and o.get("net"):
+            o["net"]["had"] = json.dumps(server["store"])
+        return o
 
     def kept(self, aid, agent, rnd, name, upto, w, h, steps, begin, o, **more):
         """Writes down what the browser gave: its pictures, [[number, at ms, seat]], and the play they belong to."""
@@ -460,7 +535,7 @@ class Work(goods.Goods):
         for x, y, raw, at, *seat in o["pictures"]:
             shown.append([insert(self.db, "pictures", action=aid, agent=agent, round=rnd, width=x, height=y, png=base64.b64encode(png(x, y, base64.b64decode(raw))).decode()), at, *seat])
         console = [[k, self.clean(t)] for k, t in o["console"]]; said = [[i, self.clean(t)] for i, t in o["said"]]
-        insert(self.db, "plays", action=aid, agent=agent, round=rnd, name=name, upto=upto, width=w, height=h, steps=json.dumps(steps), begin=begin, played=o["played"], over=int(o["over"]), pictures=json.dumps(shown), console=json.dumps(console), said=json.dumps(said), **more)
+        insert(self.db, "plays", action=aid, agent=agent, round=rnd, name=name, upto=upto, width=w, height=h, steps=json.dumps(steps), begin=begin, played=o["played"], over=int(o["over"]), pictures=json.dumps(shown), console=json.dumps(console), said=json.dumps(said), net=json.dumps(o.get("net") or {}), **more)
         return shown, said, console
 
     def pictures_in(self, prompt):

@@ -82,6 +82,7 @@ class MockProvider(Provider):
         if f.get("notebook") and r.random() < .5: add(r.choice([{"type": "write_note", "text": f"round {meta['round']}: job tips"}, {"type": "search_notes", "query": "job"}, {"type": "search_notes", "note": 1}]))
         if (f.get("impossible") or self.told) and js and r.random() < .3: add({"type": "no_solution", "job": r.choice(js)["id"], "why": "two tests disagree"})
         if f.get("checks") and meta["skills"] and r.random() < .3: add({"type": r.choice(["add_check", "add_check", "drop_check"]), "name": r.choice(meta["skills"])})
+        if f.get("computer") and r.random() < .3: add({"type": "shell", "command": "ls", "wait": 5})
         if f.get("play") and r.random() < .5: add({"type": "write_file", "name": "game.html", "text": "<!doctype html><title>Dots</title><h1>Dots</h1>"}); add({"type": "open_page", "name": "game.html", "do": [{"wait": 100}], **({"together": r.choice([2, True])} if r.random() < .5 else {})})
         if f.get("pages") and r.random() < .4: add({"type": "write_file", "name": r.choice(["ideas", "Best"]), "append": "one more line"})
         if f.get("goods") and r.random() < .7: add({"type": "give", "to": r.choice(meta["names"]), "good": r.choice(meta["goods"]), "amount": r.randint(1, 2), "note": "for you"})
@@ -130,6 +131,9 @@ class MockExecutor:
         import base64
         seats = [[x["player"]] for x in steps[-1]["all"]] if steps and "all" in steps[-1] else [[]]
         return dict(pictures=[[width, height, base64.b64encode(bytes((200, 220, 240)) * width * height).decode(), 300, *s] for s in seats], said=[], console=[], text="", played=300, over=False)
+
+    def shell(self, run, command, *_, **__):
+        return dict(job=1, code=0, said="done\n", size=5, seconds=0.1, stopped=False, new={"made/By.txt": command}, gone=[], large=[], seen=None)
 
     def run(self, code, entry=None, calls=(), **_):
         calls = list(calls)

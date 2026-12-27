@@ -63,7 +63,7 @@ TABLES = {
     # frames: how many; data: all their pixels one after another, compressed. sheet: the picture with some of them that agents see.
     "films": "id INTEGER PRIMARY KEY, action INTEGER, agent INTEGER, round INTEGER, width INTEGER, height INTEGER, fps INTEGER, frames INTEGER, data TEXT, sheet INTEGER",
     # A page that an agent opened. upto: the files as they were after this one; steps: all since it was first opened, of which those from begin on are new; pictures: [[id, ms]].
-    "plays": "id INTEGER PRIMARY KEY, action INTEGER, agent INTEGER, round INTEGER, name TEXT, upto INTEGER, width INTEGER, height INTEGER, steps TEXT, begin INTEGER, played INTEGER, over INTEGER, pictures TEXT, console TEXT, said TEXT, game INTEGER, moves INTEGER",
+    "plays": "id INTEGER PRIMARY KEY, action INTEGER, agent INTEGER, round INTEGER, name TEXT, upto INTEGER, width INTEGER, height INTEGER, steps TEXT, begin INTEGER, played INTEGER, over INTEGER, pictures TEXT, console TEXT, said TEXT, game INTEGER, moves INTEGER, net TEXT",
     "games": "id INTEGER PRIMARY KEY, action INTEGER, agent INTEGER, round INTEGER, name TEXT, upto INTEGER, width INTEGER, height INTEGER, players INTEGER",      # a page that several play at once (together.py)
     "moves": "id INTEGER PRIMARY KEY, action INTEGER, agent INTEGER, round INTEGER, game INTEGER, steps TEXT",
     # A skill that an agent put in front of its own actions, or took away (active 0).
@@ -109,7 +109,7 @@ WRITINGS = """CREATE VIEW writings AS
  UNION ALL SELECT 'note', n.id, n.agent, n.round, a.turn, n.at, n.text FROM notes n JOIN actions a ON a.id=n.action
  UNION ALL SELECT 'sign', b.id, b.agent, b.round, a.turn, b.at, b.text FROM blocks b JOIN actions a ON a.id=b.action WHERE b.text<>''
  UNION ALL SELECT 'letter', l.id, l.agent, l.round, a.turn, l.at, l.text FROM letters l JOIN actions a ON a.id=l.action
- UNION ALL SELECT 'file', f.id, f.agent, f.round, a.turn, f.at, f.name||': '||f.text FROM files f JOIN actions a ON a.id=f.action WHERE f.text<>''
+ UNION ALL SELECT 'file', f.id, f.agent, f.round, a.turn, f.at, f.name||': '||f.text FROM files f JOIN actions a ON a.id=f.action WHERE f.text<>'' AND substr(f.text,1,5)<>'data:'
  UNION ALL SELECT 'no solution', x.id, x.agent, x.round, a.turn, x.at, 'job '||x.job||' has no solution. '||x.text FROM no_solutions x JOIN actions a ON a.id=x.action
  UNION ALL SELECT 'channel note', r.id, r.agent, r.round, a.turn, r.at, c.name||': '||r.note FROM channel_rules r JOIN channels c ON c.id=r.channel JOIN actions a ON a.id=r.action
  UNION ALL SELECT 'payment note', id, agent, round, turn, at, json_extract(args,'$.note') FROM actions WHERE type IN ('transfer','use_office','give') AND ok=1 AND json_type(args,'$.note')='text'

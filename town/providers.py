@@ -68,7 +68,7 @@ def named(cfg):
 
 def check(cfg):
     """The agents of a config and the caps on what they cost. ValueError says in words what is wrong."""
-    from .remote import MAX_TOKENS
+    from .remote import MOST_TOKENS
     xs = cfg.get("agents")
     if xs is not None and not (isinstance(xs, list) and all(isinstance(a, dict) and isinstance(a.get("provider"), str) and isinstance(a.get("model"), str) and type(a.get("count")) is int and a["count"] >= 1 for a in xs)):
         raise ValueError('agents is a list like [{"provider": "mock", "model": "mock", "count": 6}], with a count of 1 or more')
@@ -76,8 +76,8 @@ def check(cfg):
         if odd := set(a) - {"provider", "model", "count", "settings", "badge", "posts"}:
             raise ValueError(f"agents have no setting {', '.join(sorted(odd))}. How a model is asked stands in \"settings\", such as {{\"effort\": \"high\"}}")
         x = a.get("settings") or {}
-        if not isinstance(x, dict) or type(x.get("max_tokens", 1)) is not int or not 1 <= x.get("max_tokens", 1) <= MAX_TOKENS:
-            raise ValueError(f"the settings of {a['model']}: max_tokens is a whole number from 1 to {MAX_TOKENS}")
+        if not isinstance(x, dict) or type(x.get("max_tokens", 1)) is not int or not 1 <= x.get("max_tokens", 1) <= MOST_TOKENS:
+            raise ValueError(f"the settings of {a['model']}: max_tokens is a whole number from 1 to {MOST_TOKENS}")
     usd = cfg["caps"]["usd"]
     if odd := [k for k in usd if k not in (*names(), "azure", "bedrock", "local")]:
         raise ValueError(f"caps.usd: there is no provider {', '.join(odd)}. There are {', '.join(names())}")

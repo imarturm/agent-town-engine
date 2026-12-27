@@ -32,7 +32,7 @@ class Local(remote.ChatAPI):
     def ask(self, model, settings, system, prompt, key, on):
         body = {"model": model, **{k: v for k, v in settings.items() if k in self.ASK}, **({"reasoning_effort": settings["effort"]} if settings.get("effort") else {}), **{k: v for k, v in (settings.get("extra") or {}).items() if k not in self.OURS},
                 "messages": [*([{"role": "system", "content": system}] if system else []), *({"role": b["role"], "content": b["content"]} for b in settings.get("before") or ()), {"role": "user", "content": prompt}]}
-        most = min(settings.get("max_tokens", remote.MAX_TOKENS), remote.MAX_TOKENS)
+        most = min(settings.get("max_tokens", remote.MAX_TOKENS), remote.MOST_TOKENS)
         for again in (False, True):
             try:                                        # a small model has no room for a long answer: then the server says how much is left
                 r = self._send("POST", self.path, body if model in self.full else {**body, "max_tokens": most}, 0, remote.Secret(key)); break
@@ -265,6 +265,7 @@ def command():
     box = sub.add_parser("build-sandbox", help="build the sealed box that agents' programs run in (needs Docker)")
     box.add_argument("--lean", action="store_true", help="also the one that checks proofs, about 3.5 GB")
     box.add_argument("--browser", action="store_true", help="also the one in which agents open and play the pages they make, about 1.4 GB")
+    box.add_argument("--computer", action="store_true", help="also the computer that agents of a run can have for themselves, with compilers, Blender and ffmpeg, several GB")
     p = sub.add_parser("run", help="start an agent run from a settings file, or go on with one")
     p.add_argument("name"); p.add_argument("--config"); p.add_argument("--rounds", type=rounds)
     hub.choice(p); p.add_argument("--wait", action="store_true", help="when a limit is reached, wait and go on by itself")
@@ -297,6 +298,9 @@ def command():
         if a.browser:
             from . import pages
             print(pages.build())
+        if a.computer:
+            from . import computer
+            print(computer.build())
         return
     if a.cmd == "stream":
         if a.to != "show":

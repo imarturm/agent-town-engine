@@ -6,9 +6,11 @@ import httpx2
 from . import models
 from .providers import Down, LimitReached, Provider, Response, Unavailable
 
-MAX_TOKENS = 16_000      # reasoning and answer together
+MAX_TOKENS = 16_000      # reasoning and answer together, unless a run or an agent has another number
+MOST_TOKENS = 128_000    # the most a run can set; what a model itself can do is in models.most
 EFFORT = "medium"        # the same for every model, or the nearest level it has; a config may override it
-SECONDS = 600
+SECONDS = 600            # for an answer of the usual length; a longer one gets longer
+STREAMED = 32_000        # from this length on an answer is sent as it is written, so that no connection stays silent for many minutes
 MAX_BYTES = 8_000_000
 USUAL_PROMPT = "x" * 120_000       # assumed when a caller asks for a worst case without the prompt
 # Refused content, reported as an error: the agent loses the turn, the town goes on.
@@ -62,9 +64,9 @@ class KeyedAPI(Provider):
     def auth(self, key):
         return {"authorization": f"Bearer {key}"}
 
-    def worst_case_usd(self, model=None, prompt="", hour=False):
+    def worst_case_usd(self, model=None, prompt="", hour=False, most=MAX_TOKENS):
         """Pass the system text and the prompt joined. With no model: the dearest in the catalog."""
-        return max(models.worst_case(self.id, m, prompt or USUAL_PROMPT, MAX_TOKENS, hour and self.hour) for m in ([model] if model else models.CATALOG[self.id]["models"]))
+        return max(models.worst_case(self.id, m, prompt or USUAL_PROMPT, min(most, models.most(self.id, m)), hour and self.hour) for m in ([model] if model else models.CATALOG[self.id]["models"]))
 
     def verify(self, key=None):
         """The catalog models this key can use. Listing models is free."""
@@ -77,7 +79,7 @@ class KeyedAPI(Provider):
     def complete(self, model, settings, system, prompt, meta=None):
         if model not in models.CATALOG[self.id]["models"]:
             raise fail(LimitReached, f"{model} is not in the {self.label} catalog")
-        most = min(settings.get("max_tokens", MAX_TOKENS), MAX_TOKENS)
+        most = min(settings.get("max_tokens", MAX_TOKENS), models.most(self.id, model))
         effort = models.effort(self.id, model, settings.get("effort", EFFORT))
         seen = (meta or {}).get("pictures") if self.sees(model) else None
         before, hour = settings.get("before") or [], self.hour and bool(settings.get("hour"))
@@ -107,7 +109,9 @@ class KeyedAPI(Provider):
             self.keep(body, prompt, model)
         if hour:
             self.longer(body)
-        reply = self._send("POST", self.where(model), body, risk, self._key)
+        if most > STREAMED:
+            self.flow(body)
+        reply = self._send("POST", self.where(model), body, risk, self._key, max(SECONDS, most / 25))
         if "refused" in reply:
             return Response("", "", "none", "", {"stop_reason": f"refusal: {reply['refused']}", "effort": effort}, risk, json.dumps(reply))
         try:
@@ -128,6 +132,12 @@ class KeyedAPI(Provider):
 
     def where(self, model):
         return self.path
+
+    def flow(self, body):
+        """Ask for the answer piece by piece, where this provider does that. collect() makes one reply of the pieces."""
+
+    def collect(self, events):
+        raise NotImplementedError
 
     def earlier(self, body, before):
         """Put what was said before in front of the last message: [{role, content, raw}]. raw is the reply as this provider sent it, for those that want it back whole."""
@@ -153,15 +163,15 @@ class KeyedAPI(Provider):
     def judge(self, status, err, reply=None):
         """(kind of exception, words) or {"refused": ...} for an error that means something else at this provider."""
 
-    def _send(self, method, path, body, risk, secret):
+    def _send(self, method, path, body, risk, secret, seconds=SECONDS):
         """Errors are raised outside the except block: the HTTP library's own exceptions hold the request, key
         included, and Python would attach them to ours."""
         if not re.fullmatch(rf"[\w.~+/=-]{{{self.shortest},{self.longest}}}", secret.value, re.ASCII):
             raise fail(KeyRejected, f"no usable {self.label} key" + ("" if secret.value else f"; set {self.env}"))
-        data, status, broke, end = bytearray(), 0, None, time.monotonic() + SECONDS
+        data, status, broke, end = bytearray(), 0, None, time.monotonic() + seconds
         try:
             with self._http.stream(method, self._base + path, content=json.dumps(body).encode() if body else None,
-                                   headers={"content-type": "application/json", "accept-encoding": "identity", **self.auth(secret.value)}) as r:
+                                   headers={"content-type": "application/json", "accept-encoding": "identity", **self.auth(secret.value)}, timeout=httpx2.Timeout(seconds, connect=20)) as r:
                 status = r.status_code
                 for chunk in r.iter_raw():
                     data += chunk
@@ -176,10 +186,10 @@ class KeyedAPI(Provider):
         if broke:
             raise fail(Down, f"{self.label}: {broke}", risk)
         try:
-            reply = json.loads(data); reply = scrub(reply, secret.value) if len(secret.value) >= 8 else reply      # shorter ones are placeholders such as EMPTY
+            reply = self.collect(events(data)) if status == 200 and body and body.get("stream") else json.loads(data); reply = scrub(reply, secret.value) if len(secret.value) >= 8 else reply      # shorter ones are placeholders such as EMPTY
             if isinstance(reply, list) and len(reply) == 1:      # Gemini wraps some errors in a list
                 reply = reply[0]
-        except (ValueError, RecursionError):
+        except (ValueError, RecursionError, KeyError, IndexError, TypeError, AttributeError):
             reply = None
         if status == 200 and isinstance(reply, dict) and not (reply.get("error") and len(reply) == 1):
             return reply
@@ -203,6 +213,16 @@ class KeyedAPI(Provider):
         if status in (408, 504):
             raise fail(Down, why, risk)
         raise fail(Down if status >= 500 or codes & OVERLOADED else LimitReached, why)
+
+
+def events(data):
+    """What a stream of server-sent events says, in order. A line that begins with a colon only keeps the connection open."""
+    out = []
+    for part in re.split(rb"\r?\n\r?\n", bytes(data)):
+        text = b"\n".join(line[5:].strip() for line in part.splitlines() if line.startswith(b"data:"))
+        if text and text != b"[DONE]":
+            out.append(json.loads(text))
+    return out
 
 
 def scrub(x, key):
@@ -258,6 +278,28 @@ class AnthropicAPI(KeyedAPI):
                 "thinking": {**think, "display": "summarized"}, **({"output_config": {"effort": effort}} if effort else {}),
                 "messages": [{"role": "user", "content": prompt}]}
 
+    def flow(self, body):
+        body["stream"] = True
+
+    def collect(self, events):
+        r, done = {}, False
+        for e in events:
+            if e["type"] == "error":
+                return {"error": e["error"]}
+            if e["type"] == "message_start":
+                r = e["message"]; r["content"] = []
+            elif e["type"] == "content_block_start":
+                r["content"].append(e["content_block"])
+            elif e["type"] == "content_block_delta":
+                b, d = r["content"][e["index"]], e["delta"]
+                for k in ("text", "thinking", "signature"):
+                    if k in d:
+                        b[k] = (b.get(k) or "") + d[k]
+            elif e["type"] == "message_delta":
+                r.update(e["delta"]); r["usage"] = {**r.get("usage", {}), **(e.get("usage") or {})}
+            done = done or e["type"] == "message_stop"
+        return r if done else None                       # cut off on the way
+
     def sees(self, model):
         return True
 
@@ -292,6 +334,12 @@ class OpenAIAPI(KeyedAPI):
     """The Responses API."""
     id, env = "openai", "OPENAI_API_KEY"
     base, path = "https://api.openai.com/v1", "/responses"
+
+    def flow(self, body):
+        body["stream"] = True
+
+    def collect(self, events):
+        return next((e["response"] for e in reversed(events) if e.get("type") in ("response.completed", "response.incomplete", "response.failed")), None)
 
     def body(self, model, effort, most, system, prompt):
         m = models.find(self.id, model)
@@ -377,6 +425,24 @@ class ChatAPI(KeyedAPI):
         return {"model": model, self.limit: most, **self.thinking, **({"reasoning_effort": effort} if effort else {}),
                 "messages": [{"role": "system", "content": system}, {"role": "user", "content": prompt}]}
 
+    USAGE = {"stream_options": {"include_usage": True}}
+
+    def flow(self, body):
+        body.update(stream=True, **self.USAGE)
+
+    def collect(self, events):
+        r, said, why = {}, {"role": "assistant", "content": ""}, None
+        for e in events:
+            if e.get("error"):
+                return {"error": e["error"]}
+            r = {**r, **{k: v for k, v in e.items() if k != "choices" and v is not None}}
+            for c in (e.get("choices") or [])[:1]:
+                for k, v in (c.get("delta") or {}).items():
+                    if isinstance(v, str) and k != "role":
+                        said[k] = said.get(k, "") + v
+                why = c.get("finish_reason") or why; r["usage"] = c.get("usage") or r.get("usage")
+        return {**r, "choices": [{"index": 0, "message": said, "finish_reason": why}]} if why else None
+
     REASONED = ("reasoning_content",)                      # the fields of a reply that hold its reasoning, to be sent back as they came
 
     def earlier(self, body, before):
@@ -408,6 +474,7 @@ class MoonshotAPI(ChatAPI):
 
 class ZaiAPI(ChatAPI):
     id, env, base = "zai", "ZAI_API_KEY", "https://api.z.ai/api/paas/v4"
+    USAGE = {}                                             # it always says at the end what was used
 
     def keeps(self, model):
         return model != "glm-4.6"                          # the switch below came with 4.7

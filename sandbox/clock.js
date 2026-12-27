@@ -30,7 +30,7 @@
       const due = [...frames.values()]; frames.clear(); for (const f of due) call(f, now);
       await breathe(); if (pace) await pace(now); else if (n % 8 === 0) await new Promise(paint);
     }
-    await new Promise(paint); await new Promise(paint);
+    if (!pace) { await new Promise(paint); await new Promise(paint); }      // for a picture that is taken next
     return now - from;
   };
   Object.defineProperty(window, '__go', { value: go });

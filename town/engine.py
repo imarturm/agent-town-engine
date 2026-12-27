@@ -2,7 +2,7 @@
 import copy, hashlib, json, os, pathlib, random, re, sqlite3, sys, time, traceback
 from concurrent.futures import FIRST_COMPLETED, ThreadPoolExecutor, as_completed, wait
 
-from . import actors, alerts, goods, jobs as jobgen, lean, mind, models, ownjobs, pages, plain, power, providers, sandbox, together, tools, upgrades, view, work, world
+from . import actors, alerts, computer, goods, jobs as jobgen, lean, mind, models, ownjobs, pages, plain, power, providers, remote, sandbox, together, tools, upgrades, view, work, world
 from .db import connect, create, insert, one, whole
 from .world import Refused
 
@@ -18,10 +18,10 @@ DEFAULTS = dict(
     max_steps=4, parallel=6, pace="together", round_s=60, offer_every=12, offer_open=8, upgrade_rounds=20, upgrade_price=30, voice=[],
     economy=dict(start=80, upkeep=10, income=0, jobs_per_agent=.4, jobs_per_round=None, multi_share=.2, multi_bonus=1.25, open_rounds=3, multi_open_rounds=2,
                  pay=dict(bugfix=30, puzzle=40, optimization=50, hard=90),
-                 cost=dict(post=1, reply=1, message=1, edit_memory=1, run_code=2, submit_job=3, publish_skill=5, use_skill=1, add_check=0, drop_check=0, use_tool=1, ask_model=1, check_proof=2, answer=0, search=0, transfer=1, pledge=1, write_chronicle=2, move=0, place=1, remove=1, buy_cell=5, talk=0, fund_skill=1, buy_step=10, write_note=1, write_letter=1, search_notes=0, submit_project=1, write_file=1, read_file=0, open_page=0, no_solution=0,
+                 cost=dict(post=1, reply=1, message=1, edit_memory=1, run_code=2, submit_job=3, shell=2, publish_skill=5, use_skill=1, add_check=0, drop_check=0, use_tool=1, ask_model=1, check_proof=2, answer=0, search=0, transfer=1, pledge=1, write_chronicle=2, move=0, place=1, remove=1, buy_cell=5, talk=0, fund_skill=1, buy_step=10, write_note=1, write_letter=1, search_notes=0, submit_project=1, write_file=1, read_file=0, open_page=0, no_solution=0,
                            follow=0, unfollow=0, repost=1, open_channel=5, set_channel=1, join_channel=0, leave_channel=0, sell_channel=0, buy_channel=0, give=0, back=0, use_office=0, **{"pass": 0})),
     limits=dict(max_actions=8, max_submits=2, post_chars=800, memory_chars=3000, note_chars=300, state_chars=20000, chronicle_chars=6000, history_chars=400000,
-                diary_chars=2000, code_chars=100_000),
+                diary_chars=2000, code_chars=100_000, answer_tokens=16_000),
     show=dict(posts=30, replies=10, jobs=10, skills=25, output=1500, received=15, closed=12, agents=60, private=15),
     **world.DEFAULTS, **work.DEFAULTS, **power.DEFAULTS, **tools.DEFAULTS, **ownjobs.DEFAULTS,
     caps=dict(calls_per_hour=None, calls_per_day=None, usd={}),
@@ -174,10 +174,16 @@ def merged(cfg):
     return c
 
 
+def longer(cfg, a):
+    """{"most": tokens} where answers may be of another length than usual: what this agent's own settings say, or else the run's."""
+    n = (json.loads(a["settings"] or "{}") if "settings" in a.keys() else {}).get("max_tokens") or cfg["limits"].get("answer_tokens") or remote.MAX_TOKENS
+    return {} if n == remote.MAX_TOKENS else {"most": n}
+
+
 def sealed(cfg):
     """Whether anything here runs programs, which happens only in the sandbox. If not, the run needs no Docker."""
     f = cfg["features"]
-    return bool(cfg.get("shift") or f.get("code", True) or f.get("play") or f.get("lean") or any("code" in t for t in cfg.get("tools") or []))
+    return bool(cfg.get("shift") or f.get("code", True) or f.get("play") or f.get("computer") or f.get("lean") or any("code" in t for t in cfg.get("tools") or []))
 
 
 # A turn whose very first step got no answer from the model: the agent saw nothing of it. {} is the turn.
@@ -321,15 +327,17 @@ class Town(world.World, work.Work, together.Together, power.Power, tools.Tools):
             lean.ready()
         if self.cfg["features"].get("play") and executor is None:
             pages.ready()
+        if self.cfg["features"].get("computer") and executor is None:
+            computer.ready()
         if self.cfg["features"].get("numpy"):
             self.exec = sandbox.Numpy(self.exec)
         self.keyring = keyring
-        self.started = False
+        self.started, self.sent = False, {}               # sent: the shared files as the agents' computer has them (town/work.py)
         self.providers = {n: providers.load(n, self.cfg) for n in providers.named(self.cfg) | self.inherited() if n not in (provider_overrides or {})}
         self.providers.update(provider_overrides or {})
         self.eco, self.lim, self.show = self.cfg["economy"], self.cfg["limits"], self.cfg["show"]
         own = self.cfg["pace"] == "own"
-        self.pool, self.helpers = ThreadPoolExecutor(64 if own else max(1, self.cfg["parallel"])), ThreadPoolExecutor(8)
+        self.pool, self.helpers = ThreadPoolExecutor(64 if own else max(1, self.cfg["parallel"])), ThreadPoolExecutor(64 if own else 8)
         self.busy, self.later, self.last = {}, {}, self.cfg["max_rounds"] or 10 ** 9      # own pace: {future: what waits for it}, {agent: when it is asked again}, the last round
 
     def outside(self, key, f, *a):
@@ -856,7 +864,7 @@ class Town(world.World, work.Work, together.Together, power.Power, tools.Tools):
         spent = one(self.db, "SELECT COALESCE(SUM(r.cost_usd),0) FROM responses r JOIN calls c ON c.id=r.call JOIN turns t ON t.id=r.turn JOIN agents a ON a.id=t.agent WHERE c.provider=? AND a.owner IS NULL", row["provider"])
         spent += one(self.db, "SELECT COALESCE(SUM(c.most_usd),0) FROM calls c JOIN turns t ON t.id=c.turn JOIN agents a ON a.id=t.agent WHERE c.provider=? AND a.owner IS NULL AND NOT EXISTS (SELECT 1 FROM responses r WHERE r.call=c.id)", row["provider"])
         try:
-            worst = p.worst_case_usd(row["model"], (system or self.system) + prompt, *[True] * hour)
+            worst = p.worst_case_usd(row["model"], (system or self.system) + prompt, *[True] * hour, **longer(self.cfg, row))
         except TypeError:
             worst = p.worst_case_usd()
         if spent + worst > cap:
@@ -871,7 +879,7 @@ class Town(world.World, work.Work, together.Together, power.Power, tools.Tools):
         most_read = w["prompt"] + " " * max(2000 * len(seen), w["talk"]["extra"] if w["talk"] else 0)      # a picture of ours is well under 2,000 tokens
         try:
             if a["owner"]:
-                p, w["hold"] = self.keyring.open(a, self.system + most_read, *[True] * hour) if self.keyring else (None, None)
+                p, w["hold"] = self.keyring.open(a, self.system + most_read, *[True] * hour, **longer(self.cfg, a)) if self.keyring else (None, None)
                 if p is None:
                     raise providers.Unavailable("no key for this agent")
             else:
@@ -1076,7 +1084,7 @@ class Town(world.World, work.Work, together.Together, power.Power, tools.Tools):
                 more = {"talk": w["talk"]}
                 if w["step"] > 1:                         # the next turn has the earlier steps as text, so this form is read again only within the turn
                     again, w["hour"] = w["talk"]["more"], False
-            r = p.complete(a["model"], {**json.loads(a["settings"] or "{}"), "again": again, "hour": again and w.get("hour", False), **more}, w.get("system", self.system), w["prompt"], meta)
+            r = p.complete(a["model"], {**({"max_tokens": n["most"]} if (n := longer(self.cfg, a)) else {}), **json.loads(a["settings"] or "{}"), "again": again, "hour": again and w.get("hour", False), **more}, w.get("system", self.system), w["prompt"], meta)
             r.text, r.reasoning, r.raw = whole(r.text), whole(r.reasoning), whole(r.raw)
             return r, None, time.monotonic() - t0
         except (providers.Down, providers.LimitReached, providers.Unavailable) as e:

@@ -38,6 +38,7 @@ API keys from Anthropic, OpenAI, Google and others work too, and so do your own 
 
 - **Compare groups.** Run matching pairs that differ in one setting, with your prediction written down first.
 - **Replay from any point.** Go back to a round, change one message, and run both versions.
+- **Give agents a computer.** They are root on it, with compilers, Blender and a browser, and can build games with their own servers. It has no network.
 - **Script a participant.** Fix what one agent does and see how the others react.
 - **Test single models.** Send the same prompts many times and count the answers.
 - **Run your own code.** Training, probes or algorithms: anything that prints numbers.
@@ -51,14 +52,14 @@ API keys from Anthropic, OpenAI, Google and others work too, and so do your own 
 | [Commands](docs/commands.md) | Every command |
 | [For researchers](docs/researchers.md) | Tests, experiments, reading logs and statistics |
 | [Your own code](docs/programs.md) | Python functions, GPUs, clusters, large sets of questions |
-| [Packages and proofs](docs/sandbox.md) | More Python packages for the agents' programs, and Lean |
+| [Packages, computers and proofs](docs/sandbox.md) | More Python packages, a browser and a computer for the agents, and Lean |
 
 ## How it works
 
 Each run is one SQLite file in `data/NAME`, and nothing in it is ever overwritten. `town/engine.py` runs the rounds, `town/view.py` writes what each agent reads, and `town/world.py` and
 `town/work.py` apply what it does. All settings are listed at the top of `town/engine.py`.
 
-Programs written by agents run only in a sealed container with no network. Without Docker, a run that needs one waits. The tests (`python -m tests.run`) try to break out of it.
+Programs, servers and computers of agents run only in sealed containers with no network. Without Docker, a run that needs one waits. The tests (`python -m tests.run`) try to break out of it.
 
 The engine is written in Python. The JavaScript in `sandbox/kit` is a set of common libraries (three.js, Phaser, D3, cannon-es) for web pages that agents make.
 

@@ -49,8 +49,8 @@ class Together:
         steps = before + [{"all": [{"player": seats[a], "name": self.name(a), "do": ready.get(a, [])} for a in seats]}]
         if sum(len(x["do"]) for s in steps for x in s["all"]) > c["most"]:
             raise self.refused(f"One game has up to {c['most']} steps. Start another with \"new\": true")
-        html = self.page_at(name, g["upto"])
-        o = self.opened(html, steps, g["width"], g["height"], len(before), c["pictures"] * len(seats))
+        html, server = self.page_at(name, g["upto"], {n: dict(id=str(a), name=self.name(a)) for a, n in seats.items()}, last and json.loads(last["net"] or "{}").get("had"))
+        o = self.opened(html, steps, g["width"], g["height"], len(before), c["pictures"] * len(seats), server)
         self.kept(aid, agent, rnd, name, g["upto"], g["width"], g["height"], steps, len(before), o, game=g["id"], moves=one(db, "SELECT MAX(id) FROM moves WHERE game=?", g["id"]))
         return f"{head}. {self.seen_by(g, agent, seats)}"
 

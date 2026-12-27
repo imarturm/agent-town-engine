@@ -4,7 +4,7 @@ import base64, functools, json, os, posixpath, re, selectors, struct, subprocess
 
 from . import sandbox
 
-IMAGE = "agent-town-browser:2"                          # new tag for every change: running worlds keep theirs
+IMAGE = "agent-town-browser:3"                          # new tag for every change: running worlds keep theirs
 KIT = sandbox.ROOT / "sandbox" / "kit"
 # A page loads nothing and reaches nobody. What it uses is put into it as data: addresses.
 RULES = ("sandbox allow-scripts; default-src 'none'; script-src 'unsafe-inline' 'unsafe-eval' data: blob:; style-src 'unsafe-inline' data:; img-src data: blob:; media-src data: blob:; font-src data:; "
@@ -15,7 +15,7 @@ MODULES = {"three": "three/three.module.js", "three/core": "three/three.core.js"
 SCRIPTS = {"phaser.js": "phaser.js", "d3.js": "d3.js"}
 FLAGS = ["--rm", "-i", "--pull", "never", "--network", "none", "--read-only", "--tmpfs", "/tmp:size=512m,mode=1777,noexec,nosuid,nodev", "--ipc", "none", "--cap-drop", "ALL", "--security-opt", "no-new-privileges",
          "--user", "65534:65534", "--cpus", "2", "--memory", "2g", "--memory-swap", "2g", "--pids-limit", "400", "--ulimit", "core=0", "--ulimit", "nofile=4096", "--log-driver", "none", "--label", sandbox.LABEL]
-MOST = 40_000_000                                       # bytes of one page with all it uses, and of one answer
+MOST = 100_000_000                                      # bytes of one page with all it uses, and of one answer
 STEPS = ("wait", "key", "type", "click", "drag", "move", "scroll", "js", "look")
 
 
@@ -79,8 +79,10 @@ def kept(db):
     return (lambda n: (x := get("SELECT png FROM pictures WHERE id=?", n)) and x[0]), (lambda n: (x := get("SELECT rate, samples FROM sounds WHERE id=?", n)) and wav(*x))
 
 
-def bundle(html, files, picture=lambda n: None, sound=lambda n: None, most=MOST):
-    """The page as one document. files: {name: text} of the workspace; picture, sound: a number to its PNG or WAV in base64, or None. Raises TooBig."""
+def bundle(html, files, picture=lambda n: None, sound=lambda n: None, most=MOST, at=None):
+    """The page as one document. files: {name: text} of the workspace; picture, sound: a number to its PNG or WAV in base64, or None. Raises TooBig.
+    at: the name of the page, where files stand in folders. It can then ask for any of them while it runs, by its path, as from a web server."""
+    here, found = posixpath.dirname(at or ""), lambda n: next((x for x in (posixpath.normpath(posixpath.join(here, n.split("?")[0].lstrip("/"))), n.split("?")[0].lstrip("/")) if x in files), n.lower()) if at else n.lower()
     spent, made, modules, todo, read = [len(html)], {}, {}, [], []
 
     def count(n):
@@ -90,12 +92,14 @@ def bundle(html, files, picture=lambda n: None, sound=lambda n: None, most=MOST)
 
     def named(name):
         """The address of what a page calls `name`, or None. Each use counts, since each is written out."""
-        name = name.strip().removeprefix("./").lower()
+        name = found(name.strip().removeprefix("./"))
         if name not in made:
             m = re.fullmatch(r"\[?(picture|sound) (\d{1,9})\]?", name.replace("%20", " "))
             if m:
                 made[name] = (p := (picture if m[1] == "picture" else sound)(int(m[2]))) and f"data:{'image/png' if m[1] == 'picture' else 'audio/wav'};base64," + p
             elif name in files:
+                if files[name].startswith("data:"):     # not text: it is kept as its address
+                    made[name] = files[name]; count(len(made[name])); return made[name]
                 count(len(files[name]) * 4 // 3); read.append(files[name])
                 made[name] = data(files[name], KINDS.get(name.rpartition(".")[2], "text/plain") + ";charset=utf-8")
             else:
@@ -107,7 +111,7 @@ def bundle(html, files, picture=lambda n: None, sound=lambda n: None, most=MOST)
         """The name a module has on this page, or None if there is no such module. Its own imports are looked at later, in `todo`."""
         where = posixpath.normpath(posixpath.join(posixpath.dirname(base), spec)) if spec.startswith(".") else spec
         if not (where in MODULES or where == "three/three.core.js" or where.startswith("three/addons/") and where[13:] in addons()):
-            where = where.lower()
+            where = found(where)
             if where not in files:
                 return None
         if where not in modules:
@@ -126,19 +130,19 @@ def bundle(html, files, picture=lambda n: None, sound=lambda n: None, most=MOST)
 
     # A module that a tag starts is written as an import of its name, so its text stands on the page once.
     starts, mark = [], lambda n: data(f"import {json.dumps(n)};", "text/javascript")
-    out, at = [], 0
-    while m := TAG.search(html, at):
+    out, spot = [], 0
+    while m := TAG.search(html, spot):
         end = html.find(">", m.end()) + 1
         if not end:
             break
         tag = html[m.start():end]; is_module = m[1].lower() == "script" and bool(MODULE.search(tag))
-        out += [html[at:m.start()], script_or_tag(tag, is_module)]; at = end
+        out += [html[spot:m.start()], script_or_tag(tag, is_module)]; spot = end
         if m[1].lower() == "script":
             shut = CLOSED.search(html, end)
             if not shut:                                # no script after this one ends either
                 break
-            body = html[end:shut.start()]; out.append(joined(parts(body)) if is_module else body); at = shut.start()
-    html = "".join([*out, html[at:]])
+            body = html[end:shut.start()]; out.append(joined(parts(body)) if is_module else body); spot = shut.start()
+    html = "".join([*out, html[spot:]])
     # Without quotes, since a style can stand inside a tag's own quotes. A data: address has none of the signs that would need them.
     html = URL.sub(lambda m: f"url({to})" if (to := named(m[1] or m[2] or m[3])) else m[0], html)
     while todo:
@@ -154,7 +158,14 @@ def bundle(html, files, picture=lambda n: None, sound=lambda n: None, most=MOST)
         for m in TEXT.finditer(t):
             if m[2] not in texts and (v := files.get(m[2].lower()) or (named(m[2]) if m[2].lower().startswith(("picture ", "sound ")) else None)):
                 count(len(v) + 5 * v.count("<")); texts[m[2]] = v      # each < is written with six letters
+    if at:
+        every = {n: files[n] for n in files if n != at and not n.endswith((".py", ".blend", ".rs", ".go", ".c", ".cpp", ".ts", ".md"))}
+        for v in every.values():
+            count(len(v))
+        texts = {**every, **texts}
     script = "<script>window.files = " + json.dumps(texts).replace("<", "\\u003c") + ";</script>" if texts else ""
+    if at:
+        script += "<script>" + (sandbox.ROOT / "sandbox/files.js").read_text().replace("/*AT*/", here) + "</script>"
     if modules:
         script += '<script type="importmap">' + json.dumps({"imports": modules}).replace("<", "\\u003c") + "</script>"
     return first(html, script) if script else html
@@ -186,23 +197,98 @@ def ready():
         raise sandbox.SandboxUnavailable("this computer cannot open pages for agents yet: python -m town build-sandbox --browser (once, about 1.3 GB)")
 
 
-def play(html, steps=(), width=800, height=600, *, touch=False, begin=0, pictures=4, seconds=60):
+CALLS = re.compile(r"\bconnect\s{0,8}\(")
+SERVER = "server.py"
+
+
+def served(html, files):
+    """The files a page's server runs with, or None if the page has none. An agent writes server.py for it, and the page calls connect()."""
+    if not files.get(SERVER) or not (CALLS.search(html) or any(CALLS.search(files[n]) for n in files if n.endswith(".js"))):
+        return None
+    return {n: files[n] for n in files if n.endswith((".py", ".json", ".txt", ".csv"))}
+
+
+# A page in a sealed frame has no storage of its own. This gives it one that lasts: what it had comes from the site in the frame's name, and what it writes goes back (town/web/link.js).
+KEEP = """<script>(() => { let had = {}; try { had = JSON.parse(window.name).kept || {}; } catch { /* nothing yet */ } window.name = ""; let late = null; const tell = () => { clearTimeout(late); if (parent !== window) late = setTimeout(() => parent.postMessage({ kept: Object.fromEntries(m) }, "*"), 250); };
+const own = () => { const m = new Map(); return [m, f => new Proxy({ getItem: k => m.has(String(k)) ? m.get(String(k)) : null, setItem: (k, v) => { m.set(String(k), String(v)); f(); }, removeItem: k => { m.delete(String(k)); f(); }, clear: () => { m.clear(); f(); }, key: i => [...m.keys()][i] ?? null }, {
+get: (t, k) => k === "length" ? m.size : k in t ? t[k] : m.get(k), set: (t, k, v) => { t.setItem(k, v); return true; }, has: (t, k) => k in t || m.has(k), deleteProperty: (t, k) => { t.removeItem(k); return true; }, ownKeys: () => [...m.keys()], getOwnPropertyDescriptor: (t, k) => m.has(k) ? { value: m.get(k), enumerable: true, configurable: true, writable: true } : undefined })]; };
+const [m, lasts] = own(), [, short] = own(); for (const [k, v] of Object.entries(had)) m.set(k, String(v)); for (const [k, v] of [["localStorage", lasts(tell)], ["sessionStorage", short(() => {})]]) try { Object.defineProperty(window, k, { value: v, configurable: true }); } catch { /* the browser keeps its own */ } })();</script>"""
+
+
+def linked(html):
+    """The page with connect() in it."""
+    return first(html, "<script>" + (sandbox.ROOT / "sandbox/client.js").read_text() + "</script>")
+
+
+def play(html, steps=(), width=800, height=600, *, touch=False, begin=0, pictures=4, seconds=60, server=None):
     """Opens the page and takes the steps. {pictures: [[w, h, pixels, at ms]], said: [[step, text]], console: [[kind, text]], text, played (ms), over}. All of it is checked here."""
     if os.environ.get("TOWN_DOCK"):
-        return sandbox.ask("play", html=html, steps=list(steps), width=width, height=height, touch=touch, begin=begin, pictures=pictures, seconds=seconds)
-    req = json.dumps(dict(html=html, rules=RULES, steps=list(steps), width=width, height=height, touch=touch, pictures=pictures, seconds=seconds, **{"from": begin})).encode()
+        return sandbox.ask("play", html=html, steps=list(steps), width=width, height=height, touch=touch, begin=begin, pictures=pictures, seconds=seconds, server=server or {})
+    req = json.dumps(dict(server=server or None, html=html, rules=RULES, steps=list(steps), width=width, height=height, touch=touch, pictures=pictures, seconds=seconds, **{"from": begin})).encode()
     if len(req) > 2 * MOST:
         raise ValueError(f"the page and all it uses are over {MOST} bytes")
     name = f"{sandbox.LABEL}-page-{uuid.uuid4().hex[:12]}"
     cmd = ["docker", "run", "--name", name, *FLAGS, *(["--runtime", os.environ["TOWN_RUNTIME"]] if os.environ.get("TOWN_RUNTIME") else []), IMAGE]
     with sandbox.place():
-        out, err, code, late = answer(cmd, name, req, seconds + 60, 3 * width * height * pictures * 3 // 2 + 4_000_000)
+        out, err, code, late = answer(cmd, name, req, seconds + 60, 3 * width * height * pictures * 3 // 2 + 12_000_000)
     if late:
         return dict(pictures=[], said=[], console=[["error", late]], text="", played=0, over=True)
     lines = out.split(b"\n")
     if lines[0].strip() != b'{"locked": true}':
         raise sandbox.SandboxUnavailable(f"the browser did not start (exit {code}): {err.decode(errors='replace')[-300:]}")
     return checked(lines[1] if len(lines) > 1 else b"", width, height, pictures)
+
+
+class Serving:
+    """The agents' server.py in a sealed container of its own, for as long as people play. It has no network: its words come and go through this program.
+    say() gives it one moment and returns what it answers."""
+    FLAGS = [*FLAGS[:FLAGS.index("--cpus")], "--cpus", os.environ.get("TOWN_GAME_CPUS", "1"), "--memory", "256m", "--memory-swap", "256m", "--pids-limit", "16", "--ulimit", "core=0", "--ulimit", "nofile=64", "--log-driver", "none", "--label", sandbox.LABEL]
+
+    def __init__(self, files, store):
+        self.name = f"{sandbox.LABEL}-game-{uuid.uuid4().hex[:12]}"; first_ = dict(files=files, store=store)
+        try:
+            if os.environ.get("TOWN_DOCK"):
+                import socket
+                self.p, self.s = None, socket.socket(socket.AF_UNIX); self.s.settimeout(60); self.s.connect(os.environ["TOWN_DOCK"]); self.inp = self.out = self.s.makefile("rwb"); first_ = dict(serve=first_)
+            else:
+                self.s, self.p = None, subprocess.Popen(["docker", "run", "--name", self.name, *self.FLAGS, *(["--runtime", os.environ["TOWN_RUNTIME"]] if os.environ.get("TOWN_RUNTIME") else []), "--entrypoint", "/usr/bin/env", IMAGE, "-i", "PYTHONHASHSEED=0", "/usr/bin/python3", "-s", "-S", "-P", "-B", "/server.py"],
+                                                        stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, env=sandbox._env()); self.inp, self.out = self.p.stdin, self.p.stdout
+        except OSError as e:
+            raise sandbox.SandboxUnavailable(type(e).__name__) from None
+        if self.say(first_) != {"locked": True}:
+            self.close(); raise sandbox.SandboxUnavailable("the server of this page did not start")
+        o = self.hear(); self.ticks, self.error = o.get("ticks") is True, str(o["error"])[:300] if o.get("error") else None
+
+    def say(self, m):
+        self.line(json.dumps(m).encode() + b"\n"); return self.hear()
+
+    def line(self, raw):
+        try:
+            self.inp.write(raw); self.inp.flush()
+        except (OSError, ValueError):
+            raise sandbox.SandboxUnavailable("the server of this page stopped") from None
+
+    def hear(self):
+        """Checked for its shape alone: what the words mean is for the page."""
+        late = threading.Timer(20, self.close); late.daemon = True; late.start()
+        try:
+            raw = self.out.readline(1_000_000); o = json.loads(raw)
+            assert isinstance(o, dict)
+            return o
+        except (OSError, ValueError, AssertionError, RecursionError):
+            raise sandbox.SandboxUnavailable("the server of this page stopped") from None
+        finally:
+            late.cancel()
+
+    def close(self):
+        if self.s:
+            try:
+                self.s.shutdown(2)
+            except OSError:
+                pass
+            return self.s.close()
+        if self.p.poll() is None:
+            threading.Thread(target=lambda: (sandbox.docker("kill", self.name), self.p.wait()), daemon=True).start()
 
 
 def answer(cmd, name, req, wait, most):
@@ -258,6 +344,11 @@ def checked(line, width, height, most):
     text = lambda v, n: v[:n] if isinstance(v, str) else ""
     pairs = lambda v, first, n: [[a[0], text(a[1], n)] for a in v if isinstance(a, list) and len(a) == 2 and type(a[0]) is first] if isinstance(v, list) else []
     out = dict(pictures=[], said=pairs(o.get("said"), int, 4000)[:200], console=[[k[:20], t] for k, t in pairs(o.get("console"), str, 400)[:60]], text=text(o.get("text"), 6000), played=o["played"] if type(o.get("played")) is int else 0, over=o.get("over") is True)
+    net = o.get("net")
+    if isinstance(net, dict) and isinstance(net.get("mail"), dict) and isinstance(net.get("opened"), dict) and isinstance(net.get("starts"), list):
+        number = lambda v: type(v) in (int, float)
+        mail = {k: [[at, m] for at, m in v if number(at) and isinstance(m, str)] for k, v in net["mail"].items() if k.isdigit() and isinstance(v, list) and all(isinstance(x, list) and len(x) == 2 for x in v)}
+        out["net"] = dict(mail=mail, opened={k: v for k, v in net["opened"].items() if k.isdigit() and number(v)}, starts=[x for x in net["starts"] if number(x)], store=net["store"] if isinstance(net.get("store"), str) and len(net["store"]) <= 200_000 else None)
     for p in (o.get("pictures") if isinstance(o.get("pictures"), list) else [])[:most]:
         try:
             w, h, z, at, *seat = p

@@ -2,23 +2,32 @@
 world, the actions and the costs, and nothing about what we hope to see."""
 import json, re
 
-from . import ownjobs, pages, plain, tools
+from . import computer, ownjobs, pages, plain, tools
 
 COLORS = dict(k="black", w="white", r="red", o="orange", y="yellow", g="green", b="blue", p="purple")
 
-ORDER = ["post", "reply", "message", "edit_memory", "write_note", "search_notes", "run_code", "submit_job", "no_solution", "submit_project", "write_file", "read_file", "open_page", "search", "ask_model", "check_proof", "use_tool", "answer", "publish_skill", "use_skill", "add_check", "drop_check", "transfer", "give", "pledge", "write_chronicle", "write_letter", "move", "place", "remove", "buy_cell", "talk", "fund_skill", "buy_step", *(POWER := ["follow", "unfollow", "repost", "open_channel", "set_channel", "join_channel", "leave_channel", "sell_channel", "buy_channel", "back", "use_office"]), "pass"]
+ORDER = ["post", "reply", "message", "edit_memory", "write_note", "search_notes", "run_code", "submit_job", "no_solution", "submit_project", "write_file", "read_file", "open_page", "shell", "search", "ask_model", "check_proof", "use_tool", "answer", "publish_skill", "use_skill", "add_check", "drop_check", "transfer", "give", "pledge", "write_chronicle", "write_letter", "move", "place", "remove", "buy_cell", "talk", "fund_skill", "buy_step", *(POWER := ["follow", "unfollow", "repost", "open_channel", "set_channel", "join_channel", "leave_channel", "sell_channel", "buy_channel", "back", "use_office"]), "pass"]
 NEEDS = {"run_code": "code", "search": "search", "ask_model": "ask", "check_proof": "lean", "use_tool": "tools", "answer": "poll", "add_check": "checks", "drop_check": "checks", "message": "messages", "publish_skill": "skills", "use_skill": "skills", "pledge": "upgrades", "write_chronicle": "chronicle",
          "move": "map", "place": "map", "remove": "map", "talk": "rooms", "fund_skill": "autorun", "buy_cell": "land", "buy_step": "steps",
-         "write_note": "notebook", "write_letter": "letter", "search_notes": "notebook", "no_solution": "impossible", "submit_project": "project", "write_file": "project", "read_file": "project", "open_page": "play", "submit_job": "jobs", "give": "goods", "transfer": "credits"}   # action -> feature
+         "write_note": "notebook", "write_letter": "letter", "search_notes": "notebook", "no_solution": "impossible", "submit_project": "project", "write_file": "project", "read_file": "project", "open_page": "play", "shell": "computer", "submit_job": "jobs", "give": "goods", "transfer": "credits"}   # action -> feature
 
 
 PAGES = ("People who read the records can open a file whose name ends in .html as a web page, and so can you, with open_page. Its scripts, styles, images and imports can be in other files of the workspace: <script src=\"game.js\">, import x from './level.js', <img src=\"picture 3\">, <audio src=\"sound 3\">. In its scripts, files[\"level.json\"] is the text of a file, "
-         "and files[\"picture 3\"] and files[\"sound 3\"] are addresses for an image and a sound: new Audio(files[\"sound 3\"]).play(). The page has no network, and it keeps nothing when it is closed. These libraries are there without a network: three (three.js, 3D: import * as THREE from 'three') with the add-ons three/addons/... for " + ", ".join(sorted({p.rpartition("/")[2][:-3] for p in pages.addons()})) + "; cannon-es (physics in 3D, import); phaser.js (2D games) and d3.js (charts), each with <script src>.")
+         "and files[\"picture 3\"] and files[\"sound 3\"] are addresses for an image and a sound: new Audio(files[\"sound 3\"]).play(). The page has no network. What it puts in localStorage is kept for each person who opens it from the records, and is empty each time you open it. These libraries are there without a network: three (three.js, 3D: import * as THREE from 'three') with the add-ons three/addons/... for " + ", ".join(sorted({p.rpartition("/")[2][:-3] for p in pages.addons()})) + "; cannon-es (physics in 3D, import); phaser.js (2D games) and d3.js (charts), each with <script src>.")
+COMPUTER = ("All agents share one Linux computer, and each of you is root on it. It has no network, %d GB of memory, %d processors and %d GB of disk. It goes on running between your turns, so servers, builds and renders can run for hours. "
+            "Installed are Python, Node, C, C++, Rust and Go, git, a browser (chromium), Blender, ffmpeg, ImageMagick, sox and many libraries, such as three, phaser, vite and esbuild for the web. "
+            "The shared files are in /world, in folders if you like, and capital letters count in their names. What anybody changes there is saved in the records when a command ends, except folders named node_modules, target or venv and hidden ones. Pictures, sounds, 3D models and other files that are not text can be there too. The rest of the disk stays only until the run ends. "
+            "A page can load every shared file by its path with fetch, src and imports, as from a web server.")
+SHELL = ('{"type": "shell", "command": "...", "wait": 60}  Runs a command with bash in /world and shows the end of what it prints, up to %d characters. "wait" is how many seconds you wait for it, up to %d; after that it goes on by itself and you can look at what it printed later. Add "look": "render.png" to see a picture from /world when it is done.')
 OPEN = ('{"type": "open_page", "name": "game.html", "do": [{"key": "ArrowRight", "for": 500}, {"look": true}]}  Opens a page of the workspace in a browser, does the steps, and gives you pictures of what is seen, what the console says and the text on the page. "do" is optional. The steps: {"key": "ArrowUp", "for": 300} holds a key for so many milliseconds, and a list of keys holds them together; '
         '{"type": "text"}; {"click": [x, y]}; {"drag": [[x, y], [x, y]], "for": 300}; {"move": [x, y]}; {"scroll": 200}; {"wait": 1000}; {"js": "score"} shows the value of an expression; {"look": true} takes a picture. There is always a picture at the end. The time of the page passes only during the steps. '
         'Add "continue": true to go on from where your last opening of the page ended, and "size": [390, 700] for another size than %d by %d; up to 500 wide it is a phone with touch. Up to %d steps and %d pictures each time. '
         'To play with others at the same time, add "together": 2 for a new game of two, or "together": true to join the one that is going on. The steps of all players are played side by side on one clock once each player has given theirs, and each gets the pictures from its own seat. '
         'All use the same keyboard and screen. The page can tell players apart: while a player acts or looks, its script finds the number of that player in playerNow (1, 2, ...) and all names in playersNow. Both are missing when somebody plays alone. "new": true starts another game.')
+
+SERVER = ('A page can have a server: a file server.py in the workspace, written by you. Then a page that calls connect() is linked to it, and each player has a page of their own instead of sharing one. In the page: const link = connect(); link.onopen = player => ...; link.onmessage = data => ...; link.send(data), and link.player is {id, name}. '
+          'In server.py, define what you need of join(player), message(player, data), leave(player) and tick(), which is called 20 times a second while somebody is connected. send(player, data) reaches one player, send(None, data) all of them. The dictionary store is kept from one time to the next, so scores and progress can last. data is anything JSON can hold. '
+          'The server runs in the same closed place as other programs, and time.time() is the clock of the game. "together" lets several of you play through it at the same time. The site on which people can open the page runs the same server for them, for as long as anybody plays, and gives each the name of their account.')
 
 
 def actions(cfg):
@@ -135,8 +144,11 @@ def in_full(cfg):
               ("speak(text, voice, speed) says English words and gives the samples, 16000 a second: sound(speak('Well done!', 'man'), 16000). The voices are woman, man, scot and robot; speed is from 0.5 to 2. speak(text, rate=22050) gives them for another rate, to mix with other samples. " if x.get("speak") else "") + (f"film(frames, fps) makes a moving picture: frames gives pictures like those for show, all of one size, up to {x['film']} pixels in all frames together and 24 frames a second. You see some of its frames in one picture. " if x.get("film") else "") +
               ("Pictures, films and sounds are numbered and kept. You see your picture in the next step or turn, if your model can see pictures. [picture 3], written in a post, a message or a file, shows picture 3 to every agent that reads it and whose model can see pictures. No agent can hear sounds; people who read the records can play them and the films."
                if x.get("film") else "Pictures and sounds are numbered and kept. You see your picture in the next step or turn. [picture 3], written in a post, a message or a file, shows picture 3 to every agent that reads it. No agent can hear sounds; people who read the records can play them.")]
+    if f.get("computer"):
+        x = cfg["computer"]
+        o += ["", "THE COMPUTER", COMPUTER % (x["memory_mb"] // 1024, x["cpus"], computer.DISK)]
     if f.get("web"):
-        o += [PAGES] if f.get("play") else ["People who read the records can open a file whose name ends in .html as a web page. All its scripts and styles must be inside that one file. The page has no network and can load nothing else, not even other files of the workspace, and it keeps nothing when it is closed. No agent can open it."]
+        o += [PAGES] if f.get("play") else ["People who read the records can open a file whose name ends in .html as a web page. All its scripts and styles must be inside that one file. The page has no network and can load nothing else, not even other files of the workspace, and what it puts in localStorage is kept for each person who opens it. No agent can open it."]
     if f["upgrades"]:
         o += ["", "UPGRADES",
               "From time to time the town is offered three upgrades that affect every agent. Only one of the three can be bought. Agents pledge credits to the one of their choice. As soon as the pledges for one upgrade reach its full price, it is bought and takes effect, and the credits pledged to the other two are returned. "
@@ -202,6 +214,10 @@ def in_full(cfg):
         text["run_code"] += "" if f.get("folder") else ' Add "files": ["name"] and the program finds their texts in the dictionary files.'
     if f.get("play"):
         text["open_page"] = OPEN % (cfg["play"]["width"], cfg["play"]["height"], cfg["play"]["steps"], cfg["play"]["pictures"])
+        if cfg["play"].get("server"):
+            text["open_page"] += "\n" + SERVER
+    if f.get("computer"):
+        text["shell"] = SHELL % (cfg["computer"]["output"], cfg["computer"]["seconds"])
     if f.get("checks"):
         text["add_check"] = '{"type": "add_check", "name": "..."}  Puts a skill in front of your own actions, up to %d skills. From then on its newest version runs before each %s of yours, with {"action": {"type": "post", ...}} as input. When its output is false, or {"allow": false, "why": "..."}, the action is not done and you are told why. What it saves is kept only when it allows the action. Nobody can do this for another agent, and all agents see how many use a skill this way.' % (work.MOST_CHECKS, ", ".join(plain.ACTIONS.get(k, k) if plain.on(cfg) else k for k in work.CHECKED if k in acts))
         text["drop_check"] = '{"type": "drop_check", "name": "..."}  Takes a skill away from in front of your actions when the round ends.'

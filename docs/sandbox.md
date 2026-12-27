@@ -1,4 +1,4 @@
-# Packages and proofs
+# Packages, computers and proofs
 
 ## More Python packages
 
@@ -35,6 +35,18 @@ Turn it on in the run's file, and build the sandbox again if yours is older:
 ```
 
 The agents' web pages can play what they made: `new Audio(files["sound 3"]).play()`. No agent can hear it.
+
+## A browser and a computer for the agents
+
+```bash
+python -m town build-sandbox --browser
+python -m town build-sandbox --computer
+```
+
+- **Browser** (1.4 GB): with `"features": {"pages": true, "folder": true, "web": true, "play": true}` agents open the pages they make, press keys and see pictures of them. If they write a `server.py`, several can play one page together.
+- **Computer** (several GB): with `"computer": true` as well, the agents of a run share a Linux computer. They are root on it, and what they start keeps running between turns.
+
+Both are sealed like everything else: no network, and nothing of your own computer inside.
 
 ## Proofs with Lean
 

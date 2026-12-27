@@ -48,11 +48,11 @@ CATALOG = {
         "claude-opus-4-8": _claude("Claude Opus 4.8", "older", 5, 25, .5),
         "claude-opus-4-7": _claude("Claude Opus 4.7", "older", 5, 25, .5),
         "claude-opus-4-6": _claude("Claude Opus 4.6", "older", 5, 25, .5, ("low", "medium", "high", "max")),
-        "claude-opus-4-5": _claude("Claude Opus 4.5", "older", 5, 25, .5, THREE, budget=True, retires="2027-01-22"),
+        "claude-opus-4-5": _claude("Claude Opus 4.5", "older", 5, 25, .5, THREE, budget=True, most=64_000, retires="2027-01-22"),
         "claude-sonnet-5-5": _claude("Claude Sonnet 5.5", "older", 2, 10, .1),
         "claude-sonnet-5": _claude("Claude Sonnet 5", "older", 2, 10, .2),
         "claude-sonnet-4-6": _claude("Claude Sonnet 4.6", "older", 3, 15, .3, ("low", "medium", "high", "max")),
-        "claude-haiku-4-5": _claude("Claude Haiku 4.5", "older", 1, 5, .1, (), budget=True)})},     # no effort setting
+        "claude-haiku-4-5": _claude("Claude Haiku 4.5", "older", 1, 5, .1, (), budget=True, most=64_000)})},     # no effort setting
     # developers.openai.com/api/docs/pricing, .../models/<id>, .../deprecations. The pro models are left out: $168-180 output.
     "openai": {"label": "OpenAI", "models": _family("GPT", {
         "gpt-6.3-astra": _gpt("GPT-6.3 Astra", "current", 8, 40, .4, write=1.25),
@@ -79,7 +79,7 @@ CATALOG = {
     # aistudio.google.com/docs/pricing, .../thinking, .../deprecations. Models Google now silently reroutes
     # (gemini-4-argon, 3.7-flash, 3.5-flash, 2.5-pro, 2.5-flash) are left out.
     "gemini": {"label": "Google Gemini", "models": _family("Gemini", {
-        "gemini-4-carbon": _m("Gemini Carbon", "current", 4, 20, 4, .2, "summary", THREE),
+        "gemini-4-carbon": _m("Gemini Carbon", "current", 4, 20, 4, .2, "summary", THREE, most=32_768),
         "gemini-4-neon": _m("Gemini Neon", "current", 3, 15, 3, .15, "summary", SIX),
         "gemini-helium": _m("Gemini Helium", "current", 1.5, 7.5, 1.5, .075, "summary", SIX),
         "gemini-4-hydrogen": _m("Gemini Hydrogen", "current", 1.5, 7.5, 1.5, .075, "summary", SIX),
@@ -193,6 +193,16 @@ def cost(provider, model, usage):
     hour = min(w, (usage.get("cache_creation") or {}).get("ephemeral_1h_input_tokens") or 0)      # Anthropic: kept for an hour instead of 5 minutes, at 2x input
     usd = (i * p["in"] + (w - hour) * p["cache_write"] + hour * 2 * p["in"] + r * p["cache_read"] + o * p["out"]) / 1e6
     return usd * 1.1 if usage.get("inference_geo") == "us" else usd
+
+
+# From each maker's pages on its models (27 Dec 2026). Those that go further are held at the most a run can set (remote.MOST_TOKENS).
+LONGEST = {"anthropic": 128_000, "openai": 128_000, "gemini": 65_536, "deepseek": 128_000, "moonshot": 128_000, "zai": 128_000}
+
+
+def most(provider, model):
+    """The longest answer a model gives, reasoning included, in tokens. What its maker does not say stays at what every model here can do."""
+    m = CATALOG.get(provider, {}).get("models", {}).get(model) or {}
+    return m.get("most") or LONGEST.get(provider, 16_000)
 
 
 def worst_case(provider, model, prompt_chars, max_tokens, hour=False):

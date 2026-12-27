@@ -20,6 +20,7 @@ class Over(Exception):
 class Browser:
     def __init__(self, until):
         self.until, self.n, self.buf, self.said, self.page = until, 0, b"", [], None
+        self.served, self.loaded, self.links, self.server, self.tabs = set(), set(), [], None, {}
         r, self.out = os.pipe(); self.inp, w = os.pipe()
         def place():
             a, b = os.dup(r), os.dup(w); os.dup2(a, 3); os.dup2(b, 4)
@@ -57,7 +58,11 @@ class Browser:
         raw, self.buf = self.buf.split(b"\0", 1)
         m = json.loads(raw)
         if "method" in m:
-            self.happened(m["method"], m["params"])
+            was, self.page = self.page, m.get("sessionId") or self.page
+            try:
+                self.happened(m["method"], m["params"])
+            finally:
+                self.page = was
         return m
 
     def ask(self, method, session=True, **params):
@@ -75,15 +80,18 @@ class Browser:
     def happened(self, what, p):
         if what == "Fetch.requestPaused":
             u = p["request"]["url"]
-            if u == AT and not self.served:
-                self.served = True
+            if u == AT and self.page not in self.served:
+                self.served.add(self.page)
                 self.send("Fetch.fulfillRequest", requestId=p["requestId"], responseCode=200, responseHeaders=[{"name": "Content-Type", "value": "text/html; charset=utf-8"}, {"name": "Content-Security-Policy", "value": self.rules}], body=base64.b64encode(self.html.encode()).decode())
             else:
                 self.send("Fetch.failRequest", requestId=p["requestId"], errorReason="Aborted")
                 if not u.endswith("/favicon.ico"):
                     self.note("error", f"The page asked for {u[:200]}, which it cannot load")
         elif what == "Page.loadEventFired":
-            self.loaded = True
+            self.loaded.add(self.page)
+        elif what == "Runtime.bindingCalled":
+            if len(self.links) < 2000 and len(p["payload"]) <= 20_000:
+                self.links.append((self.page, p["payload"]))
         elif what == "Page.javascriptDialogOpening":
             self.note("dialog", p.get("message")); self.send("Page.handleJavaScriptDialog", accept=True)
         elif what == "Runtime.exceptionThrown":
@@ -104,6 +112,15 @@ class Browser:
         return v["value"] if "value" in v else v.get("description", v.get("type"))
 
     def go(self, ms):
+        if not self.server:
+            return self.pass_(ms)
+        while ms > .001:                                # all pages and the server go on together, a twentieth of a second at a time
+            step, now, seat = min(50, ms), self.time, self.page; ms -= step
+            for tab in self.tabs.values():
+                self.page, self.time = tab["page"], now; self.pass_(step)
+            self.page = seat; self.server.moment(self)
+
+    def pass_(self, ms):
         left = (self.until - time.monotonic() - 4) * 1000
         if left <= 0:
             raise Over
@@ -188,12 +205,19 @@ class Browser:
 
     def sit(self, seat):
         """Whoever acts or looks now: a page can read it."""
-        if seat != self.seat:
+        if self.server:
+            self.page = self.tabs[seat]["page"]
+        elif seat != self.seat:
             self.seat = seat; self.js(f"window.playerNow = {int(seat)}")
 
     def together(self, xs, pictures, most, new):
         """The steps of several players at the same time: one clock, and each player's next step as soon as its last one is over. Gives [[seat * 1000 + step, what it says]]."""
-        self.js("window.playersNow = " + json.dumps([str(x["name"])[:60] for x in xs])); self.seat = None
+        if self.server:
+            for x in xs:
+                self.seat_of(x["player"], x["name"])
+            self.starts[-1] = round(self.time, 2)       # their pages had to open first
+        else:
+            self.js("window.playersNow = " + json.dumps([str(x["name"])[:60] for x in xs])); self.seat = None
         said, lanes, each = [], [], max(1, most // len(xs))
         def lane(x, mine):
             for i, s in enumerate(x["do"]):
@@ -222,32 +246,110 @@ class Browser:
         return said
 
 
+    # ---------- pages with a server: each player has a page of their own ----------
+    def tab(self):
+        """Opens the page once more and waits until it is there."""
+        t = self.ask("Target.createTarget", False, url="about:blank", newWindow=True)["targetId"]
+        self.page = self.ask("Target.attachToTarget", False, targetId=t, flatten=True)["sessionId"]
+        for m in ("Page.enable", "Runtime.enable", "Log.enable"):
+            self.ask(m)
+        if self.server:
+            self.ask("Runtime.addBinding", name="__link")
+        self.ask("Emulation.setDeviceMetricsOverride", width=self.w, height=self.h, deviceScaleFactor=1, mobile=False)     # a phone would shrink a page that names no width; the frame in which people see it does not
+        if self.touch:
+            self.ask("Emulation.setTouchEmulationEnabled", enabled=True)
+        self.ask("Page.addScriptToEvaluateOnNewDocument", source=open("/clock.js").read())
+        if self.touch:                                   # else the browser takes a finger for scrolling and tells the page about it by the real clock, so the same steps would not give the same game
+            self.ask("Page.addScriptToEvaluateOnNewDocument", source="{ const s = new CSSStyleSheet(); s.replaceSync('* { touch-action: none !important }'); document.adoptedStyleSheets = [s]; }")
+        self.ask("Fetch.enable", patterns=[{"urlPattern": "*"}])
+        self.ask("Page.navigate", url=AT)
+        end = time.monotonic() + 20
+        while self.page not in self.loaded and time.monotonic() < end:
+            self.read(.1)
+
+    def seat_of(self, n, name):
+        if n not in self.tabs:
+            self.tab(); self.tabs[n] = dict(page=self.page, name=str(name)[:60], opened=round(self.time), mail=[]); self.go(300)
+
+
+class Server:
+    """The agents' server.py, beside the browser (server.py). It hears what the pages said in each moment, and what it answers reaches them at the start of the next."""
+    def __init__(self, q, b):
+        self.b, self.store, self.players = b, None, {str(k): v for k, v in (q.get("players") or {}).items()}
+        self.p = subprocess.Popen(["/usr/bin/python3", "-s", "-S", "-P", "-B", "/server.py"], stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
+        self.say(dict(files=q["files"], store=q.get("store"), seed=1)); self.hear(); o = self.hear() or {}; self.ticks, self.on, self.faults = o.get("ticks") is True, set(), []
+        if o.get("error"):
+            b.note("error", "server.py: " + str(o["error"]))
+
+    def say(self, m):
+        try:
+            self.p.stdin.write(json.dumps(m).encode() + b"\n"); self.p.stdin.flush()
+        except OSError:
+            pass
+
+    def hear(self):
+        try:
+            return json.loads(self.p.stdout.readline(2_000_000))
+        except ValueError:
+            return None
+
+    def moment(self, b):
+        got, b.links = b.links, []; n = {t["page"]: k for k, t in b.tabs.items()}; come = []; to = {}
+        ids = {str(k): str((self.players.get(str(k)) or {}).get("id", k)) for k in b.tabs}
+        for page, text in got:
+            k = n.get(page)
+            try:
+                m = json.loads(text)
+            except ValueError:
+                continue
+            if k is None or not isinstance(m, dict):
+                continue
+            who = dict(id=ids[str(k)], name=(self.players.get(str(k)) or {}).get("name", b.tabs[k]["name"]))
+            if "join" in m and k not in self.on:
+                self.on.add(k); come.append(["join", who]); to.setdefault(k, []).append(dict(player=who))
+            elif "data" in m and k in self.on:
+                come.append(["message", who["id"], m["data"]])
+        if self.ticks and self.on:
+            come.append(["tick", None])
+        if come:
+            self.say({"t": round(b.time), "in": come}); o = self.hear()
+            if o is None:
+                b.note("error", "server.py stopped"); self.ticks, self.on = False, set(); o = {}
+            if isinstance(o.get("store"), str):
+                self.store = o["store"]
+            for f in o.get("faults") or ():
+                if f not in self.faults:                # the same fault at every tick is told once
+                    self.faults.append(f); b.note("error", "server.py, " + str(f))
+            if o.get("said"):
+                b.note("server.py", o["said"])
+            for ids_, data in o.get("out") or ():
+                for k in sorted(self.on):
+                    if ids_ is None or ids[str(k)] in ids_:
+                        to.setdefault(k, []).append(dict(data=json.loads(data)))
+        seat = b.page
+        for k, ms in sorted(to.items()):
+            tab = b.tabs[k]; b.page = tab["page"]; text = [json.dumps(m) for m in ms]; tab["mail"] += [[round(b.time - tab["opened"], 2), t] for t in text]
+            b.js(f"{json.dumps(text)}.forEach(__come)")
+        b.page = seat
+
+
 def main():
     q = json.loads(sys.stdin.buffer.read())
     print(json.dumps({"locked": True}), flush=True)
     out = dict(pictures=[], said=[], console=[], text="", played=0, over=False)
     b = Browser(time.monotonic() + q["seconds"])
-    b.html, b.rules, b.served, b.loaded, b.time, b.w, b.h, b.touch = q["html"], q["rules"], False, False, 0, q["width"], q["height"], q["touch"]; b.seat = None
+    b.html, b.rules, b.time, b.w, b.h, b.touch, b.seat = q["html"], q["rules"], 0, q["width"], q["height"], q["touch"], None; starts = b.starts = []
     try:
-        t = b.ask("Target.createTarget", False, url="about:blank")["targetId"]
-        b.page = b.ask("Target.attachToTarget", False, targetId=t, flatten=True)["sessionId"]
-        for m in ("Page.enable", "Runtime.enable", "Log.enable"):
-            b.ask(m)
-        b.ask("Emulation.setDeviceMetricsOverride", width=b.w, height=b.h, deviceScaleFactor=1, mobile=False)     # a phone would shrink a page that names no width; the frame in which people see it does not
-        if b.touch:
-            b.ask("Emulation.setTouchEmulationEnabled", enabled=True)
-        b.ask("Page.addScriptToEvaluateOnNewDocument", source=open("/clock.js").read())
-        if b.touch:                                      # else the browser takes a finger for scrolling and tells the page about it by the real clock, so the same steps would not give the same game
-            b.ask("Page.addScriptToEvaluateOnNewDocument", source="{ const s = new CSSStyleSheet(); s.replaceSync('* { touch-action: none !important }'); document.adoptedStyleSheets = [s]; }")
-        b.ask("Fetch.enable", patterns=[{"urlPattern": "*"}])
-        b.ask("Page.navigate", url=AT)
-        end = time.monotonic() + 20
-        while not b.loaded and time.monotonic() < end:
-            b.read(.1)
-        b.go(300)
+        if q.get("server"):
+            b.server = Server(q["server"], b)
+            if not (q["steps"] and "all" in q["steps"][0]):
+                b.seat_of(1, "")
+        else:
+            b.tab(); b.go(300)
         for i, s in enumerate(q["steps"]):
             if i == q["from"] > 0:                        # what came before was played earlier, and is played again only to get here
                 b.said = []
+            starts.append(round(b.time, 2))
             if "all" in s:
                 out["said"] += b.together(s["all"], out["pictures"], q["pictures"], i >= q["from"]); continue
             try:
@@ -266,6 +368,8 @@ def main():
     except (Over, ValueError):
         b.note("error", "The page does not answer any more. It may be in a loop that never ends")
     b.p.kill()
+    if b.server:
+        b.server.p.kill(); out["net"] = dict(store=b.server.store, starts=starts, opened={k: t["opened"] for k, t in b.tabs.items()}, mail={k: t["mail"] for k, t in b.tabs.items()})
     out["console"], out["played"] = b.said[:60], round(b.time)
     print(json.dumps(out), flush=True)
 
