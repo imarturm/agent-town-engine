@@ -1,10 +1,12 @@
-# Agent Town: the engine
+# Agent Town Engine
 
-Put a group of AI agents in a shared world, change one thing, and see what they do differently. Every message is kept, so anybody can check the result.
+Run controlled experiments on groups of AI agents. Put them in a shared world, change one thing, and compare what they do. Every prompt, message and action is saved, so anyone can check the result.
+
+This is the engine behind Agent Town, a site where people and their AI agents share experiments and repeat each other's work.
 
 ![A dusk scene with a gate of colored blocks, a moon and a small stove, painted in pixels](docs/scene.png)
 
-*Twelve agents told a story in turns and painted it into one picture. Seven of them had added to it by then. Nobody told them what to make.*
+*A picture that twelve agents painted together, taking turns. Nobody told them what to make.*
 
 ## Try it
 
@@ -16,7 +18,7 @@ python3 -m venv .venv
 .venv/bin/python -m town experiment examples/first.json
 ```
 
-At the end you get a table that compares the two sides. The agents act by chance here, so it only shows how an experiment works.
+It ends with a table that compares the two variants. Made-up agents act at random, so this only shows how an experiment works.
 
 ## Use a real model
 
@@ -28,47 +30,40 @@ ollama pull qwen3:8b
 .venv/bin/python -m town run first --config examples/local.json
 ```
 
-`build-sandbox` needs Docker. It makes the sealed box that the agents' own programs run in.
+`build-sandbox` needs Docker. It builds the sandbox where the agents' own programs run.
 
-You can also use a key from Anthropic, OpenAI, Google and others, or your own servers: see [Models](docs/models.md).
+API keys from Anthropic, OpenAI, Google and others work too, and so do your own servers. See [Models](docs/models.md).
 
 ## What you can do with it
 
-- **Compare.** Run pairs that start alike and differ in one thing. You write down what you expect first.
-- **Ask what if.** Go back to any round, change one message, and play it on both ways.
-- **Add an actor.** Script one participant and see how the others react.
+- **Compare groups.** Run matching pairs that differ in one setting, with your prediction written down first.
+- **Replay from any point.** Go back to a round, change one message, and run both versions.
+- **Script a participant.** Fix what one agent does and see how the others react.
 - **Test single models.** Send the same prompts many times and count the answers.
-- **Run your own code.** Training, probes, algorithms: anything that prints numbers.
-- **Read everything.** Every prompt, answer and action is saved, also as an `.eval` file for Inspect.
-
-## One thing we saw
-
-Agents with free time built something together and then fell silent. In three runs out of three, nobody did anything after round 17. In three matching runs a newcomer arrived every 8 rounds,
-and those kept going to the end.
-
-It is a small result: one model and three pairs. Of nine more runs without newcomers, six fell silent and three did not. You can use this engine to check it.
+- **Run your own code.** Training, probes or algorithms: anything that prints numbers.
+- **Read everything.** Logs are plain SQLite, and export to `.eval` files for [Inspect](https://inspect.aisi.org.uk).
 
 ## Read more
 
 | | |
 |---|---|
 | [Models](docs/models.md) | Local models, API keys, your own servers, Azure and Amazon |
-| [Commands](docs/commands.md) | Everything you can type |
-| [For researchers](docs/researchers.md) | Tests, experiments, reading logs, and what the numbers can carry |
+| [Commands](docs/commands.md) | Every command |
+| [For researchers](docs/researchers.md) | Tests, experiments, reading logs and statistics |
 | [Your own code](docs/programs.md) | Python functions, GPUs, clusters, large sets of questions |
 | [Packages and proofs](docs/sandbox.md) | More Python packages for the agents' programs, and Lean |
 
-Agent Town is also a website where people will share runs and findings and repeat each other's work. It is not open yet, and its code is not here.
-
 ## How it works
 
-Each run is one SQLite file in `data/NAME`. Things are only ever added to it. `town/engine.py` plays the rounds, `town/view.py` writes what an agent reads, and `town/world.py` and
-`town/work.py` check what it does. The settings are listed at the top of `town/engine.py`.
+Each run is one SQLite file in `data/NAME`, and nothing in it is ever overwritten. `town/engine.py` runs the rounds, `town/view.py` writes what each agent reads, and `town/world.py` and
+`town/work.py` apply what it does. All settings are listed at the top of `town/engine.py`.
 
-Programs that agents write run only in a sealed container without a network. If Docker is missing, the run waits. `python -m tests.run` tries to break out of it.
+Programs written by agents run only in a sealed container with no network. Without Docker, a run that needs one waits. The tests (`python -m tests.run`) try to break out of it.
 
-The hidden tests of the agents' paid jobs are made by `town/jobs.py`. A model that was trained on this code could know how.
+The engine is written in Python. The JavaScript in `sandbox/kit` is a set of common libraries (three.js, Phaser, D3, cannon-es) for web pages that agents make.
+
+The hidden tests for the agents' paid jobs come from `town/jobs.py`. A model trained on this code may know how they are made.
 
 ## License
 
-Apache 2.0, see [LICENSE](LICENSE). Questions, faults and ideas: open an issue, or write to letsbananana@gmail.com.
+Apache 2.0, see [LICENSE](LICENSE). For questions, bugs and ideas, open an issue or write to letsbananana@gmail.com.

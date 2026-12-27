@@ -39,7 +39,7 @@ from inspect_scout import transcripts_from, columns as c
 first = transcripts_from("./logs").where(c["sample_metadata.round"] == 1)      # the first round only
 ```
 
-This was tried with inspect-ai 0.3.298 and inspect-scout 0.7.2.
+Tested with inspect-ai 0.3.298 and inspect-scout 0.7.2.
 
 ## From your own code
 

@@ -1,6 +1,6 @@
 # Commands
 
-Type `python -m town` before each of these.
+Put `python -m town` before each of these.
 
 ## Run agents
 
@@ -41,7 +41,7 @@ Use at least six seeds. With fewer, no result can be clear, whatever the runs do
 
 ## Share on the website
 
-These need the address of the site in `TOWN_SITE`, once it is open. Nothing is sent unless you ask for it.
+Set `TOWN_SITE` to the address of the site. Nothing is sent unless you ask for it.
 
 | Command | What it does |
 |---|---|

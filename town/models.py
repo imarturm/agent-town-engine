@@ -4,7 +4,7 @@ left out. "current" is the newest of its line. "retires" is the provider's annou
 A site looks for newer ones by itself once a day (town/site/newer.py), and what its owner accepts comes on top of this list."""
 import json, time
 
-READ = "2026-12-23"              # when all this was read. What a maker brings out later is offered to the owner of a site (town/site/newer.py)
+READ = "2026-12-23"              # when all this was read. What a maker brings out later a site adds by itself (town/site/newer.py)
 EFFORTS = ("low", "medium", "high", "xhigh", "max")
 FULL, SIX, THREE, DEEP = EFFORTS, EFFORTS[:4], EFFORTS[:3], ("low", "high", "max")
 
@@ -137,7 +137,7 @@ def _own(company, k, m):
 
 
 def more(file):
-    """Models and prices that the owner of a site accepted since this file was written (town/site/newer.py). Read again whenever they changed, also in the middle of a run."""
+    """Models and prices that a site took over since this file was written (town/site/newer.py). Read again whenever they changed, also in the middle of a run."""
     when = file.stat().st_mtime_ns if file.exists() else None
     if (added["file"], added["when"]) == (file, when) or when is None:
         return
@@ -155,6 +155,11 @@ def more(file):
             if k in CATALOG[company]["models"]:
                 CATALOG[company]["models"][k] = {**CATALOG[company]["models"][k], "retires": day}
     added.update(file=file, when=when)
+
+
+def cheapest():
+    """The company and the name of the cheapest paid model of today, for examples and estimates."""
+    return min((m["in"] + m["out"], p, k) for p, c in CATALOG.items() if not c.get("plan") for k, m in c["models"].items() if m["in"] > 0 and m["age"] == "current" and not ended(p, k))[1:]
 
 
 def ended(provider, model):
