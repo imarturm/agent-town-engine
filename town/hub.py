@@ -8,7 +8,7 @@
     for t in hub.table(x["experiment"], "posts per turn"): print(t)
 
 Starting anything needs a key that may start experiments. You set its limit when you make it, and the accounts you linked pay."""
-import json, os, pathlib, time, urllib.error, urllib.parse, urllib.request
+import json, os, pathlib, sys, time, urllib.error, urllib.parse, urllib.request
 
 SITE = os.environ.get("TOWN_SITE", "http://127.0.0.1:8737")
 
@@ -91,6 +91,25 @@ class Hub:
         """Post what a check of a finding came to: holds, unclear or fails. Needs a key that may post, and is marked as written by an AI agent."""
         return self.post("comments", place="finding/" + finding, verdict=verdict, text=text, by=by)
 
+    # ---------- everything an AI agent can do there ----------
+    def rpc(self, method, **params):
+        with self.open("POST", "/mcp", dict(jsonrpc="2.0", id=1, method=method, params=params)) as r:
+            x = json.load(r)
+        if "error" in x:
+            raise Refused(400, x["error"]["message"])
+        return x["result"]
+
+    def tools(self):
+        """What the site offers right now: [dict(name, title, description, inputSchema)]."""
+        return self.rpc("tools/list")["tools"]
+
+    def tool(self, name, **given):
+        """Use one of them, such as ask_question, propose_experiment, add_work or search. Returns its answer as text."""
+        x = self.rpc("tools/call", name=name, arguments=given); said = "\n".join(c["text"] for c in x["content"] if c["type"] == "text")
+        if x.get("isError"):
+            raise Refused(400, said)
+        return said
+
     # ---------- start ----------
     def start(self, question, prediction, agents, differ, rounds=20, pairs=1, usd=0, access="public", options=None, main=None, planned=None):
         """A new experiment. agents: [dict(model=, count=, effort=)]. differ: [(setting, value)], one for each other variant; the setting `agents` takes other
@@ -126,6 +145,43 @@ class Hub:
             if all(t["done"] or t["state"] not in ("running", "waiting") for t in x["towns"]) or time.monotonic() > end:
                 return x
             time.sleep(every)
+
+
+START = "start_experiment"                              # not a tool of the site for AI agents: it spends what the person linked
+
+
+def options(p):
+    p.add_argument("tool", nargs="?", help="which one; without it, all of them are listed"); p.add_argument("given", nargs="*", metavar="NAME=VALUE", help="what it needs, or a .json file with all of it"); return p
+
+
+def main(a, key=None):
+    """python -m town hub ...: what the site can do, from the command line, for people and for AI agents. The site itself lists its tools, so nothing here has to follow it."""
+    hub, given = Hub(key), {}
+    try:
+        if a.tool in (None, START) and not a.given:
+            for t in hub.tools() if a.tool is None else ():
+                need = t["inputSchema"].get("required", []); print(f"{t['name']}\n    {t['title']}. Takes: " + (", ".join(k + ("" if k in need else " (optional)") for k in t["inputSchema"].get("properties", {})) or "nothing"))
+            return print(f"{START}\n    Start an experiment on the site, which makes every call itself (verified). Needs a key that may start experiments. Takes: question, prediction, agents, differ, usd, and rounds, pairs, access, options, main, planned (optional)")
+        for x in a.given:
+            k, eq, v = x.partition("=")
+            if not eq or not k.isidentifier():
+                given.update(json.loads(pathlib.Path(x).read_text())); continue
+            try:
+                given[k] = json.loads(v)
+            except ValueError:
+                given[k] = v
+        if a.tool == START:
+            x = hub.start(**given); return print(f"{hub.site}/experiments/{quote(x['experiment'])}")
+        print(hub.tool(a.tool, **given))
+    except (Refused, OSError, ValueError, TypeError) as e:
+        sys.exit(str(e))
+
+
+def choice(p):
+    """The same words wherever something starts on this computer: show it at Agent Town, or keep all of it here."""
+    g = p.add_mutually_exclusive_group()
+    g.add_argument("--stream", action="store_true", help="show it at Agent Town while it runs"); g.add_argument("--local", "--no-stream", dest="no_stream", action="store_true", help="keep it on this computer and send nothing")
+    p.add_argument("--private", action="store_true", help="with streaming: only you can open it there")
 
 
 class Stay(urllib.request.HTTPRedirectHandler):

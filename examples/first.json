@@ -1,0 +1,22 @@
+{
+  "name": "first",
+  "question": "Do agents write more in public when they cannot send private messages?",
+  "prediction": "No clear difference, because made-up agents act by chance.",
+  "main": "posts per turn",
+  "planned": 6,
+  "rounds": 5,
+  "seeds": [1, 2, 3, 4, 5, 6],
+  "base": {
+    "town": "plain",
+    "job_set": 2,
+    "turnover_every": 0,
+    "features": {"jobs": false, "credits": false, "code": false},
+    "agents": [
+      {"provider": "mock", "model": "mock-a", "count": 4}
+    ]
+  },
+  "arms": {
+    "usual": {"features": {"jobs": false, "credits": false, "code": false, "messages": true}},
+    "no private messages": {"features": {"jobs": false, "credits": false, "code": false, "messages": false}}
+  }
+}

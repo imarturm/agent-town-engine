@@ -117,9 +117,9 @@ def wandb(path, curves=(), ask=None):
 
 def table(file):
     """A file with one line for each run, or for each step of one: JSON lines, a JSON list, or CSV."""
-    f = pathlib.Path(file); s = f.read_text()
+    f = pathlib.Path(file); s = f.read_text(encoding="utf-8-sig"); lines = s.splitlines()
     try:
-        rs = list(csv.DictReader(s.splitlines())) if f.suffix == ".csv" else json.loads(s) if s.lstrip().startswith("[") else [json.loads(l) for l in s.splitlines() if l.strip()]
+        rs = list(csv.DictReader(lines, delimiter=max("\t;,", key=lines[0].count) if lines else ",")) if f.suffix.lower() in (".csv", ".tsv") else json.loads(s) if s.lstrip().startswith("[") else [json.loads(l) for l in s.splitlines() if l.strip()]
     except ValueError as e:
         raise program.Bad(f"{f.name} cannot be read: {e}") from None
     if not rs or not all(isinstance(r, dict) for r in rs):
@@ -179,6 +179,17 @@ def experiment(runs, question, by=(), only=(), code=None, note=None):
             seed = n
         used.add((arm, seed)); numbers, curves, broken = made(r, only)
         out.append(dict(arm=arm, seed=seed, state=r.get("state", "ok") if numbers or broken else "failed", numbers=numbers, curves=curves, **({"broken": broken} if broken else {})))
+    words, many = {}, [r["name"] for r in runs if sum(step is None for step, _ in r["rows"]) > 1]      # a number that is not read is named
+    for r in runs:
+        for _, m in r["rows"]:
+            for k, v in m.items():
+                if isinstance(v, str) and re.match(r"\s*([+-]?[\d.]|n/?a\b)", v, re.I) and (not only or k in only):
+                    words.setdefault(k, []).append(v)
+    told += [f"{k}: {len(vs)} {'cell holds' if len(vs) == 1 else 'cells hold'} no plain number and {'was' if len(vs) == 1 else 'were'} left out, such as {vs[0][:40]!r}. The page Add your work reads signs like % and 1,200" for k, vs in words.items()]
+    if many:
+        told.append(f"{len(many)} {'run has' if len(many) == 1 else 'runs have'} several lines without a step, such as {many[0]}: only the last number of each counts. Give each line a seed or a step")
+    if any(len({k[:60] for _, m in r["rows"] for k, v in m.items() if type(v) in (int, float) and (not only or k in only)}) > program.NUMBERS for r in runs):
+        told.append(f"A run keeps {program.NUMBERS} numbers, and some have more: choose them with --only")
     if len(arms) > 1 and len(arms) == len(runs) and not by:
         told.append("Every run is a variant of its own. To compare settings, name them, such as --by lr")
     spec = program.check({k: v for k, v in dict(question=question, arms=arms, seeds=list(dict.fromkeys(r["seed"] for r in out)), code=code, note=note).items() if v})
@@ -197,7 +208,7 @@ def main(a, site=None, key=None, log=print):
     try:
         runs = trackio(a.what) if a.source == "trackio" else wandb(a.what, split(a.curves)) if a.source == "wandb" else table(a.what)
         spec, rs, told = experiment(runs, a.question or f"What came out of {pathlib.Path(a.what).stem if a.source != 'wandb' else a.what}?", split(a.by), split(a.only), a.code, a.note)
-        log(program.printed(spec, rs)); [log(t) for t in told[:10]]
+        log(program.printed(spec, rs)); [log(t) for t in told]
         log(f"{len(rs)} runs, {len(spec['arms'])} variants")
         if not a.send:
             return log("Nothing was sent. Add --send to show it at Agent Town.")

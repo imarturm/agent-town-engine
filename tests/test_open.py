@@ -29,6 +29,23 @@ class CommandLine(unittest.TestCase):
         with zipfile.ZipFile(self.data / "first/first.eval") as z:
             self.assertIn("header.json", z.namelist()); self.assertGreater(len(z.namelist()), 10)
 
+    def test_mistakes_are_answered_in_words(self):
+        d = self.data; (d / "broken.json").write_text('{"seed": 1,}'); (d / "typo.json").write_text(json.dumps(dict(agents=AGENTS, turnover_evry=3))); (d / "paid.json").write_text(json.dumps(dict(agents=[dict(provider="anthropic", model="claude-opus-5-6", count=2)])))
+        (d / "other.json").write_text(json.dumps(dict(seed=2, max_rounds=4, agents=AGENTS))); (d / "exp.json").write_text(json.dumps(dict(name="x", question="q")))
+        self.town("run", "first", "--config", d / "a.json", "--rounds", 1)
+        for words, says in ((("run", "a", "--config", d / "nowhere.json"), "nowhere.json cannot be read"), (("run", "a", "--config", d / "broken.json"), "not valid JSON"), (("run", "a", "--config", d / "typo.json"), "There is no setting turnover_evry"),
+                            (("run", "a", "--config", d / "paid.json"), "needs a cap in US dollars"), (("run", "a"), "There is no run named a"), (("run", "a b"), "Run names use letters"), (("run", "first", "--config", d / "other.json"), "different config (seed)"),
+                            (("run", "first", "--rounds", 0), "a whole number from 1"), (("say", "first", "Hi", "--to", 99), "There is no agent 99"), (("experiment", d / "exp.json"), "needs prediction"), (("test", d / "nowhere.json"), "cannot be read")):
+            said = self.town(*words, fails=True); self.assertIn(says, said); self.assertNotIn("Traceback", said)
+        self.assertFalse((d / "a").exists()); self.assertIn("Everyone reads it", self.town("say", "first", "Hi")); self.assertIn("resume first", self.town("stop", "first")); self.assertIn("may go on", self.town("resume", "first"))
+
+    def test_a_run_whose_money_is_spent_ends_instead_of_waiting(self):
+        main = importlib.import_module(TOWN + ("" if TOWN == "town.local" else ".__main__")); from town import engine, providers
+        (self.data / "paid.json").write_text(json.dumps(dict(agents=[dict(provider="anthropic", model="claude-opus-5-6", count=2)], caps=dict(usd=dict(anthropic=.01)), town="plain", features=dict(code=False, jobs=False))))
+        with mock.patch.object(engine, "DATA", self.data), mock.patch.object(sys, "argv", ["town", "run", "paid", "--config", str(self.data / "paid.json"), "--wait", "--no-stream"]), mock.patch.object(main.time, "sleep", side_effect=AssertionError("it waits")), self.assertRaises(SystemExit) as e:
+            main.main()
+        self.assertIn("the next answer could cost up to $", str(e.exception)); self.assertIn("A new run can have a higher one", str(e.exception))
+
     def test_the_examples_are_right(self):
         from town import experiment, trial
         there = HERE / ("examples" if (HERE / "examples").is_dir() else "deploy/open/examples"); trial.check(json.loads((there / "insist.json").read_text()))

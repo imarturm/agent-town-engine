@@ -9,7 +9,7 @@ from .db import whole
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 IMAGE = "agent-town-sandbox:6"     # new tag for every change: running towns keep theirs
 LABEL = "agent-town-sandbox"
-MAX_CODE = 20_000
+MAX_CODE = 2_000_000
 
 
 class SandboxUnavailable(Exception):
@@ -73,7 +73,11 @@ def _drain(pipe):
 def image_id(image=None):
     if os.environ.get("TOWN_DOCK") and not image:
         return ask("image")
-    r = docker("image", "inspect", image or IMAGE, "--format", "{{.Id}}")
+    for wait in (.2, .8, 2, 0):                         # while the image is built anew its name points to nothing for a moment
+        r = docker("image", "inspect", image or IMAGE, "--format", "{{.Id}}")
+        if not r.returncode or image:
+            break
+        time.sleep(wait)
     if r.returncode and image:
         raise SandboxUnavailable(f"there is no Docker image named {image} on this computer")
     if r.returncode:
@@ -116,6 +120,9 @@ FLAGS = [
 ]
 
 
+START = ["/usr/bin/env", "-i", "PYTHONHASHSEED=0", "/usr/local/bin/python3", "-s", "-S", "-P", "-B", "/runner.py"]      # as in the image, which gives a program no more than 60 seconds
+
+
 def run(*a, **k):
     """See run_: this one waits for a place first. No time limit of a program begins before it has one."""
     if os.environ.get("TOWN_DOCK"):
@@ -145,7 +152,7 @@ def run_(code, entry=None, calls=(), *, wall_s=10, call_s=2.0, load_s=3.0, memor
     except (ValueError, TypeError) as e:
         return Result("error", f"Bad input: {type(e).__name__}", calls=blank)
     name = f"{LABEL}-{uuid.uuid4().hex[:12]}"
-    cmd = ["docker", "run", "--name", name, "--memory", f"{memory_mb}m", "--memory-swap", f"{memory_mb}m", *FLAGS, *(["--runtime", os.environ["TOWN_RUNTIME"]] if os.environ.get("TOWN_RUNTIME") else []), image or IMAGE]
+    cmd = ["docker", "run", "--name", name, "--memory", f"{memory_mb}m", "--memory-swap", f"{memory_mb}m", *FLAGS, *(["--runtime", os.environ["TOWN_RUNTIME"]] if os.environ.get("TOWN_RUNTIME") else []), "--entrypoint", "/usr/bin/timeout", image or IMAGE, "-s", "KILL", str(int(wall_s) + 50), *START]      # the container ends itself even if the engine has crashed
     t0 = time.monotonic()
     try:
         p = subprocess.Popen(cmd, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE, env=_env())

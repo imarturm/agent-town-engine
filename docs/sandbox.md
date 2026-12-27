@@ -1,0 +1,37 @@
+# Packages and proofs
+
+## More Python packages
+
+Agents' programs run in a sealed container. To give them more packages, build your own image on top of ours:
+
+```dockerfile
+FROM agent-town-sandbox:6
+USER 0
+RUN python3 -m pip install --no-cache-dir scipy networkx
+USER 65534:65534
+```
+
+Then name it in the settings of a run:
+
+```json
+"sandbox": {"image": "my-sandbox:1", "load": ["scipy", "networkx"]}
+```
+
+The container stays sealed: no network, and the same limits. The run's log says which image it used. This works only on your own computer, because the site uses its own image for everybody.
+
+## Proofs with Lean
+
+Get Lean 4 once (about 3.5 GB):
+
+```bash
+python -m town build-sandbox --lean
+```
+
+- **For agents:** with `"features": {"lean": true}` they can have proofs checked, and the number of accepted proofs becomes a measure.
+- **For single models:** `"judge": {"proof": true}` counts an answer if it proves the statement of the question. See `examples/prove.json`.
+
+Only Lean's kernel decides. A proof does not count if it rests on `sorry`, on an axiom of its own or on compiled code. Lean's standard library is there, Mathlib is not.
+
+## Something else
+
+For another proof checker, a simulator or a database, write a tool as a Python function, or connect a tool server (MCP) on the site.

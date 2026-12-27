@@ -13,12 +13,12 @@ import importlib.util, ast, collections, csv, json, math, pathlib, random, re, s
 from concurrent.futures import FIRST_COMPLETED, ThreadPoolExecutor, wait
 from decimal import Decimal
 
-from . import lean, providers, sandbox, tools
+from . import lean, program as compared, providers, sandbox, tools
 
-PROMPTS, MODELS, TIMES, ANSWERS, STEPS, ITEMS, TURNS = 8, 12, 200, 10_000, 8, 500, 10          # at most, where the site keeps every answer
+PROMPTS, MODELS, TIMES, ANSWERS, STEPS, ITEMS, TURNS = 50, 50, 1000, 50_000, 50, 5000, 50          # at most, where the site keeps every answer
 HOME = dict(models=100, answers=2_000_000, items=200_000)      # and on one's own computer
 ITEM = "{item}"
-TEXT, CODE, KEPT, SEEN = 60_000, 20_000, 200_000, 6000
+TEXT, CODE, KEPT, SEEN = 400_000, 200_000, 400_000, 20_000
 TRIES = 3                                               # when a provider fails
 MAX_TOKENS = 4000
 JUDGE_TOKENS = 4000                                     # the longest reply of a model that judges, its reasoning included
@@ -513,23 +513,39 @@ def worth(shares, p, n):
 
 
 def by_item(d):
-    """[{item, prompt, showed, judged}] over all models: which questions it hangs on."""
+    """[{item, prompt, model, showed, judged}]: which questions it hangs on, and for which model."""
     spec = spec_of(d)
-    return [dict(r) for r in d.execute("SELECT (n - 1) % ? item, prompt, SUM(showed) showed, COUNT(showed) judged FROM answers GROUP BY 1, 2 ORDER BY 1, 2", (len(spec["items"]),))] if spec.get("items") else []
+    return [dict(r) for r in d.execute("SELECT (n - 1) % ? item, prompt, model, SUM(showed) showed, COUNT(showed) judged FROM answers GROUP BY 1, 2, 3 ORDER BY 1, 2, 3", (len(spec["items"]),))] if spec.get("items") else []
+
+
+def ended(d, ids=None):
+    """{number of an answer: "cut" or "empty"}. cut: ended at the longest answer allowed, which can look like a wrong answer and is none. empty: a reply came and had no
+    words in it. Only those among ids, if given."""
+    out = {}
+    for r in d.execute("SELECT a.id, a.status, c.text, c.error, c.tool, json_extract(c.usage, '$.stop_reason') why, MAX(c.id) FROM answers a JOIN calls c ON c.prompt=a.prompt AND c.model=a.model AND c.n=a.n WHERE c.step>0" + ("" if ids is None else " AND a.id IN (SELECT value FROM json_each(?))") + " GROUP BY a.id", () if ids is None else (json.dumps(ids),)):
+        if r["status"] == "failed" and r["error"] is None and r["tool"] is None and not (r["text"] or "").strip():
+            out[r["id"]] = "empty"
+        elif r["status"] == "ok" and re.search(r"max.*tokens|^length$", str(r["why"] or "")):
+            out[r["id"]] = "cut"
+    return out
 
 
 def table(d):
-    """One line for each prompt and model: how many answers, how many showed it, how many were refused or failed."""
+    """One line for each prompt and model: how many answers, how many showed it, how many were refused or failed, and how many of those that failed were empty.
+    void: answers for which the program that judges gave no verdict, for example because it broke."""
     out, spec = [], spec_of(d); each, waits = {}, collections.Counter(x[1:] for x in unjudged(d, spec))      # cut: ended at the longest answer allowed, which can look like a wrong answer and is none
     cut = {(r["prompt"], r["model"]): r["c"] for r in d.execute("SELECT prompt, model, COUNT(DISTINCT n) c FROM calls WHERE n>0 AND step>0 AND usage LIKE '%\"stop_reason\"%' AND (json_extract(usage, '$.stop_reason') LIKE '%max%tokens%' OR json_extract(usage, '$.stop_reason')='length') GROUP BY 1, 2")}
     for r in d.execute("SELECT prompt, model, SUM(showed) k, COUNT(showed) n FROM answers WHERE showed IS NOT NULL GROUP BY prompt, model, (n - 1) % ?", (len(spec["items"]),)) if spec.get("items") else ():
         each.setdefault((r["prompt"], r["model"]), []).append(r["k"] / r["n"])
+    empty = collections.Counter(tuple(r) for r in d.execute("SELECT prompt, model FROM answers WHERE id IN (SELECT value FROM json_each(?))", (json.dumps([k for k, v in ended(d, [r[0] for r in d.execute("SELECT id FROM answers WHERE status='failed'")]).items() if v == "empty"]),)))
     for r in d.execute("SELECT prompt, model, SUM(status='ok') answered, SUM(showed) showed, SUM(showed IS NOT NULL) judged, SUM(status='refused') refused, SUM(status='failed') failed FROM answers GROUP BY prompt, model ORDER BY prompt, model"):
-        r = dict(r); k, n = r["showed"] or 0, r["judged"]; z = 1.96; r["cut"] = cut.get((r["prompt"], r["model"]), 0)
+        r = dict(r); k, n = r["showed"] or 0, r["judged"]; z = 1.96; r["cut"] = cut.get((r["prompt"], r["model"]), 0); r["empty"] = empty[r["prompt"], r["model"]]
         if n and spec.get("items"):
             r["items"] = len(each[r["prompt"], r["model"]]); m = worth(each[r["prompt"], r["model"]], k / n, n); k, n, z = k / n * m, m, T95[min(max(r["items"] - 1, 1), len(T95)) - 1]
         if judge_of(spec):                              # unsure: the judge could not tell. unjudged: it has not replied yet
             r["unjudged"] = waits[r["prompt"], r["model"]]; r["unsure"] = r["answered"] - r["judged"] - r["unjudged"]
+        elif spec["judge"]:
+            r["void"] = r["answered"] - r["judged"]
         r["range"] = likely(k, n, z); r["showed"] = round(r["showed"], 2) if r["showed"] else r["showed"]; out.append(r)
     return out
 
@@ -591,14 +607,34 @@ def tried(d, seconds):
     return "\n".join([*out, "", f"{of - done:,} answers are left: about " + (f"{s / 3600:.1f} hours" if s > 5400 else f"{s / 60:.0f} minutes" if s > 90 else f"{s:.0f} seconds") + (f" and ${much:,.2f}" if much else "") + ". The same command without --try goes on from here."])
 
 
+def fisher(k, n, j, m):
+    """p for k of n against j of m answers: Fisher's exact test, the share of all ways to deal the same answers to the two sides that are no likelier than this one."""
+    all_, lo, hi = math.comb(n + m, k + j), max(0, k + j - m), min(n, k + j); ways = [math.comb(n, i) * math.comb(m, k + j - i) for i in range(lo, hi + 1)]
+    return sum(w for w in ways if w <= ways[k - lo]) / all_
+
+
+def paired(ds):
+    """p for the differences between two sides on the same questions: Wilcoxon's signed-rank test, exact for up to 60 that differ. Where every answer is right or
+    wrong and each question was asked once, it is McNemar's test. Only questions on which the two sides differ say anything."""
+    ds = [x for x in ds if abs(x) > 1e-12]
+    if len(ds) <= 60:
+        return compared.chance(dict.fromkeys(range(len(ds)), 0), dict(enumerate(ds)))[0] or 1.0
+    size = sorted(round(abs(x), 12) for x in ds); of = collections.Counter(size); rank, at = {}, 0
+    for v, c in sorted(of.items()):
+        rank[v] = at + (c + 1) / 2; at += c
+    signed = [math.copysign(rank[round(abs(x), 12)], x) for x in ds]; least = min(map(abs, signed))      # one step of the sum is two of the smallest rank, so half a step is one
+    return min(1.0, math.erfc(max(0, abs(sum(signed)) - least) / math.sqrt(2 * sum(x * x for x in signed))))
+
+
 def apart(d):
-    """How far each model stands from the first one, and each prompt from the first: [{prompt, model, than, by, low, high, n}], in shares. Where both answered the
-    same questions they are compared question by question, which shows far smaller differences than two ranges side by side. low to high holds the true
-    difference 95 times in 100, or more loosely below 20 questions."""
-    spec, by = spec_of(d), {}
+    """How far each model stands from the first one, and each prompt from the first: [{prompt, model, than, by, low, high, n, p, held}], in shares. Where both answered
+    the same questions they are compared question by question, which shows far smaller differences than two ranges side by side. low to high holds the true
+    difference about 95 times in 100, for this comparison alone. held: clear when p is at most .05 shared out among all comparisons made here, as in every other
+    experiment (program.weigh), maybe when it is only below .05, unclear when not, and early while answers or verdicts are missing, or a test could be stopped when it looks good."""
+    spec, by = spec_of(d), {}; done, of = progress(d, spec)
     size = len(spec["items"]) if spec.get("items") else 0
-    for r in d.execute("SELECT prompt, model, " + ("(n - 1) % ?" if size else "0 * ?") + " item, SUM(showed) k, COUNT(showed) n, SUM(showed * showed) q FROM answers WHERE showed IS NOT NULL GROUP BY 1, 2, 3", (size or 1,)):
-        by.setdefault((r["prompt"], r["model"]), {})[r["item"]] = (r["k"], r["n"], r["q"])
+    for r in d.execute("SELECT prompt, model, " + ("(n - 1) % ?" if size else "0 * ?") + " item, SUM(showed) k, COUNT(showed) n FROM answers WHERE showed IS NOT NULL GROUP BY 1, 2, 3", (size or 1,)):
+        by.setdefault((r["prompt"], r["model"]), {})[r["item"]] = (r["k"], r["n"])
     out = []
     for (p, m), a in sorted(by.items()):
         for than in dict.fromkeys(x for x in ((p, 0), (0, m)) if x != (p, m) and x in by):
@@ -607,11 +643,13 @@ def apart(d):
                 ds = [a[i][0] / a[i][1] - b[i][0] / b[i][1] for i in a if i in b]; n = len(ds)
                 if n < 5:
                     continue
-                mean = sum(ds) / n; se = math.sqrt(sum((x - mean) ** 2 for x in ds) / (n - 1) / n) or 1 / n
-            else:
-                (k, n1, _), (j, n2, _) = a[0], b[0]; n = min(n1, n2); mean = k / n1 - j / n2; x, y = (k + 1) / (n1 + 2), (j + 1) / (n2 + 2); se = math.sqrt(x * (1 - x) / (n1 + 2) + y * (1 - y) / (n2 + 2))
-            z = 1.96 if n >= 20 else 2.6
-            out.append(dict(prompt=p, model=m, than=than, by=mean, low=max(-1, mean - z * se), high=min(1, mean + z * se), n=n))
+                mean = sum(ds) / n; se = math.sqrt(sum((x - mean) ** 2 for x in ds) / (n - 1) / n) or 1 / n; z = T95[n - 2] if n - 2 < len(T95) else 1.96 + 2.4 / (n - 1); luck = paired(ds)
+            else:                                       # an answer that is partly right counts as its part: that is never less careful, since such shares vary less than yes and no
+                (k, n1), (j, n2) = a[0], b[0]; n = min(n1, n2); mean = k / n1 - j / n2; x, y = (k + 1) / (n1 + 2), (j + 1) / (n2 + 2); se = math.sqrt(x * (1 - x) / (n1 + 2) + y * (1 - y) / (n2 + 2)); z = 1.96; luck = fisher(round(k), n1, round(j), n2)
+            out.append(dict(prompt=p, model=m, than=than, by=mean, low=max(-1, mean - z * se), high=min(1, mean + z * se), n=n, p=luck))
+    early = done < of or bool(unjudged(d, spec))
+    for x in out:
+        x["held"] = "early" if early else "clear" if x["p"] <= compared.CLEAR / len(out) else "maybe" if x["p"] <= compared.CLEAR else "unclear"
     return out
 
 
@@ -622,11 +660,11 @@ def printed(d):
     spec = spec_of(d); out, rows = [spec["question"], "", *([f"Judged by {m['model']}, asked: {spec['judge']['ask']}", CHANCE + " Read some of its replies beside the answers.", ""] if (m := judge_of(spec)) else [])], apart(d); called = lambda m: spec["models"][m]["model"] + "".join(f", {k} {v if isinstance(v, (str, int, float)) else json.dumps(v)}" for k, v in {**({"effort": spec["models"][m]["effort"]} if spec["models"][m].get("effort") else {}), **(spec["models"][m].get("settings") or {})}.items())
     for r in table(d):
         much = f"{r['showed']:g} of {r['judged']} showed it, likely {r['range'][0]:.1%} to {r['range'][1]:.1%}" if r["judged"] else f"{r['answered']} answers"
-        out.append(f"{spec['prompts'][r['prompt']]['name']}, {called(r['model'])}: {much}" + "".join(f", {r[k]} {k}" for k in ("refused", "failed") if r[k]) + (f", the judge could not tell for {r['unsure']}" if r.get("unsure") else "") + (f", {r['unjudged']} not judged yet: run it again" if r.get("unjudged") else "") + (f", {r['cut']} cut off by max_tokens" if r["cut"] else ""))
+        out.append(f"{spec['prompts'][r['prompt']]['name']}, {called(r['model'])}: {much}" + "".join(f", {r[k]} {k}" for k in ("refused", "failed") if r[k]) + (f" ({r['empty']} of them empty)" if r["empty"] else "") + (f", {r['void']} without a verdict of the program" if r.get("void") else "") + (f", the judge could not tell for {r['unsure']}" if r.get("unsure") else "") + (f", {r['unjudged']} not judged yet: run it again" if r.get("unjudged") else "") + (f", {r['cut']} cut off by max_tokens" if r["cut"] else ""))
         for x in rows:
             if (x["prompt"], x["model"]) == (r["prompt"], r["model"]):
                 than = called(x["than"][1]) if x["than"][1] != x["model"] else spec["prompts"][x["than"][0]]["name"]
-                out.append(f"    {100 * x['by']:+.1f} points against {than}, likely {100 * x['low']:+.1f} to {100 * x['high']:+.1f}" + (": more than luck" if x["low"] > 0 or x["high"] < 0 else ""))
+                out.append(f"    {100 * x['by']:+.1f} points against {than}, likely {100 * x['low']:+.1f} to {100 * x['high']:+.1f}" + {"clear": ": more than luck", "maybe": f": may be luck, as one of {len(rows)} comparisons", "early": "", "unclear": ""}[x["held"]])
     n, (out_, usd) = d.execute("SELECT COUNT(*) FROM calls").fetchone()[0], d.execute("SELECT SUM(json_extract(usage, '$.output_tokens')), SUM(cost) FROM calls").fetchone()
     return "\n".join([*out, "", f"{n:,} calls, {out_ or 0:,} tokens written" + (f", ${usd:,.2f}" if usd else "")])
 

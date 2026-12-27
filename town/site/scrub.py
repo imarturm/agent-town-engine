@@ -12,19 +12,33 @@ GAP = r"(?:[\W_]|\\u00[0-9a-f]{2}|%[0-9a-f]{2}|(?<![a-z])(?:dot|at)(?![a-z])){0,
 COMMON = {"root", "user", "admin", "runner", "ubuntu", "localhost", "local", "claude", "agent", "town", "test", "home", "macbook", "computer"}
 MAILERS = {"gmail", "googlemail", "outlook", "hotmail", "icloud", "yahoo", "proton", "protonmail", "me", "live", "example"}
 SECRET = re.compile(r"""(?<![A-Za-z0-9])(?:
-    sk-[\w-]{12,}(?:\.[\w-]+)* | (?:sk|rk)_(?:live|test)_\w{16,} | whsec_\w{20,} | AIza[\w-]{20,} | AQ\.[\w-]{16,} | ya29\.[\w-]{20,} | 1//0[\w-]{30,} | [0-9a-fA-F]{32}\.\w{16}
-    | (?:gh[pousr]_|github_pat_|glpat-|hf_|xai-|gsk_|xox[abeprs]-|pypi-AgE|ATATT3|lin_api_|ntn_|nvapi-|pplx-)[\w-]{16,} | (?:npm|r8|vcp)_\w{20,} | dapi[0-9a-f]{32} | SK[0-9a-f]{32}
+    sk-[\w-]{12,}(?:\.[\w-]+)* | (?:sk|rk)_(?:live|test)_\w{16,} | whsec_\w{20,} | AIza[\w-]{20,} | GOCSPX-[\w-]{20,} | AQ\.[\w-]{16,} | ya29\.[\w-]{20,} | 1//0[\w-]{30,} | [0-9a-fA-F]{32}\.\w{16}
+    | (?:gh[pousr]_|github_pat_|glpat-|hf_|xai-|gsk_|xox[abeprs]-|xapp-\d-|pypi-AgE|ATATT3|lin_api_|ntn_|nvapi-|pplx-)[\w-]{16,} | (?:npm|r8|vcp)_\w{20,} | dapi[0-9a-f]{32} | SK[0-9a-f]{32}
     | (?:AKIA|ASIA)[A-Z0-9]{16} | eyJ[\w-]{10,}\.eyJ[\w-]{10,}\.[\w-]+ | atg_[\w-]{20,} | SG\.[\w-]{16,}\.[\w-]{16,} | \d{8,10}:AA[\w-]{30,}
+    | key-[0-9a-f]{32} | do[opr]_v1_[0-9a-f]{40,} | shp(?:at|ca|pa|ss)_[0-9a-fA-F]{32} | sq0[a-z]{3}-[\w-]{22,} | hv[sb]\.[\w-]{24,} | dp\.[a-z]{2,5}\.[\w.-]{30,} | dckr_[a-z]{3}_[\w-]{20,} | sbp_[0-9a-f]{40}
+    | (?:csk|tvly|tskey)-(?=[\w-]{0,60}\d)[\w-]{24,} | (?:fw|secret|sb_secret|tgp_v1|fo1|fm\d[a-z]?|ph[cx]|figd|pscale_[a-z]{2,10}|lsv2_[a-z]{2}|glsa|sntry[su])_(?=[\w-]{0,60}\d)(?=[a-z\d_-]{0,60}[A-Z]|[0-9a-f_]{30})[\w+/=-]{22,}
+    | AGE-SECRET-KEY-1[A-Z0-9]{40,} | NRAK-[A-Z0-9]{27} | EAA(?=[A-Za-z]{0,60}\d)[A-Za-z0-9]{50,} | pat\w{14}\.[0-9a-f]{64} | [MNO][\w-]{23,27}\.[\w-]{6}\.[\w-]{27,}
     ) | (?<=hooks\.slack\.com/services/)[\w/]{20,} | (?:(?<=discord\.com/api/webhooks/)|(?<=discordapp\.com/api/webhooks/))\d+/[\w-]{20,}
     | (?<=://)[^\s:/@"'<>]{0,100}:[^\s@/"'<>]{1,200}(?=@)
-    | -----BEGIN\ [A-Z ]*PRIVATE\ KEY-----(?:[\s\S]{0,12000}?-----END\ [A-Z ]*PRIVATE\ KEY-----|(?:\s|\\[nr]|[\w-]{2,30}:\ [^\n\\]*|[A-Za-z0-9+/=]{20,})*)""", re.X)      # without its last line, a key goes on for as long as the lines look like one
+    | (?<=Private-Lines:\ )\d{1,3}(?:(?:\s|\\[nr])+[A-Za-z0-9+/=]{16,})+
+    | -----BEGIN\ [A-Z ]*PRIVATE\ KEY(?:\ BLOCK)?-----(?:[\s\S]{0,12000}?-----END\ [A-Z ]*PRIVATE\ KEY(?:\ BLOCK)?-----|(?:\s|\\[nr]|[\w-]{2,30}:\ [^\n\\]*|[A-Za-z0-9+/=]{20,})*)""", re.X)      # without its last line, a key goes on for as long as the lines look like one
 # What only its name gives away: DB_PASSWORD=..., password=... and what a program sends to say who it is. The name stays.
 NAME = r"[A-Z0-9_]{0,60}(?:PASSWORD|PASSWD|PASSPHRASE|SECRET|TOKEN|API_?KEY|ACCESS_KEY|PRIVATE_KEY)(?:_[A-Z0-9_]{0,40})?"
+WORD = r"[pPsStTaA](?i:(?<=p)ass(?:word|wd|phrase)|(?<=s)ecret|(?<=t)oken|(?<=p)rivate[_-]?key|(?<=a)(?:pi|ccess|ccount)[_-]?key)"      # any case, and at the end of a longer name: apiKey, x-api-key, client_secret
+ODD = r"(?=[^\s\\\x22'&]{0,200}\d)(?=[^\s\\\x22'&]{0,200}[a-z])"     # small letters and digits: no plain word, no number, and no code for a sign-in app
 NAMED = re.compile(rf"""((?<![A-Za-z0-9_]){NAME}\\?["']?\s{{0,3}}[=:]\s{{0,3}})(?:(\\?["'])(?![<$\[])[^"'\\\n]{{6,200}}|(?![<$\["'\\])[^\s"'`;,()\[\]{{}}<>\\]{{6,}}(?![\w(\[]))
     |((?i:(?<![a-z0-9])(?:password|passwd|secret|token|api_?key)=))(?=[^\s&"']{{0,60}}\d)(?=[^\s&"']{{0,60}}[a-z])[^\s&"'`;,()\[\]{{}}<>]{{6,}}
     |((?i:\b(?:bearer|basic))\s{{1,3}})(?=[\w.~+/=-]{{0,200}}\d)[\w.~+/=-]{{16,}}""", re.X)
-ENDS = "com|org|net|edu|gov|mil|int|info|biz|io|ai|dev|app|xyz|tech|cloud|online|email|pro|me|co|eu|us|uk|de|fr|es|it|nl|be|ch|at|pl|cz|se|no|dk|fi|ie|pt|gr|ro|hu|ua|ru|tr|il|in|cn|jp|kr|tw|hk|sg|au|nz|ca|br|mx|ar|cl|za"
-MAIL = re.compile(rf"(?<![\w.+-])(?!git@)[\w.+-]{{1,64}}@(?!(?:[\w-]+\.){{0,3}}example\.)(?:[a-z0-9-]{{1,63}}\.){{1,6}}(?:{ENDS})(?![\w(-]|\.\w)", re.I)      # known endings only: x@self.weight is a product of matrices
+SMALL = re.compile(rf"""({WORD}(?:\\?["']?\s{{0,3}}[=:]\s{{0,3}}\\?["'](?={ODD}[^\s"'\\<>${{}}()\[\]]{{8,}}\\?["'])|(?<!oken)(?:\\?["']?:\s{{1,3}}|=|\s=\s)(?={ODD}[^\s"'`;,()\[\]{{}}<>\\]{{8,}}(?![\w(\[]))))[^\s"'\\`;,()\[\]{{}}<>$]+""", re.X)
+# Each of these is looked for only where its word is.
+RARE = [("sig", re.compile(r"([?&](?:sig|signature|x-amz-signature|x-amz-security-token)=)[\w.~+/%=-]{20,}", re.I)),
+        ("authorization", re.compile(r"""(authorization\\?["']?:\s{0,3}\\?["']?(?:token|key)\s{1,3})[\w.~+/=-]{16,}""", re.I)),
+        ("cookie", re.compile(r"""(\b(?:set-)?cookie\\?["']?:\s{0,3}\\?["']?)(?=[^\n"'=]{1,60}=[^\s"']{12})[^\n"'\\]{16,4000}""", re.I)),
+        ("curl", re.compile(r"""(\bcurl\s(?:[^\n]{0,300}?\s)?(?:-u|--user)\s{1,3}["']?[\w.@+-]{1,100}:)[^\s"'$<]{6,}""")),
+        ("wandb login", re.compile(r"(\bwandb login\s(?:--relogin\s)?\s{0,3})[0-9a-f]{40}"))]
+ENDS = "com|org|net|edu|gov|mil|int|info|biz|io|ai|dev|app|xyz|tech|cloud|online|email|pro|me|co|eu|us|uk|de|fr|es|it|nl|be|ch|at|pl|cz|se|no|dk|fi|ie|pt|gr|ro|hu|ua|ru|tr|il|in|cn|jp|kr|tw|hk|sg|au|nz|ca|br|mx|ar|cl|za|gg|sh|tv|fm|lu|lv|lt|ee|sk|hr|rs|bg|li|mt|cy|kz|vn|th|ph|pk|bd|lk|ng|ke|eg|sa|ae|qa|pe|ec|uy|ve"
+AT = r"(?:@|%40|\\u0040|&\#64;|\s?[(\[](?:at|@)[)\]]\s?)"
+MAIL = re.compile(rf"(?<![\w.+-])(?!git@)[\w.+-]{{1,64}}{AT}(?!(?:[\w-]+\.){{0,3}}example\.)(?:[a-z0-9-]{{1,63}}(?:\.|\s?[(\[](?:dot|\.)[)\]]\s?)){{1,6}}(?:{ENDS})(?![\w(-]|\.\w)", re.I)      # known endings only: x@self.weight is a product of matrices
 PLACES = re.compile(r"""(?:/private)?/var/folders/[^\s"'<>)\]]+|(?:(?:/|%2F)(?:Users|home)|[A-Za-z]:\\+Users)(?:[/\\]|%2F)+[^\s"'<>)\]/\\]+""")
 TOKEN = re.compile(r"[\w.~+/-]{12,}")
 
@@ -128,8 +142,14 @@ def text(s, prints=()):
     if _mine is None:
         load()
     s = s.replace(CONTACT, HOLD)
-    s = NAMED.sub(lambda m: (m[1] or m[3] or m[4]) + (m[2] or "") + "[key]", SECRET.sub("[key]", s))
-    s = MAIL.sub(GONE, _mine.sub(GONE, PLACES.sub(GONE, s)))
+    s = SMALL.sub(r"\1[key]", NAMED.sub(lambda m: (m[1] or m[3] or m[4]) + (m[2] or "") + "[key]", SECRET.sub("[key]", s)))
+    low = s.lower()
+    for word, rare in RARE:
+        if word in low:
+            s = rare.sub(r"\1[key]", s)
+    if "Users" in s or "home" in s or "/var/folders/" in s:      # without one of these there is no such folder; looking for the words is a hundred times quicker
+        s = PLACES.sub(GONE, s)
+    s = MAIL.sub(GONE, _mine.sub(GONE, s))
     if prints:                                          # stored keys of an unusual shape: only their hashes are known here
         s = TOKEN.sub(lambda m: "[key]" if fingerprint(m[0]) in prints else m[0], s)
     return s.replace(HOLD, CONTACT)
@@ -184,7 +204,7 @@ def clean(x, prints=()):
                 continue
             if k == "spec":
                 v = spec(v)
-            out[text(k, prints) if isinstance(k, str) else k] = settings(v) if k == "settings" and v is not None else "[key]" if isinstance(v, str) and len(v) > 5 and isinstance(k, str) and re.fullmatch(NAME, k) else clean(v, prints)
+            out[text(k, prints) if isinstance(k, str) else k] = settings(v) if k == "settings" and v is not None else "[key]" if isinstance(v, str) and len(v) > 5 and isinstance(k, str) and (re.fullmatch(NAME, k) or type(v) is not Own and re.fullmatch(r"[\w-]{0,40}" + WORD, k) and re.fullmatch(ODD + r"\S{8,}", v)) else clean(v, prints)
         return out
     if isinstance(x, (list, tuple)):
         return [clean(v, prints) for v in x]

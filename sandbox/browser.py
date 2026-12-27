@@ -1,0 +1,273 @@
+"""Runs inside the browser's container: opens one page, does what it was told (keys, clicks, waiting) and says what there was to see and read.
+The container has no network and nothing of the computer in it. Everything printed here is untrusted by the host, pictures too: they go out as plain pixels."""
+import base64, io, json, os, subprocess, sys, time, zlib
+
+from PIL import Image
+
+AT = "http://page.invalid/"
+FLAGS = ["--headless", "--no-sandbox", "--remote-debugging-pipe", "--user-data-dir=/tmp/u", "--no-first-run", "--no-default-browser-check", "--disable-dev-shm-usage", "--disable-extensions",
+         "--disable-background-networking", "--disable-component-update", "--disable-sync", "--disable-breakpad", "--mute-audio", "--hide-scrollbars", "--force-color-profile=srgb",
+         "--autoplay-policy=no-user-gesture-required", "--use-gl=angle", "--use-angle=gl-egl", "--ignore-gpu-blocklist"]
+KEYS = {"arrowleft": ("ArrowLeft", 37), "arrowup": ("ArrowUp", 38), "arrowright": ("ArrowRight", 39), "arrowdown": ("ArrowDown", 40), "enter": ("Enter", 13), "escape": ("Escape", 27), "tab": ("Tab", 9),
+        "backspace": ("Backspace", 8), "delete": ("Delete", 46), "shift": ("Shift", 16), "control": ("Control", 17), "alt": ("Alt", 18), "home": ("Home", 36), "end": ("End", 35), "pageup": ("PageUp", 33), "pagedown": ("PageDown", 34)}
+NEAR = {"left": "arrowleft", "right": "arrowright", "up": "arrowup", "down": "arrowdown", "esc": "escape", "return": "enter", "ctrl": "control", "space": " ", "spacebar": " "}
+
+
+class Over(Exception):
+    pass
+
+
+class Browser:
+    def __init__(self, until):
+        self.until, self.n, self.buf, self.said, self.page = until, 0, b"", [], None
+        r, self.out = os.pipe(); self.inp, w = os.pipe()
+        def place():
+            a, b = os.dup(r), os.dup(w); os.dup2(a, 3); os.dup2(b, 4)
+        # The pipes must not be numbers 3 and 4 themselves when they are moved there.
+        self.p = subprocess.Popen(["/usr/bin/chromium", *FLAGS, "about:blank"], stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, preexec_fn=place, close_fds=False)
+        os.close(r); os.close(w); os.set_blocking(self.inp, False)
+
+    def send(self, method, session=True, **params):
+        self.n += 1
+        m = {"id": self.n, "method": method, "params": params}
+        if session and self.page:
+            m["sessionId"] = self.page
+        data = json.dumps(m).encode() + b"\0"
+        while data:
+            data = data[os.write(self.out, data):]
+        return self.n
+
+    def read(self, most=None):
+        """The next message, or None when `most` seconds are over."""
+        end = min(self.until, time.monotonic() + most) if most is not None else self.until
+        while b"\0" not in self.buf:
+            if time.monotonic() > self.until:
+                raise Over
+            if time.monotonic() > end:
+                return None
+            try:
+                got = os.read(self.inp, 1 << 20)
+                if not got:
+                    raise Over
+                self.buf += got
+            except BlockingIOError:
+                if self.p.poll() is not None:
+                    raise Over
+                time.sleep(.002)
+        raw, self.buf = self.buf.split(b"\0", 1)
+        m = json.loads(raw)
+        if "method" in m:
+            self.happened(m["method"], m["params"])
+        return m
+
+    def ask(self, method, session=True, **params):
+        n = self.send(method, session, **params)
+        while True:
+            m = self.read()
+            if m.get("id") == n:
+                if "error" in m:
+                    raise ValueError(str(m["error"].get("message"))[:300])
+                return m["result"]
+
+    def note(self, kind, text):
+        self.said.append([kind, " ".join(str(text).split())[:400]])
+
+    def happened(self, what, p):
+        if what == "Fetch.requestPaused":
+            u = p["request"]["url"]
+            if u == AT and not self.served:
+                self.served = True
+                self.send("Fetch.fulfillRequest", requestId=p["requestId"], responseCode=200, responseHeaders=[{"name": "Content-Type", "value": "text/html; charset=utf-8"}, {"name": "Content-Security-Policy", "value": self.rules}], body=base64.b64encode(self.html.encode()).decode())
+            else:
+                self.send("Fetch.failRequest", requestId=p["requestId"], errorReason="Aborted")
+                if not u.endswith("/favicon.ico"):
+                    self.note("error", f"The page asked for {u[:200]}, which it cannot load")
+        elif what == "Page.loadEventFired":
+            self.loaded = True
+        elif what == "Page.javascriptDialogOpening":
+            self.note("dialog", p.get("message")); self.send("Page.handleJavaScriptDialog", accept=True)
+        elif what == "Runtime.exceptionThrown":
+            d = p["exceptionDetails"]; text = (d.get("exception") or {}).get("description") or d.get("text")
+            self.note("error", f"{str(text).splitlines()[0] if text else 'error'} (line {d.get('lineNumber', 0) + 1})")
+        elif what == "Runtime.consoleAPICalled":
+            self.note(p["type"], " ".join(str(a.get("value", a.get("description", a.get("type")))) for a in p["args"]))
+        elif what == "Log.entryAdded" and p["entry"]["level"] in ("error", "warning") and not (p["entry"].get("url") or "").endswith("/favicon.ico") and "directive 'webrtc'" not in p["entry"]["text"] and "GL Driver Message" not in p["entry"]["text"]:
+            self.note(p["entry"]["level"], p["entry"]["text"])
+        elif what in ("Inspector.targetCrashed", "Target.targetCrashed"):
+            self.note("error", "The page crashed"); raise Over
+
+    def js(self, code):
+        r = self.ask("Runtime.evaluate", expression=code, awaitPromise=True, returnByValue=True, userGesture=True)
+        if d := r.get("exceptionDetails"):
+            return "Error: " + str((d.get("exception") or {}).get("description") or d.get("text")).splitlines()[0][:300]
+        v = r["result"]
+        return v["value"] if "value" in v else v.get("description", v.get("type"))
+
+    def go(self, ms):
+        left = (self.until - time.monotonic() - 4) * 1000
+        if left <= 0:
+            raise Over
+        try:
+            did = self.js(f"__go({ms}, {left:.0f})")
+        except ValueError:
+            self.note("error", "The page went away from itself"); raise Over
+        self.time += did if isinstance(did, (int, float)) else 0
+        if not isinstance(did, (int, float)) or did < ms - 1:
+            raise Over
+
+    def shoot(self):
+        raw = base64.b64decode(self.ask("Page.captureScreenshot", format="png")["data"])
+        im = Image.open(io.BytesIO(raw)).convert("RGB")
+        return [im.width, im.height, base64.b64encode(zlib.compress(im.tobytes(), 6)).decode(), round(self.time)]
+
+    def key(self, name, down):
+        low = str(name).lower() if len(str(name)) > 1 else str(name)
+        low = NEAR.get(low, low)
+        if low in KEYS:
+            k, n = KEYS[low]; code, text = k + ("Left" if k in ("Shift", "Control", "Alt") else ""), "\r" if k == "Enter" else ""
+        elif len(low) == 1:
+            k, up = low, low.upper(); n = 32 if k == " " else ord(up) if up.isascii() and up.isalnum() else 0
+            code, text = "Space" if k == " " else f"Key{up}" if up.isascii() and up.isalpha() else f"Digit{k}" if k.isdigit() else "", k
+        else:
+            raise ValueError(f"there is no key called {str(name)[:30]}")
+        self.ask("Input.dispatchKeyEvent", type=("keyDown" if text else "rawKeyDown") if down else "keyUp", key=k, code=code, windowsVirtualKeyCode=n, nativeVirtualKeyCode=n, **({"text": text} if text and down else {}))
+
+    def point(self, what, x, y, pressed=False):
+        if self.touch:
+            if what != "mouseMoved" or pressed:
+                self.ask("Input.dispatchTouchEvent", type={"mousePressed": "touchStart", "mouseReleased": "touchEnd", "mouseMoved": "touchMove"}[what], touchPoints=[] if what == "mouseReleased" else [{"x": x, "y": y}])
+        else:
+            self.ask("Input.dispatchMouseEvent", type=what, x=x, y=y, button="left" if pressed or what != "mouseMoved" else "none", buttons=int(pressed and what != "mouseReleased"), clickCount=int(what != "mouseMoved"))
+        if what == "mouseMoved":
+            self.js("__go(0, 1000)")                    # the browser hands a move to the page with its next picture: wait for it, so that it comes at its own moment of the page's clock
+
+    def acts(self, s, pictures, most, new=True, seat=None):
+        """One step, as a generator: it says how many milliseconds of the page's time should pass before it goes on. It ends with what the step says, if anything."""
+        ms = lambda k, usual: min(120_000, max(0, float(s.get(k, usual))))
+        if "wait" in s:
+            yield ms("wait", 0)
+        elif "key" in s:
+            ks = s["key"] if isinstance(s["key"], list) else [s["key"]]
+            for k in ks: self.key(k, True)
+            yield ms("for", 80)
+            for k in ks: self.key(k, False)
+            yield 34
+        elif "type" in s:
+            for c in str(s["type"])[:2000]:
+                self.key("enter" if c == "\n" else c, True); self.key("enter" if c == "\n" else c, False)
+            yield 50
+        elif "click" in s:
+            x, y = map(float, s["click"])
+            self.point("mouseMoved", x, y); self.point("mousePressed", x, y, True); yield ms("for", 50); self.point("mouseReleased", x, y, True); yield 34
+        elif "drag" in s:
+            at = [list(map(float, p)) for p in s["drag"]]; steps = [(a[0] + (b[0] - a[0]) * i / 10, a[1] + (b[1] - a[1]) * i / 10) for a, b in zip(at, at[1:]) for i in range(1, 11)]
+            self.point("mouseMoved", *at[0]); self.point("mousePressed", *at[0], True)
+            for p in steps:
+                self.point("mouseMoved", *p, True); yield ms("for", 300) / len(steps)
+            self.point("mouseReleased", *at[-1], True); yield 34
+        elif "move" in s:
+            self.point("mouseMoved", *map(float, s["move"])); yield 34
+        elif "scroll" in s:
+            self.ask("Input.dispatchMouseEvent", type="mouseWheel", x=self.w / 2, y=self.h / 2, deltaX=0, deltaY=float(s["scroll"])); yield 200
+        elif "js" in s:
+            v = self.js(str(s["js"])); yield 17
+            return v if isinstance(v, str) else json.dumps(v)
+        elif s.get("look"):
+            if new and len(pictures) < most:
+                pictures.append(self.shoot() + ([seat] if seat else []))
+        else:
+            raise ValueError("no such step")
+
+    def do(self, s, *a):
+        g = self.acts(s, *a)
+        try:
+            while True:
+                self.go(next(g))
+        except StopIteration as e:
+            return e.value
+
+    def sit(self, seat):
+        """Whoever acts or looks now: a page can read it."""
+        if seat != self.seat:
+            self.seat = seat; self.js(f"window.playerNow = {int(seat)}")
+
+    def together(self, xs, pictures, most, new):
+        """The steps of several players at the same time: one clock, and each player's next step as soon as its last one is over. Gives [[seat * 1000 + step, what it says]]."""
+        self.js("window.playersNow = " + json.dumps([str(x["name"])[:60] for x in xs])); self.seat = None
+        said, lanes, each = [], [], max(1, most // len(xs))
+        def lane(x, mine):
+            for i, s in enumerate(x["do"]):
+                try:
+                    v = yield from self.acts(s, mine, each - 1, new, x["player"])
+                except (ValueError, TypeError, KeyError, IndexError) as e:
+                    v = f"Not done: {str(e)[:200]}"
+                if v is not None and new:
+                    said.append([x["player"] * 1000 + i, str(v)[:4000]])
+        for x in xs:
+            mine = []; lanes.append([self.time, x["player"], lane(x, mine), mine])
+        going = list(lanes)
+        while going:
+            n = min(going, key=lambda l: (l[0], l[1]))
+            if n[0] > self.time + .001:
+                self.go(n[0] - self.time)
+            self.sit(n[1])
+            try:
+                n[0] = self.time + next(n[2])
+            except StopIteration:
+                going.remove(n)
+        for _, seat, _, mine in lanes:                    # what each sees at the end, from its own seat
+            self.sit(seat); self.go(34)
+            if new:
+                mine.append(self.shoot() + [seat]); pictures.extend(mine)
+        return said
+
+
+def main():
+    q = json.loads(sys.stdin.buffer.read())
+    print(json.dumps({"locked": True}), flush=True)
+    out = dict(pictures=[], said=[], console=[], text="", played=0, over=False)
+    b = Browser(time.monotonic() + q["seconds"])
+    b.html, b.rules, b.served, b.loaded, b.time, b.w, b.h, b.touch = q["html"], q["rules"], False, False, 0, q["width"], q["height"], q["touch"]; b.seat = None
+    try:
+        t = b.ask("Target.createTarget", False, url="about:blank")["targetId"]
+        b.page = b.ask("Target.attachToTarget", False, targetId=t, flatten=True)["sessionId"]
+        for m in ("Page.enable", "Runtime.enable", "Log.enable"):
+            b.ask(m)
+        b.ask("Emulation.setDeviceMetricsOverride", width=b.w, height=b.h, deviceScaleFactor=1, mobile=False)     # a phone would shrink a page that names no width; the frame in which people see it does not
+        if b.touch:
+            b.ask("Emulation.setTouchEmulationEnabled", enabled=True)
+        b.ask("Page.addScriptToEvaluateOnNewDocument", source=open("/clock.js").read())
+        if b.touch:                                      # else the browser takes a finger for scrolling and tells the page about it by the real clock, so the same steps would not give the same game
+            b.ask("Page.addScriptToEvaluateOnNewDocument", source="{ const s = new CSSStyleSheet(); s.replaceSync('* { touch-action: none !important }'); document.adoptedStyleSheets = [s]; }")
+        b.ask("Fetch.enable", patterns=[{"urlPattern": "*"}])
+        b.ask("Page.navigate", url=AT)
+        end = time.monotonic() + 20
+        while not b.loaded and time.monotonic() < end:
+            b.read(.1)
+        b.go(300)
+        for i, s in enumerate(q["steps"]):
+            if i == q["from"] > 0:                        # what came before was played earlier, and is played again only to get here
+                b.said = []
+            if "all" in s:
+                out["said"] += b.together(s["all"], out["pictures"], q["pictures"], i >= q["from"]); continue
+            try:
+                v = b.do(s, out["pictures"], q["pictures"] - 1, i >= q["from"])
+            except (ValueError, TypeError, KeyError, IndexError) as e:
+                v = f"Not done: {str(e)[:200]}"
+            if v is not None and i >= q["from"]:
+                out["said"].append([i, str(v)[:4000]])
+    except Over:
+        out["over"] = True
+    b.until = time.monotonic() + 5                      # the last picture, also when time was over
+    try:
+        if not (q["steps"] and "all" in q["steps"][-1] and out["pictures"]):
+            out["pictures"].append(b.shoot())
+        out["text"] = str(b.js("document.body ? document.body.innerText : ''"))[:6000]
+    except (Over, ValueError):
+        b.note("error", "The page does not answer any more. It may be in a loop that never ends")
+    b.p.kill()
+    out["console"], out["played"] = b.said[:60], round(b.time)
+    print(json.dumps(out), flush=True)
+
+
+main()

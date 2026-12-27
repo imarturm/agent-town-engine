@@ -11,7 +11,7 @@ from .db import insert, one, whole
 
 DEFAULTS = dict(brief="", tools=[], tool=dict(output=4000, input=6000, state=200_000), find=dict(found=10, shown=300), poll=None, ask=dict(each=3, chars=12_000, answer=6000))
 NEW = ("search", "tools", "ask", "numpy", "lean", "poll")
-MOST, BRIEF, NOTE, CODE = 24, 12_000, 1500, 20_000
+MOST, BRIEF, NOTE, CODE = 100, 100_000, 5000, 200_000
 NAME = r"[a-z][a-z0-9_]{1,39}"
 
 
@@ -32,6 +32,8 @@ def check(c):
             raise ValueError(f"a tool needs a name of small letters, digits and _, and a description of up to {NOTE} characters")
         if ("code" in t) == ("server" in t) or "code" in t and not (isinstance(t["code"], str) and 0 < len(t["code"]) <= CODE):
             raise ValueError("a tool is either a program or a tool on a server")
+        if odd := set(t) - {"name", "note", "code", "server", "tool", "schema", "host", "ends"}:
+            raise ValueError(f"the tool {t['name']} has no setting {', '.join(sorted(odd))}")
         if "code" in t:
             try:                                        # reading only: it runs nowhere but in the sandbox
                 ast.parse(t["code"])

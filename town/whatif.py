@@ -51,6 +51,7 @@ def cut(db, rnd):
             db.execute(f"DELETE FROM {t} WHERE at>=?", (before,))
     db.execute("DELETE FROM turns WHERE round>=?", (rnd,))
     db.execute("DELETE FROM rounds WHERE round>=?", (rnd,))
+    db.execute("DELETE FROM names WHERE agent NOT IN (SELECT id FROM agents)")      # one that came later with a name from another run
     db.execute("DROP TABLE temp.later")
 
 
@@ -128,6 +129,8 @@ def look(name, change, rounds=5):
         rnd, says, met = told(db, change)
         if not change.get("more") and not one(db, "SELECT 1 FROM rounds WHERE round=?", rnd):
             raise ValueError(f"the town never had a round {rnd}, so there is nothing to compare with")
+        if old.get("pace") == "own" and one(db, "SELECT 1 FROM turns t JOIN rounds r ON r.round=? LEFT JOIN done d ON d.turn=t.id WHERE t.round<r.round AND (d.at IS NULL OR d.at>r.at)", rnd):
+            raise ValueError(f"an agent was in the middle of its turn when round {rnd} began, so the run cannot be cut there. Take another round")
         here = [dict(r) for r in db.execute("SELECT * FROM agents WHERE role IS NULL AND joined_round<=? AND id NOT IN (SELECT agent FROM retirements WHERE round<?)", (rnd, rnd))]
         steps = max(1, (one(db, "SELECT COUNT(*) FROM applied") or 0) / max(1, one(db, "SELECT COUNT(*) FROM turns")))
         read = (one(db, "SELECT AVG(LENGTH(prompt)) FROM (SELECT prompt FROM turns WHERE round<=? ORDER BY id DESC LIMIT 200)", rnd) or 0) + len(one(db, "SELECT value FROM meta WHERE key='system_prompt'") or "")

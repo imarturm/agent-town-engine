@@ -1,4 +1,6 @@
 """An optional part of a town (features.history): each agent sees its own earlier turns again, word for word, as one growing text."""
+import json
+
 from .db import one
 
 BREAK = "\n\n"
@@ -36,6 +38,10 @@ def kept(db, agent, before, most):
     """The turns (id, text) shown again in turn `before`. When they grow past `most` characters the older ones go, down to half
     of it, all at once: so the text mostly only grows, and what a provider has cached of it stays valid. It follows from the log alone."""
     out, size = [], 0
+    if there := db.execute("SELECT past FROM arrivals WHERE agent=?", (agent,)).fetchone() if one(db, "SELECT 1 FROM sqlite_master WHERE name='arrivals'") else None:
+        out = [(0, s) for s in json.loads(there[0] or "[]")]; size = sum(len(s) for _, s in out)      # what it lived through in another run comes first; those turns have no number here
+        while len(out) > 1 and size > most // 2:
+            size -= len(out.pop(0)[1])
     for (t,) in db.execute("SELECT id FROM turns WHERE agent=? AND id<? ORDER BY id", (agent, before)).fetchall():
         s = turn_text(db, t)
         if s:

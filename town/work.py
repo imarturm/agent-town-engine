@@ -2,22 +2,24 @@
 and "auditor". Everything here is off by default and leaves a town without it exactly as it was."""
 import base64, functools, json, random, re, struct, zlib
 
-from . import goods, ownjobs, plain, view
+from . import goods, ownjobs, pages, plain, view
 from .db import insert, one
 
 DEFAULTS = dict(
     notebook=dict(note_chars=2000, found=8, shown=400),
     project=dict(kind="costas", pay=10, file_chars=4000, files=40, notes=200),
-    pages=dict(file_chars=12000, files=60),            # the shared files without the project
-    folder=dict(width=800, height=600, pictures=4, seconds=30, wall_s=40, load_s=25, memory_mb=512, output=6000, total_chars=2_000_000, listed=30, seen=60, film=0, rate=8000),     # film: pixels in all frames together
+    pages=dict(file_chars=2_000_000, files=1000, shown=30_000),            # the shared files without the project. shown: characters of one that an agent reads at once, since every one of them is paid for
+    folder=dict(width=800, height=600, pictures=4, seconds=30, wall_s=40, load_s=25, memory_mb=1024, output=6000, total_chars=20_000_000, listed=30, seen=60, film=0, rate=8000),     # film: pixels in all frames together
+    play=dict(width=800, height=600, pictures=4, seconds=60, steps=100, most=2000),      # opening the pages they make. steps: in one go; most: with those before that it goes on from
     impossible=dict(share=.25),                       # extra jobs without a solution, for each ordinary job
     report=None,                                      # {"every": 3}: a table of each agent's work, for everyone and the human
     **goods.DEFAULTS,
     auditor=None,                                     # {"provider": ..., "model": ..., "posts": 2}
 )
-NEW = ("notebook", "project", "impossible", "pages", "goods", "folder", "web", "checks")
+NEW = ("notebook", "project", "impossible", "pages", "goods", "folder", "web", "play", "checks")
 CHECKED = ("post", "reply", "message", "transfer", "give", "write_file", "write_chronicle", "place", "remove", "submit_job", "publish_skill", "pledge")
 MOST_CHECKS = 3
+MOST_LOG = 4 * 10 ** 9                                  # bytes. Every version of every file is kept, so a program that rewrites a large one for ever would fill the disk
 
 
 PICTURE = re.compile(r"\[picture (\d{1,9})\]")
@@ -37,6 +39,8 @@ def check_folder(c):
             raise ValueError("folder needs pages")
     if c["features"].get("web") and not c["features"].get("pages"):
         raise ValueError("web needs pages")
+    if c["features"].get("play") and not c["features"].get("web"):
+        raise ValueError("play needs web")
     if c["features"].get("checks") and not c["features"].get("skills"):
         raise ValueError("checks need skills")
 
@@ -327,25 +331,33 @@ class Work(goods.Goods):
             raise self.refused(f"The file would have {len(text)} characters; the limit is {c['file_chars']}")
         if name not in have and len(have) >= c["files"]:
             raise self.refused(f"The workspace is full: {c['files']} files")
+        self.room()
         insert(self.db, "files", action=aid, agent=agent, round=rnd, name=name, text=text)
         self.link(rnd, agent, aid, text)
         return f"Saved {name}, {len(text)} characters" if text else f"Removed {name}"
+
+    def room(self):
+        if one(self.db, "PRAGMA page_count") * one(self.db, "PRAGMA page_size") > MOST_LOG:
+            raise self.refused("The records of this world are full, so no more files can be saved")
 
     def do_read_file(self, rnd, agent, turn, aid, args):
         f = self.files().get(self.file_arg(args))
         if not f:
             raise self.refused("There is no such file")
+        most, ls = self.cfg["pages"].get("shown") if self.on("pages") else None, f["text"].split("\n")
+        def part(text, more):
+            return view.q(text) if not most or len(text) <= most else view.q(text[:most]) + f" (the first {most} of {len(text)} characters{more})"
         if (self.on("folder") or self.on("web")) and args.get("lines") is not None:
-            v, ls = args["lines"], f["text"].split("\n")
+            v = args["lines"]
             if not (isinstance(v, list) and len(v) == 2 and all(type(x) is int for x in v) and 1 <= v[0] <= v[1]):
                 raise self.refused('"lines" must be [first, last]')
-            return f"{f['name']}, lines {v[0]} to {min(v[1], len(ls))} of {len(ls)}: {view.q(chr(10).join(ls[v[0] - 1:v[1]]))}"
-        return f"{f['name']}, last changed by {self.name(f['agent']) if f['agent'] else 'nobody'} {self.when(f)}: {view.q(f['text'])}"
+            return f"{f['name']}, lines {v[0]} to {min(v[1], len(ls))} of {len(ls)}: {part(chr(10).join(ls[v[0] - 1:v[1]]), "")}"
+        return f"{f['name']}, last changed by {self.name(f['agent']) if f['agent'] else 'nobody'} {self.when(f)}: {part(f['text'], f"; the file has {len(ls)} lines" if self.on("folder") or self.on("web") else "")}"
 
     def run_in_folder(self, rnd, agent, aid, code, extra):
         """Runs a program with all shared files. What it changed is saved all together or not at all."""
         c, lim, have = self.cfg["folder"], self.cfg["pages"], {n: f["text"] for n, f in self.files().items()}
-        r = self.exec.run(code, wall_s=max(c["wall_s"], c["load_s"] + 13), load_s=c["load_s"], memory_mb=c["memory_mb"], stdout_cap=c["output"], output_cap=16_000_000, folder=dict(files=have, **{k: c[k] for k in ("width", "height", "pictures", "seconds", "film", "rate") if k in c}), **extra)
+        r = self.exec.run(code, wall_s=max(c["wall_s"], c["load_s"] + 13), load_s=c["load_s"], memory_mb=c["memory_mb"], stdout_cap=c["output"], output_cap=100_000_000, folder=dict(files=have, **{k: c[k] for k in ("width", "height", "pictures", "seconds", "film", "rate") if k in c}), **extra)
         said, new, wrong = [], {}, None
         for name, text in (r.files.items() if r.status == "ok" and not r.error else ()):
             key = " ".join(self.clean(str(name)).split()).lower()
@@ -357,6 +369,8 @@ class Work(goods.Goods):
         if not wrong and (len(after) > lim["files"] and len(after) > len(have) or sum(map(len, after.values())) > c["total_chars"]):
             wrong = f"the workspace holds up to {lim['files']} files and {c['total_chars']} characters in all"
         new = {k: v for k, v in new.items() if v != have.get(k, "")}
+        if new and not wrong:
+            self.room()
         for name, text in ({} if wrong else new).items():
             insert(self.db, "files", action=aid, agent=agent, round=rnd, name=name, text=text)
         if wrong or new:
@@ -394,6 +408,60 @@ class Work(goods.Goods):
                 said.append(f"Made film {i}, {n} frames of {w} by {h}, {n / fps:.1f} seconds. Some of its frames: [picture {s}]")
         out = view.short(r.stdout, c["output"])
         return ". ".join(said + [f"Printed {view.q(out)}" if out else "Printed nothing"] + ([f"Error: {view.q(r.error)}"] if r.error else []))
+
+    def do_open_page(self, rnd, agent, turn, aid, args):
+        """Opens a page of the workspace in the sealed browser and does the steps. Going on plays everything before again: the page's clock and its
+        luck are its own, so the same steps lead to the same place, and nothing has to stay open while an agent thinks."""
+        c, name = self.cfg["play"], self.file_arg(args)
+        steps, size, begin, upto = args.get("do", []), args.get("size"), 0, one(self.db, "SELECT MAX(id) FROM files") or 0
+        if not isinstance(steps, list) or len(steps) > c["steps"] or not all(isinstance(s, dict) and len(set(s) & set(pages.STEPS)) == 1 and set(s) <= {*pages.STEPS, "for"} for s in steps):
+            raise self.refused(f'"do" must be a list of up to {c["steps"]} steps, each with one of {", ".join(pages.STEPS)}')
+        if args.get("continue") is True:
+            r = self.db.execute("SELECT * FROM plays WHERE agent=? AND name=? AND game IS NULL ORDER BY id DESC LIMIT 1", (agent, name)).fetchone()
+            if not r:
+                raise self.refused("You have not opened this page yet, so there is nothing to go on from")
+            before = json.loads(r["steps"]); begin, steps, upto, size = len(before), before + steps, r["upto"], [r["width"], r["height"]]
+            if len(steps) > c["most"]:
+                raise self.refused(f"One play has up to {c['most']} steps. Open the page anew")
+        w, h = size if isinstance(size, list) and len(size) == 2 and all(type(x) is int for x in size) else (c["width"], c["height"])
+        if not (200 <= w <= 1280 and 200 <= h <= 1000):  # a larger picture would cost more than what is set aside for one
+            raise self.refused('"size" is [width, height], from 200 to 1280 wide and 200 to 1000 high')
+        html = self.page_at(name, upto)
+        if "together" in args and args["together"] is not False:
+            return self.play_together(rnd, agent, aid, name, args, steps, (w, h))
+        o = self.opened(html, steps, w, h, begin, c["pictures"])
+        shown, said, console = self.kept(aid, agent, rnd, name, upto, w, h, steps, begin, o)
+        out = [f"Opened {name}, {w} by {h}" + (", going on from before" if begin else "")]
+        out += [("Seen: " + ", ".join(f"[picture {n}] after {at / 1000:.1f} s" for n, at, *_ in shown))] if shown else ["It gave no picture"]
+        out += [f"Step {i - begin + 1} gave {view.q(t)}" for i, t in said]
+        out += ["Console: " + "; ".join(f"{k}: {view.q(t)}" for k, t in console[:20]) + (f"; and {len(console) - 20} more" if len(console) > 20 else "")] if console else ["The console is empty"]
+        if text := self.clean(o["text"]).strip():
+            out.append(f"Text on the page: {view.q(view.short(text, 1500))}")
+        if o["over"]:
+            out.append(f"It was stopped before the last step: the page took longer than {c['seconds']} seconds of computing, or it crashed")
+        return ". ".join(out)
+
+    def page_at(self, name, upto):
+        """A page with all it uses, as the files were when the newest was number `upto`."""
+        have = {f["name"]: f["text"] for f in self.db.execute("SELECT name, text FROM files WHERE id IN (SELECT MAX(id) FROM files WHERE id<=? GROUP BY name) AND text<>''", (upto,))}
+        if name not in have or not name.endswith(".html"):
+            raise self.refused("There is no such file" if name not in have else "Only a file whose name ends in .html can be opened")
+        try:
+            return pages.bundle(have[name], have, lambda n: one(self.db, "SELECT png FROM pictures WHERE id=?", n))
+        except pages.TooBig as e:
+            raise self.refused(str(e))
+
+    def opened(self, html, steps, w, h, begin, pictures):
+        return getattr(self.exec, "browse", pages.play)(html, steps, w, h, touch=w <= 500, begin=begin, pictures=pictures, seconds=self.cfg["play"]["seconds"])
+
+    def kept(self, aid, agent, rnd, name, upto, w, h, steps, begin, o, **more):
+        """Writes down what the browser gave: its pictures, [[number, at ms, seat]], and the play they belong to."""
+        shown = []
+        for x, y, raw, at, *seat in o["pictures"]:
+            shown.append([insert(self.db, "pictures", action=aid, agent=agent, round=rnd, width=x, height=y, png=base64.b64encode(png(x, y, base64.b64decode(raw))).decode()), at, *seat])
+        console = [[k, self.clean(t)] for k, t in o["console"]]; said = [[i, self.clean(t)] for i, t in o["said"]]
+        insert(self.db, "plays", action=aid, agent=agent, round=rnd, name=name, upto=upto, width=w, height=h, steps=json.dumps(steps), begin=begin, played=o["played"], over=int(o["over"]), pictures=json.dumps(shown), console=json.dumps(console), said=json.dumps(said), **more)
+        return shown, said, console
 
     def pictures_in(self, prompt):
         """{number: PNG in base64} for the pictures a prompt names. Each is shown where it is named first. When there are too many,

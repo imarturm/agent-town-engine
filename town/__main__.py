@@ -1,7 +1,7 @@
 """python -m town <command>: agent runs on your own computer. This is the whole command line of the open engine."""
-import argparse, hashlib, json, os, re, shutil, sys, time, urllib.parse
+import argparse, contextlib, hashlib, json, os, re, shutil, sys, time, urllib.parse
 
-from . import engine, models, program, providers, remote, sandbox, stream, wealth
+from . import engine, hub, models, program, providers, remote, sandbox, stream, wealth
 from .db import connect, export, insert
 from .engine import Stopped, open_town, run_dir
 
@@ -12,6 +12,7 @@ class Local(remote.ChatAPI):
     (python -m town servers add NAME ADDRESS): "llama-3.3-70b@big" is the model llama-3.3-70b on the server big."""
     id, label, real_money, shortest = "local", "This computer", False, 1
     ASK = {"temperature", "top_p", "top_k", "min_p", "seed", "stop", "presence_penalty", "frequency_penalty", "repetition_penalty", "logit_bias"}      # sent on as they are
+    takes = ASK | {"effort", "max_tokens", "extra"}
     OURS = {"model", "messages", "stream", "n", "tools", "functions", "max_tokens"}
 
     def __init__(self, cfg):
@@ -43,7 +44,8 @@ class Local(remote.ChatAPI):
             text, think, usage, stop = self.read(r)
         except (KeyError, IndexError, TypeError, ValueError, AttributeError):
             raise remote.fail(providers.Down, "This computer: unreadable answer")
-        think = think or (r["choices"][0]["message"].get("reasoning") or "")
+        text, more = providers.apart(text)                # many open models write their thinking into the answer. It goes into the log as that, and is not shown to them again as something they said
+        think = think or (r["choices"][0]["message"].get("reasoning") or "") or more
         return providers.Response(text, think, "raw" if think else "none", str(r.get("model") or model) + (f"@{on}" if on else ""), {**usage, "stop_reason": stop}, 0.0, "")
 
 
@@ -206,27 +208,77 @@ def what_if(a):
         file.parent.mkdir(parents=True, exist_ok=True); file.write_text(json.dumps(spec, indent=2))
     print(f"{spec['question']}\n{2 * a.each} runs go on from the start of round {plan['round']} to the end of round {plan['last']}, about {2 * a.each * plan['calls']} model calls in all."
           + (f"\n{plan['met']} of {len(plan['agents'])} agents had already met the post in its own round, and remember it on both sides." if plan["met"] else ""), flush=True)
-    experiment.start(spec, a.at_once); print(experiment.table(spec))
+    experiment.start(spec, a.at_once, sent(a, experiment.configs(spec))); print(experiment.table(spec))
+
+
+def sent(a, runs):
+    """Where the runs of one experiment go, said once before they start, as words for the command of each."""
+    if not stream.wanted(a):
+        print("These runs stay on this computer.", flush=True); return ["--local"]
+    why = stream.hush({(x["provider"], x["model"]) for c in runs.values() for x in c["agents"]}, "After the end: python -m town publish NAME")
+    print(f"Not streamed: {why}" if why else f"Shown at {stream.SITE} while they run" + (", only to you." if a.private else "."), flush=True)
+    return ["--stream", *(["--private"] if a.private else [])]
+
+
+@contextlib.contextmanager
+def mistakes(*more):
+    """What the person at the keyboard got wrong is said in one sentence, without the inside of the program. more: other faults that are theirs here."""
+    try:
+        yield
+    except (FileNotFoundError, IsADirectoryError, PermissionError) as e:
+        sys.exit(f"The file {e.filename} cannot be read: {e.strerror}")
+    except json.JSONDecodeError as e:
+        sys.exit(f"The file is not valid JSON: {e.msg} in line {e.lineno}, column {e.colno}")
+    except more as e:
+        sys.exit(f"{str(e)[:1].upper()}{str(e)[1:]}")
+    except sandbox.SandboxUnavailable as e:
+        sys.exit(f"Agents' programs run only in the sandbox, and it is not there. Is Docker installed and running? {e}")
+
+
+def rounds(x):
+    if not re.fullmatch(r"[1-9]\d{0,8}", x):
+        raise argparse.ArgumentTypeError("a whole number from 1")
+    return int(x)
+
+
+def tell(name, text, to=None):
+    """A message from the human to all agents or to one of them."""
+    db = connect(run_dir(name) / "town.db")
+    if not text.strip():
+        sys.exit("The message is empty")
+    if to is not None and to not in (here := [r[0] for r in db.execute("SELECT id FROM agents WHERE role IS NULL AND id NOT IN (SELECT agent FROM retirements)")]):
+        sys.exit(f"There is no agent {to} in {name} now. There are {', '.join(map(str, here[:40])) or 'none'}")
+    insert(db, "human_messages", to_agent=to, text=text)
+    print(f"{'Everyone' if to is None else f'Agent {to}'} reads it at the start of the next turn")
 
 
 def main():
+    try:
+        command()
+    except KeyboardInterrupt:
+        sys.exit("\nStopped. What is finished is kept; the same command goes on from there.")
+
+
+def command():
     ap = argparse.ArgumentParser(prog="python -m town")
     sub = ap.add_subparsers(dest="cmd", required=True)
-    sub.add_parser("build-sandbox", help="build the sealed box that agents' programs run in (needs Docker)").add_argument("--lean", action="store_true", help="also the one that checks proofs, about 3.5 GB")
+    box = sub.add_parser("build-sandbox", help="build the sealed box that agents' programs run in (needs Docker)")
+    box.add_argument("--lean", action="store_true", help="also the one that checks proofs, about 3.5 GB")
+    box.add_argument("--browser", action="store_true", help="also the one in which agents open and play the pages they make, about 1.4 GB")
     p = sub.add_parser("run", help="start an agent run from a settings file, or go on with one")
-    p.add_argument("name"); p.add_argument("--config"); p.add_argument("--rounds", type=int)
-    p.add_argument("--private", action="store_true", help="stream it so that only you can open it"); p.add_argument("--no-stream", action="store_true", help="send nothing this time"); p.add_argument("--wait", action="store_true", help="when a limit is reached, wait and go on by itself")
+    p.add_argument("name"); p.add_argument("--config"); p.add_argument("--rounds", type=rounds)
+    hub.choice(p); p.add_argument("--wait", action="store_true", help="when a limit is reached, wait and go on by itself")
     for c, h in (("stop", "stop a run between two calls"), ("resume", "let it go on (then use run)")):
         sub.add_parser(c, help=h).add_argument("name")
     p = sub.add_parser("export", help="write its log as JSONL files"); p.add_argument("name"); p.add_argument("--inspect", action="store_true", help="as one .eval file, for Inspect and Inspect Scout")
     p = sub.add_parser("whatif", help="take a run back to a round, change one thing, and let it go on several times with and without the change"); p.add_argument("name")
     p.add_argument("--without-post", type=int, metavar="POST", help="the change: this post had never been there"); p.add_argument("--message", help="the change: everyone gets this message from the human, in --round"); p.add_argument("--round", type=int)
     p.add_argument("--rounds", type=int, default=5, help="how far to run on"); p.add_argument("--each", type=int, default=7, help="how many futures on each side; with fewer than 7 no difference can be clear"); p.add_argument("--prediction", help="what you expect, written down before anything runs")
-    p.add_argument("--usd", type=float, default=0, help="the most that all of it together may cost, for models that cost money"); p.add_argument("--at-once", type=int, default=2)
+    p.add_argument("--usd", type=float, default=0, help="the most that all of it together may cost, for models that cost money"); p.add_argument("--at-once", type=int, default=2); hub.choice(p)
     p = sub.add_parser("say", help="write to the agents"); p.add_argument("name"); p.add_argument("text"); p.add_argument("--to", type=int)
-    p = sub.add_parser("experiment", help="play every arm of an experiment file as agent runs side by side, and compare them"); p.add_argument("file"); p.add_argument("--at-once", type=int, default=2); p.add_argument("--table", action="store_true", help="only print the comparison so far")
+    p = sub.add_parser("experiment", help="play every arm of an experiment file as agent runs side by side, and compare them"); p.add_argument("file"); p.add_argument("--at-once", type=int, default=2); p.add_argument("--table", action="store_true", help="only print the comparison so far"); hub.choice(p)
     p = sub.add_parser("test", help="put the same prompts to single models many times and count what comes out"); p.add_argument("file"); p.add_argument("--at-once", type=int, default=2)
-    p.add_argument("--private", action="store_true", help="only you can open it at Agent Town"); p.add_argument("--no-stream", action="store_true", help="send nothing"); p.add_argument("--reviewed", action="store_true", help="you have looked through what OpenAI's models wrote"); p.add_argument("--try", dest="try_", nargs="?", type=int, const=3, metavar="N", help="first only N answers for each prompt and model (3), with a few to read and what the rest would take"); p.add_argument("--save", metavar="FILE", help="every answer as a table, .csv or .jsonl")
+    hub.choice(p); p.add_argument("--reviewed", action="store_true", help="you have looked through what OpenAI's models wrote"); p.add_argument("--try", dest="try_", nargs="?", type=int, const=3, metavar="N", help="first only N answers for each prompt and model (3), with a few to read and what the rest would take"); p.add_argument("--save", metavar="FILE", help="every answer as a table, .csv or .jsonl")
     p = sub.add_parser("servers", help="your own model servers, such as vLLM: a model on one is called MODEL@NAME"); p.add_argument("do", choices=("add", "remove", "list"), nargs="?", default="list"); p.add_argument("name", nargs="?"); p.add_argument("url", nargs="?")
     p.add_argument("--key-env", metavar="VARIABLE", help="the environment variable that holds its key"); p.add_argument("--settings", metavar="JSON", help="sent with every call to it, unless a run says otherwise")
     program.options(sub.add_parser("program", help="run any program of yours once for each variant and seed, such as a training run, and compare the numbers it prints"))
@@ -234,6 +286,7 @@ def main():
     bring.options(sub.add_parser("bring", help="runs that Trackio, Weights & Biases or a file kept, as one experiment"))
     p = sub.add_parser("publish", help="show a run at Agent Town after its end"); p.add_argument("name"); p.add_argument("--title"); p.add_argument("--private", action="store_true")
     p = sub.add_parser("stream", help="whether your runs are shown at Agent Town while they run"); p.add_argument("to", choices=("on", "off", "show"), nargs="?", default="show")
+    hub.options(sub.add_parser("hub", help="what Agent Town can do, from here: ask a question, propose an experiment, add a finding, search, read"))
     a = ap.parse_args()
 
     if a.cmd == "build-sandbox":
@@ -241,31 +294,41 @@ def main():
         if a.lean:
             from . import lean
             print(lean.build())
+        if a.browser:
+            from . import pages
+            print(pages.build())
         return
     if a.cmd == "stream":
         if a.to != "show":
             stream.settings(stream=a.to == "on")
         have = stream.settings()
         return print(f"Streaming is {'on' if have.get('stream') else 'off'}" + ("" if have.get("key") or os.environ.get("TOWN_KEY") or not have.get("stream") else f". It needs a key from {stream.SITE}/account: set TOWN_KEY"))
+    if a.cmd == "hub":
+        return hub.main(a, stream.settings().get("key"))
     if a.cmd == "servers":
         return my_servers(a)
     if a.cmd == "test":
-        return stream.try_out(a)
+        with mistakes():
+            return stream.try_out(a)
     if a.cmd == "bring":
         return bring.main(a, stream.SITE, stream.settings().get("key"))
     if a.cmd == "program":
-        return stream.program_too(a)
+        with mistakes():
+            return stream.program_too(a)
     if a.cmd == "experiment":
         from . import experiment
-        spec = json.load(open(a.file))
+        with mistakes(ValueError, TypeError):
+            spec = json.load(open(a.file)); experiment.configs(spec)
         if not a.table:
-            stream.ask(); experiment.start(spec, a.at_once)      # asked here, because its towns run without a keyboard
+            experiment.start(spec, a.at_once, sent(a, experiment.configs(spec)))      # asked here, because its towns run without a keyboard
         return print(experiment.table(spec))
-    d = run_dir(a.name)
+    with mistakes(ValueError):
+        d = run_dir(a.name)
     if a.cmd == "run":
-        town = open_town(a.name, json.load(open(a.config)) if a.config else None)
+        with mistakes(ValueError):
+            town = open_town(a.name, json.load(open(a.config)) if a.config else None)
         live, over = None, False
-        if not a.no_stream and stream.ask():
+        if stream.wanted(a):
             why = stream.why_not(a.name)
             if why:
                 print(f"Not streamed: {why}")
@@ -277,7 +340,7 @@ def main():
                     r = town.run(a.rounds, log=lambda n: print(f"{time.strftime('%H:%M:%S')} round {n}", flush=True))
                     break
                 except (providers.LimitReached, sandbox.SandboxUnavailable) as e:
-                    if not a.wait:
+                    if not a.wait or isinstance(e, providers.Spent):
                         raise
                     print(f"{time.strftime('%H:%M:%S')} waiting: {e}", flush=True)
                     for _ in range(120):
@@ -287,10 +350,12 @@ def main():
             print(f"Finished round {r}")
         except Stopped as e:
             sys.exit(f"Stopped: {e}. Go on with: python -m town resume {a.name}")
+        except providers.Spent as e:
+            sys.exit(f"Stopped: {e}. The cap belongs to the settings of the run and stays as it is. A new run can have a higher one.")
         except providers.LimitReached as e:
             sys.exit(f"Paused: {e}. Run the same command later to go on.")
         except sandbox.SandboxUnavailable as e:
-            sys.exit(f"Paused: agents' programs run only in the sandbox, and it is not there. {e}")
+            sys.exit(f"Paused: agents' programs run only in the sandbox, and it is not there. Is Docker installed and running? {e}")
         finally:
             if live:
                 live.stop(over)
@@ -300,11 +365,11 @@ def main():
     if a.cmd == "whatif":
         return what_if(a)
     if a.cmd == "stop":
-        (d / "stop").write_text("stopped by hand")
+        (d / "stop").write_text("stopped by hand"); print(f"{a.name} stops after the calls that are on their way. Go on with: python -m town resume {a.name}, and then run")
     elif a.cmd == "resume":
-        (d / "stop").unlink(missing_ok=True)
+        (d / "stop").unlink(missing_ok=True); print(f"{a.name} may go on. Start it with: python -m town run {a.name}")
     elif a.cmd == "say":
-        insert(connect(d / "town.db"), "human_messages", to_agent=a.to, text=a.text)
+        tell(a.name, a.text, a.to)
     elif a.cmd == "export" and a.inspect:
         from . import scout
         n = scout.write(connect(d / "town.db", readonly=True), a.name, d / f"{a.name}.eval"); print(f"{n} turns in {d / (a.name + '.eval')}")

@@ -114,7 +114,7 @@ def swept(x):
 
 
 def real(v):
-    return type(v) in (int, float) and math.isfinite(v) and abs(v) < 1e15
+    return type(v) in (int, float) and math.isfinite(v) and abs(v) < 1e30
 
 
 def result(r, spec):
@@ -558,8 +558,8 @@ def options(p):
     p.add_argument("--gpus", help="the GPUs to use, such as 0,1,2,3, or all: each run gets its own"); p.add_argument("--gpus-each", type=int, default=1, help="how many of them each run needs")
     p.add_argument("--slurm", nargs="?", const="", metavar="OPTIONS", help='print a job for a cluster with everything that is still missing, such as --slurm="--gpus=1 --time=2:00:00" > job.sh')
     p.add_argument("--job", type=int, help="run only the run of this number, counted from 0 (what the job for a cluster does)"); p.add_argument("--send", action="store_true", help="run nothing, only show at Agent Town what is there")
-    p.add_argument("--only-arm", help="run this arm alone, for a job on a cluster"); p.add_argument("--only-seed", type=int, help="run this seed alone")
-    p.add_argument("--private", action="store_true", help="only you can open it at Agent Town"); p.add_argument("--no-stream", action="store_true", help="send nothing")
+    p.add_argument("--only-arm", help="run this variant alone, for a job on a cluster"); p.add_argument("--only-seed", type=int, help="run this seed alone")
+    g = p.add_mutually_exclusive_group(); g.add_argument("--stream", action="store_true", help="show it at Agent Town while it runs"); g.add_argument("--local", "--no-stream", dest="no_stream", action="store_true", help="keep it on this computer and send nothing"); p.add_argument("--private", action="store_true", help="with streaming: only you can open it there")
     p.add_argument("--try", dest="try_", action="store_true", help="first only one seed, and say how long the rest would take")
     p.add_argument("--table", action="store_true", help="run nothing, only print what is there")
 
@@ -688,7 +688,7 @@ def main(a, data=None, site=None, key=None):
             a.only_arm, a.only_seed = order(spec)[a.job]
         only = (None, spec["seeds"][0]) if a.try_ else (a.only_arm, a.only_seed) if a.only_arm is not None or a.only_seed is not None else None
         if only and (only[0] not in (None, *spec["arms"]) or only[1] not in (None, *spec["seeds"])):
-            raise Bad("There is no such arm or seed")
+            raise Bad("There is no such variant or seed")
         live = Sender(folder, spec, poster(site, key), site, idea, "private" if a.private or access == "private" else "public") if key and site and not a.no_stream and not only else None
         if a.send:
             if not live:

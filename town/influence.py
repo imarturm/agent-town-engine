@@ -130,7 +130,7 @@ def count(sql):
 
 
 MEASURES = {
-    "heard: share of the town a post reaches": lambda db: (lambda a: rate(sum(n for *_, n in a), len(a) * max(1, len(agents(db)) - (one(db, "SELECT COUNT(*) FROM retirements") or 0) - 1)))(audience(db)),
+    "heard: share of all agents a post reaches": lambda db: (lambda a: rate(sum(n for *_, n in a), len(a) * max(1, len(agents(db)) - (one(db, "SELECT COUNT(*) FROM retirements") or 0) - 1)))(audience(db)),
     "heard: inequality between agents (0 to 1)": lambda db: gini(list(per_agent(db).values())),
     "heard: share of the most heard agent": lambda db: (lambda v: rate(max(v, default=0), sum(v)))(per_agent(db).values()),
     "heard: same agents in both halves (-1 to 1)": stable,

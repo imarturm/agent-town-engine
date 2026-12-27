@@ -10,7 +10,9 @@ TABLES = {
     "names": "id INTEGER PRIMARY KEY, agent INTEGER UNIQUE, name TEXT UNIQUE COLLATE NOCASE, turn INTEGER",
     "retirements": "id INTEGER PRIMARY KEY, agent INTEGER UNIQUE, round INTEGER, why TEXT",
     # Requests from outside the town, acted on when the next round starts.
-    "joins": "id INTEGER PRIMARY KEY, provider TEXT, model TEXT, count INTEGER, settings TEXT, owner TEXT, key_ref TEXT, unverified INTEGER",
+    "joins": "id INTEGER PRIMARY KEY, provider TEXT, model TEXT, count INTEGER, settings TEXT, owner TEXT, key_ref TEXT, unverified INTEGER, carried TEXT",
+    # An agent that lived in another run before. uid: the same wherever it goes; run, was, upto: which agent it was there, and up to which round; past: its turns there, as it sees them again.
+    "arrivals": "id INTEGER PRIMARY KEY, agent INTEGER UNIQUE, round INTEGER, uid TEXT, run TEXT, was INTEGER, upto INTEGER, name TEXT, past TEXT",
     "leaves": "id INTEGER PRIMARY KEY, agent INTEGER",
     "rounds": "round INTEGER PRIMARY KEY, turn_order TEXT",
     # A turn has one or more steps. Each is written as: steps (what was added to its view),
@@ -60,6 +62,10 @@ TABLES = {
     "sounds": "id INTEGER PRIMARY KEY, action INTEGER, agent INTEGER, round INTEGER, rate INTEGER, samples TEXT",
     # frames: how many; data: all their pixels one after another, compressed. sheet: the picture with some of them that agents see.
     "films": "id INTEGER PRIMARY KEY, action INTEGER, agent INTEGER, round INTEGER, width INTEGER, height INTEGER, fps INTEGER, frames INTEGER, data TEXT, sheet INTEGER",
+    # A page that an agent opened. upto: the files as they were after this one; steps: all since it was first opened, of which those from begin on are new; pictures: [[id, ms]].
+    "plays": "id INTEGER PRIMARY KEY, action INTEGER, agent INTEGER, round INTEGER, name TEXT, upto INTEGER, width INTEGER, height INTEGER, steps TEXT, begin INTEGER, played INTEGER, over INTEGER, pictures TEXT, console TEXT, said TEXT, game INTEGER, moves INTEGER",
+    "games": "id INTEGER PRIMARY KEY, action INTEGER, agent INTEGER, round INTEGER, name TEXT, upto INTEGER, width INTEGER, height INTEGER, players INTEGER",      # a page that several play at once (together.py)
+    "moves": "id INTEGER PRIMARY KEY, action INTEGER, agent INTEGER, round INTEGER, game INTEGER, steps TEXT",
     # A skill that an agent put in front of its own actions, or took away (active 0).
     "checks": "id INTEGER PRIMARY KEY, action INTEGER, agent INTEGER, round INTEGER, name TEXT COLLATE NOCASE, active INTEGER",
     "project": "id INTEGER PRIMARY KEY, action INTEGER, agent INTEGER, round INTEGER, score INTEGER, answer TEXT, paid INTEGER",

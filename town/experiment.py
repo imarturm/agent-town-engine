@@ -64,8 +64,8 @@ def begun(name, cfg):
     old = json.loads(f.read_text()); old.pop("places", None); old["features"].pop("places", None)      # a part that no town used and that is gone
     return within(old, json.loads(json.dumps(merged(cfg))))
 
-def start(spec, at_once=4):
-    """Run them all, at_once at a time. Each is an ordinary run: it survives restarts, has its own off switch, and running this again continues."""
+def start(spec, at_once=4, more=()):
+    """Run them all, at_once at a time. more: words for the command of each run, such as --local. Each is an ordinary run: it survives restarts, has its own off switch, and running this again continues."""
     todo, live = list(configs(spec).items()), {}
     folder = engine.DATA / "experiments"
     folder.mkdir(parents=True, exist_ok=True); file_of(spec["name"], spec)
@@ -79,7 +79,7 @@ def start(spec, at_once=4):
             stop = engine.DATA / name / "stop"
             if stop.exists() and stop.read_text() == PAUSED:
                 stop.unlink()                       # made by whatif.py, stopped until somebody starts it like this
-            live[name] = subprocess.Popen([sys.executable, "-m", "town", "run", name, *([] if begun(name, cfg) else ["--config", str(f)]), "--wait"], cwd=sandbox.ROOT, stdout=open(folder / f"{name}.log", "a"), stderr=subprocess.STDOUT)
+            live[name] = subprocess.Popen([sys.executable, "-m", "town", "run", name, *([] if begun(name, cfg) else ["--config", str(f)]), "--wait", *more], cwd=sandbox.ROOT, stdout=open(folder / f"{name}.log", "a"), stderr=subprocess.STDOUT)
             print(f"{time.strftime('%H:%M:%S')} started {name}", flush=True)
         for name, p in list(live.items()):
             if p.poll() is not None:
@@ -175,7 +175,7 @@ def uneven(measure, crews):
 
 
 # What a measure was called before; findings and links may still say it so.
-RENAMED = {"jobs completed": "share of jobs completed", "project: fewest repeats": "project: best score (lower is better)", "project score": "project: best answer handed in"}
+RENAMED = {"heard: share of the town a post reaches": "heard: share of all agents a post reaches", "jobs completed": "share of jobs completed", "project: fewest repeats": "project: best score (lower is better)", "project score": "project: best answer handed in"}
 
 
 def measure(db, m):
@@ -234,8 +234,8 @@ def table(spec):
             rows.append(f"| {m} | " + " | ".join(cells) + " |")
     going = [f"{n} ({r} of {spec['rounds']} rounds)" for n, r in rounds(spec).items() if r < spec["rounds"]]
     return "\n".join([f"Question: {spec['question']}", f"Predicted: {spec['prediction']}", "",
-        "Each cell: the median town (lowest to highest town), n towns. p: how often a difference this large from the arm it is compared with would come up by chance, " + ("if the futures were dealt to the two sides at random. They all begin at one moment of one run, so they speak about that moment, not about agents in general." if moment(spec) else "from towns that share a seed."),
-        "CLEAR means that luck among all these comparisons does not explain it: p at most .05, shared out among the arms, and for a measure that was not named beforehand also among 50 measures.",
+        "Each cell: the median run (lowest to highest run), n runs. p: how often a difference this large from the variant it is compared with would come up by chance, " + ("if the futures were dealt to the two sides at random. They all begin at one moment of one run, so they speak about that moment, not about agents in general." if moment(spec) else "from runs that share a seed."),
+        "CLEAR means that luck among all these comparisons does not explain it: p at most .05, shared out among the variants, and for a measure that was not named beforehand also among 50 measures.",
         "Compared with: " + ", ".join(f"{a} with {against.get(a, arms[0])}" for a in arms[1:]) + ".", *(["Left out because they are not finished: " + ", ".join(going) + "."] if going else []),
         "", "| | " + " | ".join(arms) + " |", "|---|" + "---|" * len(arms), *rows])
 

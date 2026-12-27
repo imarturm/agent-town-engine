@@ -31,8 +31,12 @@ def settings(**new):
 def ask(say=print, read=input):
     """Asked once, on the first run at a keyboard. The answer stays until `python -m town stream on` or `off`."""
     have = settings()
-    if "stream" in have or not sys.stdin.isatty():
-        return have.get("stream") is True
+    if "stream" in have:
+        return have["stream"] is True
+    if not sys.stdin.isatty():                          # somebody who has set these expects it to arrive
+        if os.environ.get("TOWN_SITE") or os.environ.get("TOWN_KEY"):
+            say("Nothing is sent to Agent Town, because you have not said yes yet and nobody can be asked here. To send your runs from now on: python -m town stream on")
+        return False
     if "TOWN_SITE" not in os.environ:                   # the site has no public address yet, so there is nowhere to send them
         return False
     say(f"\nShow your runs at Agent Town ({SITE}) while they run? Others can watch, talk about them and repeat them.\n"
@@ -47,6 +51,19 @@ def ask(say=print, read=input):
         settings(key=key)
     settings(stream=yes)
     return yes
+
+
+def wanted(a):
+    """Whether what starts now is shown at Agent Town: as this start says, or else as answered once."""
+    if a.no_stream:
+        return False
+    if not getattr(a, "stream", False):
+        return ask()
+    if "TOWN_SITE" not in os.environ:
+        sys.exit("Say where to show it: set TOWN_SITE to the address of Agent Town. With --local it stays on this computer")
+    if not (settings().get("key") or os.environ.get("TOWN_KEY")):
+        sys.exit(f"Showing it needs a key that may start experiments, from {SITE}/account: set TOWN_KEY. With --local it stays on this computer")
+    return True
 
 
 def company(a):
@@ -209,7 +226,7 @@ def try_out(a):
         who = [(m["provider"], m["model"]) for m in trial.asked(spec)]; why = hush(who, "Look through the answers, then run the same command with --reviewed")
         if a.reviewed and why and ("OpenAI" in why or "say so" in why):
             why = None
-        yes = not a.no_stream and not a.try_ and ask(); live = None; began = time.monotonic()
+        yes = not a.try_ and wanted(a); live = None; began = time.monotonic()
         try:
             trial.check(spec)
         except trial.Bad as e:
@@ -239,8 +256,13 @@ def try_out(a):
 def program_too(a):
     """An experiment with any program, with the same site, key and answer to the question about streaming as runs have."""
     from . import engine, program
-    show = not a.no_stream and not a.table and a.slurm is None and a.job is None and ask()
-    program.main(a, engine.DATA, SITE, (os.environ.get("TOWN_KEY") or settings().get("key")) if show else None)
+    show = not a.no_stream and not a.table and a.slurm is None and a.job is None and (a.send or wanted(a))      # --send is a yes by itself, like publish
+    key = os.environ.get("TOWN_KEY") or settings().get("key")
+    if show and not key and not a.send:
+        print(f"Nothing is sent to Agent Town: that needs a key that may start experiments, from {SITE.rstrip('/')}/account, in TOWN_KEY")
+    elif show and not a.send and (a.try_ or a.only_arm is not None or a.only_seed is not None):
+        print("Nothing is sent to Agent Town while you run only a part. The same command with --send sends what is there")
+    program.main(a, engine.DATA, SITE.rstrip("/"), key if show else None)
 
 
 def why_not(name):

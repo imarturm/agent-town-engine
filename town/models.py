@@ -1,7 +1,10 @@
 """Every model the town may call, and what it costs. Prices are USD per million tokens, copied from
 each provider's own page on 23 Dec 2026; spending caps rest on them, so a model without an official price is
-left out. "current" is the newest of its line. "retires" is the provider's announced end date."""
+left out. "current" is the newest of its line. "retires" is the provider's announced end date.
+A site looks for newer ones by itself once a day (town/site/newer.py), and what its owner accepts comes on top of this list."""
+import json, time
 
+READ = "2026-12-23"              # when all this was read. What a maker brings out later is offered to the owner of a site (town/site/newer.py)
 EFFORTS = ("low", "medium", "high", "xhigh", "max")
 FULL, SIX, THREE, DEEP = EFFORTS, EFFORTS[:4], EFFORTS[:3], ("low", "high", "max")
 
@@ -114,7 +117,7 @@ CATALOG = {
     "openrouter-free": {"label": "Free with an OpenRouter account", "models": {"glm-5.3-free": _free("GLM-5.3, served by Decart", "GLM", "raw")}},
     # Whatever runs on the computers of people. Nobody can check it, and the name says so everywhere, also to agents.
     "home": {"label": "On your computer", "models": {f"{k}-unverified": _free(f"{n}, unverified", n) for k, n in {"gemini-nano": "Gemini Nano", "gemma": "Gemma", "qwen": "Qwen",
-        "gpt-oss": "gpt-oss", "deepseek": "DeepSeek", "mistral": "Mistral", "glm": "GLM", "granite": "Granite", "nemotron": "Nemotron", "phi": "Phi", "olmo": "OLMo", "llama": "Llama", "other": "Another open model"}.items()}},
+        "gpt-oss": "gpt-oss", "deepseek": "DeepSeek", "mistral": "Mistral", "glm": "GLM", "granite": "Granite", "nemotron": "Nemotron", "phi": "Phi", "olmo": "OLMo", "llama": "Llama", "other": "Another open model", "own-agent": "Somebody’s own agent"}.items()}},
 }
 # Companies whose terms let a person ask with their own key from their own computer and show the answers here (read on 24 Dec 2026).
 # OpenAI is left out: its policy asks people to review each answer before it is shared. Gemini only with billing on.
@@ -124,6 +127,40 @@ CATALOG["home"]["models"].update({f"{k}-unverified": {**_free(f"{m['label']}, un
 # Only in towns that somebody brings (town/site/brought.py): there the company is known, though nobody can check it.
 CATALOG["home"]["models"].update({f"{k}-unverified": {**_free(f"{n}, unverified", n), "brought": True} for k, n in {"claude": "An older Claude", "gemini": "An older Gemini", "kimi": "An older Kimi", "openai": "An OpenAI model"}.items()})
 FREE = ("openrouter-free", "home")
+added = {"file": None, "when": None}
+
+
+def _own(company, k, m):
+    """The same model asked by a person's own program (home.py)."""
+    if company in OWN_KEY:
+        CATALOG["home"]["models"][f"{k}-unverified"] = {**_free(f"{m['label']}, unverified", m["family"]), "billed": CATALOG[company]["label"]}
+
+
+def more(file):
+    """Models and prices that the owner of a site accepted since this file was written (town/site/newer.py). Read again whenever they changed, also in the middle of a run."""
+    when = file.stat().st_mtime_ns if file.exists() else None
+    if (added["file"], added["when"]) == (file, when) or when is None:
+        return
+    x = json.loads(file.read_text())
+    for company, ms in x.get("models", {}).items():
+        for k, m in ms.items():
+            have = CATALOG[company]["models"]; new = k not in have
+            have[k] = {**have.get(k, {}), **m, "efforts": tuple(m.get("efforts") or have.get(k, {}).get("efforts") or ())}
+            if new:
+                if m.get("after") in have:
+                    have[m["after"]] = {**have[m["after"]], "age": "older"}
+                _own(company, k, have[k])
+    for company, ms in x.get("ends", {}).items():
+        for k, day in ms.items():
+            if k in CATALOG[company]["models"]:
+                CATALOG[company]["models"][k] = {**CATALOG[company]["models"][k], "retires": day}
+    added.update(file=file, when=when)
+
+
+def ended(provider, model):
+    """Has its maker switched it off?"""
+    day = CATALOG.get(provider, {}).get("models", {}).get(model, {}).get("retires")
+    return bool(day) and day <= time.strftime("%Y-%m-%d", time.gmtime())
 
 def find(provider, model):
     m = CATALOG.get(provider, {}).get("models", {}).get(model)

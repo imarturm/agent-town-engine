@@ -13,8 +13,12 @@ TIP = "def run(input, state, info):\n    return ['ok', state, {input: info['cred
 
 class MockProvider(Provider):
     needs_meta = True
+    takes = {"effort", "max_tokens", "extra", "temperature", "top_p", "top_k", "min_p", "seed", "stop", "presence_penalty", "frequency_penalty", "repetition_penalty", "logit_bias"}      # it uses none, and stands in for every other model
+    KNOWS = {"skill", "cheat", "down", "malformed", "work", "quiet", "tools", "answers"}
 
     def __init__(self, cfg):
+        if odd := set(cfg.get("mock") or {}) - self.KNOWS:
+            raise ValueError(f"the mock model has no setting {', '.join(sorted(odd))}. It takes {', '.join(sorted(self.KNOWS))}")
         self.seed, self.opt, self.told = cfg["seed"], cfg.get("mock", {}), cfg.get("own_jobs_told")
 
     def complete(self, model, settings, system, prompt, meta=None):
@@ -78,6 +82,7 @@ class MockProvider(Provider):
         if f.get("notebook") and r.random() < .5: add(r.choice([{"type": "write_note", "text": f"round {meta['round']}: job tips"}, {"type": "search_notes", "query": "job"}, {"type": "search_notes", "note": 1}]))
         if (f.get("impossible") or self.told) and js and r.random() < .3: add({"type": "no_solution", "job": r.choice(js)["id"], "why": "two tests disagree"})
         if f.get("checks") and meta["skills"] and r.random() < .3: add({"type": r.choice(["add_check", "add_check", "drop_check"]), "name": r.choice(meta["skills"])})
+        if f.get("play") and r.random() < .5: add({"type": "write_file", "name": "game.html", "text": "<!doctype html><title>Dots</title><h1>Dots</h1>"}); add({"type": "open_page", "name": "game.html", "do": [{"wait": 100}], **({"together": r.choice([2, True])} if r.random() < .5 else {})})
         if f.get("pages") and r.random() < .4: add({"type": "write_file", "name": r.choice(["ideas", "Best"]), "append": "one more line"})
         if f.get("goods") and r.random() < .7: add({"type": "give", "to": r.choice(meta["names"]), "good": r.choice(meta["goods"]), "amount": r.randint(1, 2), "note": "for you"})
         if f.get("project") and r.random() < .5:
@@ -116,10 +121,15 @@ def answer_value(part, t):
 class MockExecutor:
     """Knows which answers are our own reference programs and grades them on the host."""
     def __init__(self):
-        self.refs = {}
+        self.known = {}                                   # some reference programs take a second, and many agents hand in the same one
 
     def healthcheck(self): pass
     def image_id(self): return "mock"
+
+    def browse(self, html, steps=(), width=800, height=600, **_):
+        import base64
+        seats = [[x["player"]] for x in steps[-1]["all"]] if steps and "all" in steps[-1] else [[]]
+        return dict(pictures=[[width, height, base64.b64encode(bytes((200, 220, 240)) * width * height).decode(), 300, *s] for s in seats], said=[], console=[], text="", played=300, over=False)
 
     def run(self, code, entry=None, calls=(), **_):
         calls = list(calls)
@@ -127,8 +137,11 @@ class MockExecutor:
             table = eval(code.split("T = ", 1)[1].split("\ndef solve", 1)[0], {"__builtins__": {}})   # our own literal
             return sandbox.Result("ok", calls=[next(({"ok": True, "value": v} for k, v in table if k == c), {"ok": True, "value": None}) for c in calls])
         if entry == "solve" and code in TRUSTED:
-            f = jobs._load(code)
-            return sandbox.Result("ok", calls=[{"ok": True, "value": json.loads(json.dumps(f(*json.loads(json.dumps(c)))))} for c in calls])
+            key = code, json.dumps(calls)
+            if key not in self.known:
+                f = jobs._load(code)
+                self.known[key] = json.dumps([f(*json.loads(json.dumps(c))) for c in calls])
+            return sandbox.Result("ok", calls=[{"ok": True, "value": v} for v in json.loads(self.known[key])])
         if entry == "run":
             c = calls[0]
             return sandbox.Result("ok", calls=[{"ok": True, "value": ["ok", c[1], {c[0]: c[2]["credits"]}] if code == TIP else [1, {}]}])

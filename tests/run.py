@@ -1,31 +1,63 @@
-"""Run tests in parallel, one process per test: python3 -m tests.run [module ...]"""
-import os, subprocess, sys, tempfile, unittest
-from concurrent.futures import ThreadPoolExecutor
-from town import sandbox
+"""Run tests in parallel, one process per test: python3 -m tests.run [module ...]. All of them are loaded once, and each test gets a copy of that process,
+with a data folder of its own: loading the site anew for every test took most of the time."""
+import os, pathlib, subprocess, sys, tempfile, time, traceback, unittest
+
+import tests
+from town import engine
+
+AT_ONCE = 5
 
 
 def ids(suite):
     for t in suite:
-        yield from ids(t) if isinstance(t, unittest.TestSuite) else [t.id()]
+        yield from ids(t) if isinstance(t, unittest.TestSuite) else [t]
 
 
-def one(name):
-    with tempfile.TemporaryDirectory(prefix="town-test-", ignore_cleanup_errors=True) as d:      # never the real data
-        r = subprocess.run([sys.executable, "-m", "unittest", name], capture_output=True, text=True, env={**os.environ, "TOWN_DATA": d})
-    return name, r.returncode, r.stderr
+def play(t, d, out):
+    """In the copy. It never comes back from here, also when something breaks."""
+    code = 1
+    try:
+        os.dup2(out.fileno(), 1); os.dup2(out.fileno(), 2)
+        os.environ["TOWN_DATA"], engine.DATA = d, pathlib.Path(d)      # never the real data
+        code = int(not unittest.TextTestRunner(sys.stderr).run(unittest.TestSuite([t])).wasSuccessful())
+    except BaseException:
+        traceback.print_exc()
+    finally:
+        sys.stdout.flush(); sys.stderr.flush(); os._exit(code)
+
+
+def every(todo):
+    """(name, whether it failed, what it said, seconds) for each test."""
+    todo, going, done = todo[::-1], {}, []
+    while todo or going:
+        while todo and len(going) < AT_ONCE:
+            t, d, out = todo.pop(), tempfile.TemporaryDirectory(prefix="town-test-", ignore_cleanup_errors=True), tempfile.TemporaryFile()
+            sys.stdout.flush(); sys.stderr.flush()
+            if not (pid := os.fork()):
+                play(t, d.name, out)
+            going[pid] = t.id(), d, out, time.monotonic()
+        pid, code = os.wait()
+        if pid in going:
+            name, d, out, t0 = going.pop(pid); out.seek(0); done.append((name, code != 0, out.read().decode(errors="replace"), time.monotonic() - t0)); out.close(); d.cleanup()
+    return done
+
+
+def main(mods):
+    load, t0 = unittest.defaultTestLoader, time.monotonic()
+    todo = list(ids(load.loadTestsFromNames(["tests." + m for m in mods]) if mods else load.discover("tests", top_level_dir=".")))
+    tests.sealed()
+    done = every(todo); bad = [d for d in done if d[1]]
+    for n, _, err, _ in bad:
+        print(f"--- {n}\n{err[-2500:]}")
+    skipped = [n for n, code, err, _ in done if not code and "OK (skipped=" in err]
+    print(f"{len(done) - len(bad) - len(skipped)} of {len(done)} tests passed in {time.monotonic() - t0:.0f} s" + f", {len(skipped)} left out: {', '.join(skipped)}" * bool(skipped))
+    if slow := [f"{n.removeprefix('tests.')} {s:.0f} s" for n, _, _, s in sorted(done, key=lambda d: -d[3])[:5] if s > 10]:
+        print("Slowest: " + ", ".join(slow))
+    return bool(bad)
 
 
 if __name__ == "__main__":
-    mods = sys.argv[1:]
-    load = unittest.defaultTestLoader
-    suite = load.loadTestsFromNames(["tests." + m for m in mods]) if mods else load.discover("tests", top_level_dir=".")
-    names = list(ids(suite))
-    sandbox.build()
-    with ThreadPoolExecutor(5) as ex:
-        done = list(ex.map(one, names))
-    bad = [d for d in done if d[1]]
-    for n, _, err in bad:
-        print(f"--- {n}\n{err[-2500:]}")
-    skipped = [n for n, code, err in done if not code and "OK (skipped=" in err]
-    print(f"{len(done) - len(bad) - len(skipped)} of {len(done)} tests passed" + f", {len(skipped)} left out: {', '.join(skipped)}" * bool(skipped))
-    sys.exit(bool(bad))
+    if tests.TESTING:
+        sys.exit(main(sys.argv[1:]))
+    with tempfile.TemporaryDirectory(prefix="town-test-", ignore_cleanup_errors=True) as d:      # before anything is loaded: the real data is never even named. The last one is for macOS, which stops copies of a process otherwise
+        sys.exit(subprocess.run([sys.executable, "-m", "tests.run", *sys.argv[1:]], env={**os.environ, "TOWN_DATA": d, "TOWN_TESTS": "1", "OBJC_DISABLE_INITIALIZE_FORK_SAFETY": "YES"}).returncode)

@@ -1,6 +1,7 @@
 """Escape tests. Each one tries something agent code must never manage."""
 import base64, functools, os, pathlib, tempfile, time, unittest
 from unittest import mock
+from tests import sealed
 from town import sandbox
 from town.sandbox import run
 
@@ -10,7 +11,7 @@ SECRET = "canary-7f3a91"
 class Escapes(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
-        sandbox.build()
+        sealed()
         os.environ["TOWN_CANARY"] = SECRET
         (sandbox.ROOT / "data").mkdir(exist_ok=True)          # a fresh checkout has none
         cls.dir = tempfile.TemporaryDirectory(dir=sandbox.ROOT / "data")
