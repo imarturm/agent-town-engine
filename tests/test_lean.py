@@ -1,4 +1,4 @@
-"""Proofs checked by Lean: what counts as proved, what does not, and how worlds and tests of single models use it."""
+"""Proofs checked by Lean: what counts as proved, what does not, and how worlds and tests of models on their own use it."""
 import unittest
 from concurrent.futures import ThreadPoolExecutor
 from unittest import mock

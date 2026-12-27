@@ -1,4 +1,4 @@
-"""A test of single models: the same prompts to several models, many times, and a count of how often something shows. No world, no memory, no
+"""A test of models on their own: the same prompts to several models, many times, and a count of how often something shows. No world, no memory, no
 other agents. It runs in the same way on the site and on anybody's own computer:
 
     python -m world test FILE
@@ -92,7 +92,7 @@ def check(spec, site=False, home=False):
         if not site and any("server" in t for t in spec["tools"]):
             raise Bad("A tool on a server can only be used in a test that runs on the site")
         if any(t.get("ends") for t in spec["tools"]):
-            raise Bad("A test of single models has no rounds that a tool could end")
+            raise Bad("A test of models on their own has no rounds that a tool could end")
         assert len(have) == len(spec["tools"])
         out["tools"] = spec["tools"]
     for k in ("name", "seed", "parent"):
@@ -552,6 +552,26 @@ def table(d):
             r["void"] = r["answered"] - r["judged"]
         r["range"] = likely(k, n, z); r["showed"] = round(r["showed"], 2) if r["showed"] else r["showed"]; out.append(r)
     return out
+
+
+def used(d):
+    """{(prompt, model): what its answers read, wrote and cost at list price}. What a judge cost is not in it."""
+    return [dict(r) for r in d.execute("""SELECT prompt, model, COUNT(DISTINCT n) answers, SUM(COALESCE(json_extract(usage,'$.input_tokens'),0) + COALESCE(json_extract(usage,'$.cache_creation_input_tokens'),0) + COALESCE(json_extract(usage,'$.cache_read_input_tokens'),0)) read,
+        SUM(COALESCE(json_extract(usage,'$.output_tokens'),0)) written, SUM(COALESCE(NULLIF(cost,0), json_extract(usage,'$.list_price_usd'), 0)) cost FROM calls WHERE step>0 AND n>0 AND json_valid(usage) GROUP BY prompt, model""")]
+
+
+SHORT = 40
+
+
+def common(d):
+    """What was answered most, where answers are a word or a number: [{prompt, model, of, same, top: [[answer, times]]}]. same: how often two of its answers are the same. None where they are longer, or where each question has its own answer."""
+    spec = spec_of(d)
+    if spec.get("items") or not (n := d.execute("SELECT COUNT(*) FROM answers WHERE status='ok'").fetchone()[0]) or d.execute("SELECT COUNT(*) FROM answers WHERE status='ok' AND LENGTH(TRIM(text))<=?", (SHORT,)).fetchone()[0] < .9 * n:
+        return None
+    by = {}
+    for r in d.execute("SELECT prompt, model, text FROM answers WHERE status='ok' AND LENGTH(TRIM(text))<=?", (SHORT,)):
+        by.setdefault((r["prompt"], r["model"]), collections.Counter())[" ".join(re.sub(r"[*_`\"]|[.!]+$", "", r["text"].strip()).split()).capitalize()] += 1
+    return [dict(prompt=p, model=m, of=(of := sum(c.values())), kinds=len(c), same=sum(k * (k - 1) for k in c.values()) / (of * (of - 1)) if of > 1 else None, top=[list(x) for x in c.most_common(6)]) for (p, m), c in sorted(by.items())]
 
 
 def cost(d):

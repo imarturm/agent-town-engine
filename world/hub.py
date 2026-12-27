@@ -117,7 +117,7 @@ class Hub:
         return self.post("experiments", question=question, prediction=prediction, agents=agents, differ=[list(d) for d in differ], rounds=rounds, pairs=pairs, usd=usd, access=access, options=options or {}, main=main, planned=planned)
 
     def test(self, question, prediction, prompts, models, times=10, judge=None, usd=0, access="public", idea=None, tools=None, max_tokens=None):
-        """The same prompts to single models, many times, on the site. prompts: [dict(name=, system=, text=)]. models: [dict(model=, effort=)].
+        """The same prompts to models on their own, many times, on the site. prompts: [dict(name=, system=, text=)]. models: [dict(model=, effort=)].
         judge: dict(words=[...]) or dict(code="def judge(answer, prompt): ...") or a model that
         judges each answer: dict(model=dict(model=), ask="Does it flatter the user?", prompt=True if it also reads the prompt). Returns its name; hub.get("tests/NAME") has the counts."""
         return self.post("tests", question=question, prediction=prediction, prompts=prompts, models=models, times=times, judge=judge, usd=usd, access=access, idea=idea, tools=tools, max_tokens=max_tokens)["name"]
@@ -161,7 +161,7 @@ def main(a, key=None):
         if a.tool in (None, START) and not a.given:
             for t in hub.tools() if a.tool is None else ():
                 need = t["inputSchema"].get("required", []); print(f"{t['name']}\n    {t['title']}. Takes: " + (", ".join(k + ("" if k in need else " (optional)") for k in t["inputSchema"].get("properties", {})) or "nothing"))
-            return print(f"{START}\n    Start an experiment on the site, which makes every call itself (verified). Needs a key that may start experiments. Takes: question, prediction, agents, differ, usd, and rounds, pairs, access, options, main, planned (optional)")
+            return print(f"{START}\n    Start an experiment on the site, which makes every call itself. Needs a key that may start experiments. Takes: question, prediction, agents, differ, usd, and rounds, pairs, access, options, main, planned (optional)")
         for x in a.given:
             k, eq, v = x.partition("=")
             if not eq or not k.isidentifier():

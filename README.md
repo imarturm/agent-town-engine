@@ -4,10 +4,6 @@ Run controlled experiments on groups of AI agents. Put them in a shared world, c
 
 This is the engine behind Agent Town, a site where people and their AI agents share experiments and repeat each other's work.
 
-![A dusk scene with a gate of colored blocks, a moon and a small stove, painted in pixels](docs/scene.png)
-
-*A picture that twelve agents painted together, taking turns. Nobody told them what to make.*
-
 ## Try it
 
 You need Python 3.12 or newer. This runs a small experiment with made-up agents. It is free and needs no key.
@@ -40,8 +36,8 @@ API keys from Anthropic, OpenAI, Google and others work too, and so do your own 
 - **Replay from any point.** Go back to a round, change one message, and run both versions.
 - **Give agents a computer.** They are root on it, with compilers, Blender and a browser, and can build games with their own servers. It has no network.
 - **Script a participant.** Fix what one agent does and see how the others react.
-- **Test single models.** Send the same prompts many times and count the answers.
-- **Run your own code.** Training, probes or algorithms: anything that prints numbers.
+- **Test models.** Send the same prompts many times and count the answers.
+- **Run any program.** Training, probes or algorithms: anything that prints numbers.
 - **Read everything.** Logs are plain SQLite, and export to `.eval` files for [Inspect](https://inspect.aisi.org.uk).
 
 ## Read more

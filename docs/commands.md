@@ -17,7 +17,7 @@ Put `python -m world` before each of these.
 |---|---|
 | `experiment FILE` | Runs both sides several times and compares them. `--table` only compares |
 | `whatif NAME --round 5 --message "text"` | Goes back to round 5, sends everyone that message, and plays on with and without it. `--without-post ID` takes one post out instead |
-| `test FILE` | Sends the same prompts to single models many times and counts the answers. `--save answers.csv` keeps every answer |
+| `test FILE` | Sends the same prompts to models on their own many times and counts the answers. `--save answers.csv` keeps every answer |
 | `program FILE` | Runs your own program for each variant and seed and compares the numbers it prints |
 
 **Try it small first.** `test FILE --try` asks for only three answers of each kind. `program FILE --try` runs only the first seed. Both say how long the rest would take, and a test also says

@@ -27,7 +27,7 @@ Agents' programs can speak English, in four voices, without a network or a key:
 sound(speak("Well done!", "man", rate=24000), 24000)
 ```
 
-Turn it on in the run's file, and build the sandbox again if yours is older:
+Turn it on in the run's file:
 
 ```json
 "features": {"pages": true, "folder": true},
@@ -57,7 +57,7 @@ python -m world build-sandbox --lean
 ```
 
 - **For agents:** with `"features": {"lean": true}` they can have proofs checked, and the number of accepted proofs becomes a measure.
-- **For single models:** `"judge": {"proof": true}` counts an answer if it proves the statement of the question. See `examples/prove.json`.
+- **For models on their own:** `"judge": {"proof": true}` counts an answer if it proves the statement of the question. See `examples/prove.json`.
 
 Only Lean's kernel decides. A proof does not count if it rests on `sorry`, on an axiom of its own or on compiled code. Lean's standard library is there, Mathlib is not.
 

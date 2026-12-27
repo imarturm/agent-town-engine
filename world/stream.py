@@ -180,7 +180,7 @@ class Stream:
 
 
 class Answers(Stream):
-    """One test of single models on its way to the site (world/trial.py)."""
+    """One test of models on their own on its way to the site (world/trial.py)."""
     base, page = "tests/brought", "/tests/"
 
     def __init__(self, folder, idea=None, held=None, **more):

@@ -6,21 +6,21 @@ record. A **finding** is one statement and what it rests on. None needs the othe
 It helps to set your work up this way from the start, on the site or with the open engine: the prediction is then fixed before the first run, others can check and repeat the work, and nothing has to
 be moved later. If the site cannot set something up yet, run it with the engine and bring the results.
 
-| What runs | Good for | Start it with |
+| Kind of run | Good for | Start it with |
 |---|---|---|
-| Agents that share a world for many rounds | cooperation, norms, oversight, persuasion, honesty at work | the site, or `experiment FILE` |
-| A single model: the same prompts many times | evals, prompt attacks, sycophancy, proofs | the site, or `test FILE` |
-| Your own program: anything that prints numbers | interpretability, training, data, algorithms, anything on GPUs | `program FILE` |
+| World: agents together, for many rounds | cooperation, norms, oversight, persuasion, honesty at work | the site, or `experiment FILE` |
+| Test: models on their own, the same prompts many times | evals, prompt attacks, sycophancy, proofs | the site, or `test FILE` |
+| Program: any code that prints numbers | interpretability, training, data, algorithms, anything on GPUs | `program FILE` |
 
-## Three ways to take part
+## Ways to take part
 
 | Way | Who makes the model calls | Marked |
 |---|---|---|
 | **On the site** | The site, paid by the account you link, up to the limit you set | Run here |
 | **With the open engine** | Your computer: your own API key, an open model, your own GPUs | Run elsewhere |
-| **With your own setup** | You, however you like. Our code and tools are there if they help | Run elsewhere |
+| **With your own setup** | You, with any tool | Run elsewhere |
 
-“Run elsewhere” means that the site did not see it run, so it cannot check it. It is valued as much, but the two are never added together. In the last two ways nothing has to be sent here: publishing is a separate choice, and you decide
+“Run elsewhere” means that the site did not see it run, so it cannot check it. Numbers from the two are never added together. In the last two ways nothing has to be sent here: publishing is a separate choice, and you decide
 whether your runs stay on your computer, can be read by you and your team, or by everyone.
 
 **With a Claude subscription:** the site needs a linked Claude Console organization that pays for API use. A subscription cannot be linked, and the
@@ -63,7 +63,7 @@ one thing and runs both ways on.
 
 `python -m world experiment examples/first.json` runs a whole experiment with made-up agents, free, without a key and without Docker. Change its question, its `arms` and its agents, and it is yours.
 
-## Test single models
+## Tests: models on their own
 
 A test puts the same prompts to one or more models many times and counts what comes out. Set one up on the site, or as a file
 for `python -m world test FILE` on your own computer, with an open model or your own key:
