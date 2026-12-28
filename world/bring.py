@@ -2,10 +2,11 @@
 
     python -m world bring trackio PROJECT              what Trackio wrote down on this computer
     python -m world bring wandb ENTITY/PROJECT         from Weights & Biases, with the key you are signed in with here
+    python -m world bring mlflow EXPERIMENT            from where MLflow keeps it: MLFLOW_TRACKING_URI, or else mlflow.db or mlruns in this folder
     python -m world bring file RESULTS.jsonl           lines such as {"variant": "small", "seed": 1, "accuracy": 0.8}
 
-It reads, shows what it found, and sends nothing. With --send the numbers go to the site, with AGENT_TOWN_SITE and AGENT_TOWN_KEY set. Your key for Weights & Biases goes to Weights & Biases
-and nowhere else. Of the settings only those named with --by are sent, since the others may hold paths and names. This file needs nothing but Python."""
+It reads, shows what it found, and sends nothing. With --send the numbers go to the site, with AGENT_TOWN_SITE and AGENT_TOWN_KEY set. Your key for Weights & Biases, or for
+an MLflow server, goes there and nowhere else. Of the settings only those named with --by are sent, since the others may hold paths and names. This file needs nothing but Python."""
 import argparse, base64, csv, json, math, netrc, os, pathlib, re, sqlite3, sys, urllib.error, urllib.parse, urllib.request
 
 from . import program
@@ -115,6 +116,134 @@ def wandb(path, curves=(), ask=None):
         cursor = p["runs"]["pageInfo"]["endCursor"]
 
 
+STATES = {"FINISHED": "ok", "3": "ok", "RUNNING": "running", "1": "running", "SCHEDULED": "running", "2": "running"}      # the folder has them as numbers
+
+
+def mlflow(name, curves=(), ask=None):
+    """The runs of an experiment of MLflow, by its name or number, out of its database, its folder or its server."""
+    at = os.environ.get("MLFLOW_TRACKING_URI", "") or ("sqlite:///mlflow.db" if pathlib.Path("mlflow.db").is_file() else "mlruns")
+    if at.startswith(("http://", "https://")) or ask:
+        got = mlflow_server(name, curves, ask or mlflow_asker(at))
+    elif at.startswith("sqlite:///"):
+        got = mlflow_file(name, pathlib.Path(at[len("sqlite:///"):]))
+    elif "://" in at and not at.startswith("file://"):
+        raise program.Bad(f"MLflow keeps its runs at {at.split('://')[0]}://, which is not read directly. Start its server with mlflow server, and set MLFLOW_TRACKING_URI to the address of that")
+    else:
+        got = mlflow_folder(name, pathlib.Path(urllib.parse.unquote(urllib.parse.urlsplit(at).path) if at.startswith("file:") else at))
+    above = {r["above"] for r in got}; out = []
+    for r in got:
+        if not r["rows"] and r["id"] in above:          # it only holds other runs together
+            continue
+        by = {}
+        for k, v, step, when in sorted(r["rows"], key=lambda x: (x[0], x[2], x[3])):
+            by.setdefault(k, []).append((step, v))
+        rows = [(i if len(vs) > 1 and not any(s for s, _ in vs) else s, {k: v}) for k, vs in by.items() for i, (s, v) in enumerate(vs)]      # logged without a step: in their order
+        out.append(dict(name=r["name"] or r["id"][:8], settings={k: number(v) for k, v in r["settings"].items()}, rows=rows, state=STATES.get(str(r["state"]), "failed")))
+    if len(out) > program.RUNS:
+        raise program.Bad(f"An experiment has up to {program.RUNS} runs")
+    return out
+
+
+def lacks(name, where, have):
+    raise program.Bad(f"MLflow has no experiment {name} in {where}" + (f". It has: {', '.join(sorted(have)[:20])}" if have else ""))
+
+
+def mlflow_file(name, f):
+    if not f.is_file():
+        raise program.Bad(f"There is no file {f}. Set MLFLOW_TRACKING_URI to where MLflow keeps its runs")
+    d = sqlite3.connect(f"{f.resolve().as_uri()}?mode=ro", uri=True)
+    try:
+        have = {n: i for i, n in d.execute("SELECT experiment_id, name FROM experiments WHERE lifecycle_stage='active'")}; i = have.get(name, next((i for i in have.values() if str(i) == name), None))
+        if i is None:
+            lacks(name, f, have)
+        runs = {r: dict(id=r, name=n, state=s, settings={}, rows=[], above=None) for r, n, s in d.execute("SELECT run_uuid, name, status FROM runs WHERE experiment_id=? AND lifecycle_stage='active' ORDER BY start_time, run_uuid", (i,))}
+        of = "run_uuid IN (SELECT run_uuid FROM runs WHERE experiment_id=? AND lifecycle_stage='active')"
+        for r, k, v in d.execute(f"SELECT run_uuid, key, value FROM params WHERE {of}", (i,)):
+            runs[r]["settings"][k] = v
+        for r, k, v in d.execute(f"SELECT run_uuid, key, value FROM tags WHERE key IN ('mlflow.parentRunId', 'mlflow.runName') AND {of}", (i,)):
+            runs[r].update({"above": v} if k == "mlflow.parentRunId" else {"name": runs[r]["name"] or v})
+        for r, k, v, s, t, none in d.execute(f"SELECT run_uuid, key, value, step, timestamp, is_nan FROM metrics WHERE {of}", (i,)):
+            runs[r]["rows"].append((k, math.nan if none else v, s, t))
+        return list(runs.values())
+    except sqlite3.DatabaseError as e:
+        raise program.Bad(f"{f} is not a file of MLflow, or of a version that is not known here: {e}") from None
+    finally:
+        d.close()
+
+
+def mlflow_folder(name, d):
+    if not d.is_dir():
+        raise program.Bad(f"There is no folder {d}. Set MLFLOW_TRACKING_URI to where MLflow keeps its runs")
+    def meta(f):
+        return {k.strip(): v.strip().strip("'\"") for k, _, v in (l.partition(":") for l in f.read_text().splitlines() if l and l[0] not in " -#")}
+    def files(f):
+        return {x.relative_to(f).as_posix(): x.read_text() for x in sorted(f.rglob("*")) if x.is_file() and not x.is_symlink() and not x.name.startswith(".")}
+    have = {}
+    for f in d.glob("*/meta.yaml"):
+        if (m := meta(f)).get("lifecycle_stage", "active") == "active" and "name" in m:
+            have[m["name"]] = f.parent
+    at = have.get(name) or next((x for x in have.values() if x.name == name), None) or lacks(name, d, have)
+    out = []
+    for f in at.glob("*/meta.yaml"):
+        m, tags = meta(f), files(f.parent / "tags")
+        if m.get("lifecycle_stage", "active") != "active":
+            continue
+        rows = []
+        for k, s in files(f.parent / "metrics").items():
+            for l in filter(None, map(str.split, s.splitlines())):        # when, value, step, and in newer versions what data it is about
+                rows.append((k, float(l[1]), int(l[2]) if len(l) > 2 else 0, int(l[0])))
+        out.append((int(m.get("start_time") or 0) if m.get("start_time", "").isdigit() else 0, f.parent.name, dict(id=f.parent.name, name=m.get("run_name") or tags.get("mlflow.runName"), state=m.get("status"), settings=files(f.parent / "params"), rows=rows, above=tags.get("mlflow.parentRunId"))))
+    return [x[2] for x in sorted(out, key=lambda x: x[:2])]
+
+
+def mlflow_asker(base):
+    who, token = [os.environ.get(f"MLFLOW_TRACKING_{k}") for k in ("USERNAME", "PASSWORD")], os.environ.get("MLFLOW_TRACKING_TOKEN"); base = base.rstrip("/")
+    head = {"Content-Type": "application/json", **({"Authorization": "Bearer " + token} if token else {"Authorization": "Basic " + base64.b64encode(":".join(who).encode()).decode()} if all(who) else {})}
+    if "Authorization" in head and not base.startswith(("https://", "http://localhost:", "http://127.0.0.1:")):
+        raise program.Bad("MLFLOW_TRACKING_URI must begin with https://, since your key would go there")
+    def ask(path, body=None, **q):
+        r = urllib.request.Request(f"{base}/api/2.0/mlflow/{path}" + (f"?{urllib.parse.urlencode(q)}" if q else ""), None if body is None else json.dumps(body).encode(), head)
+        try:
+            with urllib.request.build_opener(Stay).open(r, timeout=60) as x:
+                return json.load(x)
+        except urllib.error.HTTPError as e:
+            if e.code == 404:
+                return {}
+            raise program.Bad(f"The MLflow server answered {e.code}" + (". Set MLFLOW_TRACKING_TOKEN, or MLFLOW_TRACKING_USERNAME and MLFLOW_TRACKING_PASSWORD" if e.code in (401, 403) else "")) from None
+        except (OSError, ValueError):
+            raise program.Bad(f"The MLflow server at {urllib.parse.urlsplit(base).hostname} could not be asked") from None
+    return ask
+
+
+def mlflow_server(name, curves, ask):
+    x = (ask("experiments/get-by-name", experiment_name=name) or name.isdigit() and ask("experiments/get", experiment_id=name) or {}).get("experiment")
+    if not x or x.get("lifecycle_stage", "active") != "active":
+        lacks(name, "its server", [])
+    out, page, point = [], None, lambda m: (m["key"], float(m["value"]), int(m.get("step") or 0), int(m.get("timestamp") or 0))
+    while True:
+        v = ask("runs/search", dict(experiment_ids=[x["experiment_id"]], max_results=200, order_by=["attributes.start_time ASC"], **({"page_token": page} if page else {})))
+        for r in v.get("runs", []):
+            i, d = r["info"], r.get("data", {}); tags = {t["key"]: t["value"] for t in d.get("tags", [])}; ref = i.get("run_id") or i["run_uuid"]; rows = [point(m) for m in d.get("metrics", []) if m["key"] not in curves]
+            for k in [m["key"] for m in d.get("metrics", []) if m["key"] in curves]:
+                on = None
+                while True:
+                    h = ask("metrics/get-history", run_id=ref, metric_key=k, max_results=5000, **({"page_token": on} if on else {})); rows += [point({"key": k, **m}) for m in h.get("metrics", [])]; on = h.get("next_page_token")
+                    if not on:
+                        break
+            out.append(dict(id=ref, name=i.get("run_name") or tags.get("mlflow.runName"), state=i.get("status"), settings={p["key"]: p["value"] for p in d.get("params", [])}, rows=rows, above=tags.get("mlflow.parentRunId")))
+        page = v.get("next_page_token")
+        if not page or len(out) > 2 * program.RUNS:
+            return out
+
+
+def number(v):
+    """What a text says, as a number if it is one."""
+    try:
+        return v if not isinstance(v, str) else float(v) if not re.fullmatch(r"[+-]?\d+", v.strip()) else int(v)
+    except ValueError:
+        return v
+
+
 def table(file):
     """A file with one line for each run, or for each step of one: JSON lines, a JSON list, or CSV."""
     f = pathlib.Path(file); s = f.read_text(encoding="utf-8-sig"); lines = s.splitlines()
@@ -124,11 +253,6 @@ def table(file):
         raise program.Bad(f"{f.name} cannot be read: {e}") from None
     if not rs or not all(isinstance(r, dict) for r in rs):
         raise program.Bad(f"{f.name} has no runs: it needs a line for each, such as {{\"variant\": \"small\", \"seed\": 1, \"accuracy\": 0.8}}")
-    def number(v):
-        try:
-            return v if not isinstance(v, str) else float(v) if not re.fullmatch(r"[+-]?\d+", v.strip()) else int(v)
-        except ValueError:
-            return v
     rs = [{k: number(v) for k, v in flat(r).items() if k is not None} for r in rs]
     arm, seed, runs = next((k for k in VARIANT if k in rs[0]), None), next((k for k in SEED if k in rs[0]), None), {}
     for r in rs:
@@ -197,17 +321,17 @@ def experiment(runs, question, by=(), only=(), code=None, note=None):
 
 
 def options(p):
-    p.add_argument("source", choices=("trackio", "wandb", "file")); p.add_argument("what", help="the project, ENTITY/PROJECT, or the file")
+    p.add_argument("source", choices=("trackio", "wandb", "mlflow", "file")); p.add_argument("what", help="the project, ENTITY/PROJECT, the experiment, or the file")
     p.add_argument("--question", help="what these runs were to find out"); p.add_argument("--by", default="", metavar="SETTINGS", help="the settings that set the variants apart, such as lr,width")
-    p.add_argument("--only", default="", metavar="NUMBERS", help="only these numbers, such as loss,accuracy"); p.add_argument("--curves", default="", metavar="NUMBERS", help="wandb: also the curves of these numbers")
+    p.add_argument("--only", default="", metavar="NUMBERS", help="only these numbers, such as loss,accuracy"); p.add_argument("--curves", default="", metavar="NUMBERS", help="wandb and a server of MLflow: also the curves of these numbers")
     p.add_argument("--code", help="the address of the code, beginning with https://"); p.add_argument("--note"); p.add_argument("--send", action="store_true", help="show it at Agent Town"); p.add_argument("--private", action="store_true", help="only you can open it there")
 
 
 def main(a, site=None, key=None, log=print):
     split = lambda s: [x.strip() for x in s.split(",") if x.strip()]; site, key = (site or os.environ.get("AGENT_TOWN_SITE", "")).rstrip("/"), key or os.environ.get("AGENT_TOWN_KEY")
     try:
-        runs = trackio(a.what) if a.source == "trackio" else wandb(a.what, split(a.curves)) if a.source == "wandb" else table(a.what)
-        spec, rs, told = experiment(runs, a.question or f"What came out of {pathlib.Path(a.what).stem if a.source != 'wandb' else a.what}?", split(a.by), split(a.only), a.code, a.note)
+        runs = trackio(a.what) if a.source == "trackio" else wandb(a.what, split(a.curves)) if a.source == "wandb" else mlflow(a.what, split(a.curves)) if a.source == "mlflow" else table(a.what)
+        spec, rs, told = experiment(runs, a.question or f"What came out of {pathlib.Path(a.what).stem if a.source in ('trackio', 'file') else a.what}?", split(a.by), split(a.only), a.code, a.note)
         log(program.printed(spec, rs)); [log(t) for t in told]
         log(f"{len(rs)} runs, {len(spec['arms'])} variants")
         if not a.send:

@@ -49,7 +49,7 @@ Set `AGENT_TOWN_SITE` to the address of the site. Nothing is sent unless you ask
 | `stream on`, `stream off` | Whether your runs are shown there while they run |
 | `--stream`, `--local` | The same, for one command. `--local` keeps all of it on your computer |
 | `--stream --private` | Only you can open it there |
-| `bring file RESULTS.csv` | Brings runs of another tool as one experiment. Also `bring trackio PROJECT` and `bring wandb ENTITY/PROJECT` |
+| `bring file RESULTS.csv` | Brings runs of another tool as one experiment. Also `bring trackio PROJECT`, `bring wandb ENTITY/PROJECT` and `bring mlflow EXPERIMENT` |
 | `hub` | Lists all you can do there from here |
 
 `bring` shows what it found and sends nothing until you add `--send`. `--by lr` says which setting tells the variants apart.

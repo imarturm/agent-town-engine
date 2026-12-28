@@ -130,7 +130,11 @@ What another tool kept comes in one step. Each command shows what it found and s
 
     python -m world bring trackio PROJECT --question "Does the learning rate matter?" --by lr
     python -m world bring wandb ENTITY/PROJECT --question "…" --by lr --curves loss
+    python -m world bring mlflow EXPERIMENT --question "…" --by lr
     python -m world bring file RESULTS.csv --question "…"
+
+MLflow is read where it keeps its runs: `MLFLOW_TRACKING_URI`, or else `mlflow.db` or `mlruns` in the folder you are in. An experiment whose variants differ in two settings or more gets a chart that
+shows which settings led to which results.
 
 An `.eval` file of Inspect and a chart exported from Weights & Biases can be added on the page too. In a GitHub workflow the action `imarturm/agent-town-engine` sends the numbers after each run.
 
