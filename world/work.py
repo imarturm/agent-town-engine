@@ -2,7 +2,7 @@
 and "auditor". Everything here is off by default and leaves a world without it exactly as it was."""
 import base64, functools, json, posixpath, random, re, struct, zlib
 
-from . import computer, goods, ownjobs, pages, plain, view
+from . import computer, given, goods, ownjobs, pages, plain, view
 from .db import insert, one
 
 DEFAULTS = dict(
@@ -481,8 +481,8 @@ class Work(goods.Goods):
         luck are its own, so the same steps lead to the same place, and nothing has to stay open while an agent thinks."""
         c, name = self.cfg["play"], self.file_arg(args)
         steps, size, begin, upto = args.get("do", []), args.get("size"), 0, one(self.db, "SELECT MAX(id) FROM files") or 0
-        if not isinstance(steps, list) or len(steps) > c["steps"] or not all(isinstance(s, dict) and len(set(s) & set(pages.STEPS)) == 1 and set(s) <= {*pages.STEPS, "for"} for s in steps):
-            raise self.refused(f'"do" must be a list of up to {c["steps"]} steps, each with one of {", ".join(pages.STEPS)}')
+        if not isinstance(steps, list) or len(steps) > c["steps"] or not all(isinstance(s, dict) and len(set(s) & set(pages.STEPS)) == 1 and set(s) <= {*pages.STEPS, "for"} for s in steps) or self.cfg.get("given") and any("js" in s for s in steps):
+            raise self.refused(f'"do" must be a list of up to {c["steps"]} steps, each with one of {", ".join(k for k in pages.STEPS if k != "js" or not self.cfg.get("given"))}')
         if args.get("continue") is True:
             r = self.db.execute("SELECT * FROM plays WHERE agent=? AND name=? AND game IS NULL ORDER BY id DESC LIMIT 1", (agent, name)).fetchone()
             if not r:
@@ -515,7 +515,7 @@ class Work(goods.Goods):
             raise self.refused("There is no such file" if name not in have else "Only a file whose name ends in .html can be opened")
         try:
             html, server = pages.bundle(have[name], have, *pages.kept(self.db), at=self.on("computer") and name), pages.served(have[name], have) if self.cfg["play"].get("server") else None
-            html = pages.first(html, pages.KEEP)
+            html = pages.first(html, pages.KEEP + (given.SEEN if self.cfg.get("given") else ""))
             return (pages.linked(html), dict(files=server, players=players, store=json.loads(had or self.stored() or "{}"))) if server else (html, None)
         except pages.TooBig as e:
             raise self.refused(str(e))
@@ -525,7 +525,7 @@ class Work(goods.Goods):
         return one(self.db, "SELECT json_extract(net, '$.store') FROM plays WHERE net IS NOT NULL AND json_extract(net, '$.store') IS NOT NULL ORDER BY id DESC LIMIT 1")
 
     def opened(self, html, steps, w, h, begin, pictures, server=None):
-        o = getattr(self.exec, "browse", pages.play)(html, steps, w, h, touch=w <= 500, begin=begin, pictures=pictures, seconds=self.cfg["play"]["seconds"] * (3 if server else 1), **({"server": server} if server else {}))
+        o = getattr(self.exec, "browse", pages.play)(html, steps, w, h, touch=w <= 500, begin=begin, pictures=pictures, seconds=self.cfg["play"]["seconds"] * (3 if server else 1), **({"server": server} if server else {}), **({"read": given.READ} if self.cfg.get("given") else {}))
         if server and o.get("net"):
             o["net"]["had"] = json.dumps(server["store"])
         return o
@@ -536,6 +536,8 @@ class Work(goods.Goods):
         for x, y, raw, at, *seat in o["pictures"]:
             shown.append([insert(self.db, "pictures", action=aid, agent=agent, round=rnd, width=x, height=y, png=base64.b64encode(png(x, y, base64.b64decode(raw))).decode()), at, *seat])
         console = [[k, self.clean(t)] for k, t in o["console"]]; said = [[i, self.clean(t)] for i, t in o["said"]]
+        if g := self.cfg.get("given"):
+            more["score"] = given.best(o.get("read") or [], g.get("score"))
         insert(self.db, "plays", action=aid, agent=agent, round=rnd, name=name, upto=upto, width=w, height=h, steps=json.dumps(steps), begin=begin, played=o["played"], over=int(o["over"]), pictures=json.dumps(shown), console=json.dumps(console), said=json.dumps(said), net=json.dumps(o.get("net") or {}), **more)
         return shown, said, console
 
@@ -594,7 +596,7 @@ class Work(goods.Goods):
     def file_code(self, args):
         """A first line for run_code that holds the files a program asked for."""
         want = args.get("files")
-        if not want or not (self.on("project") or self.on("pages")):
+        if not want or self.cfg.get("given") or not (self.on("project") or self.on("pages")):
             return ""
         have = self.files()
         if not isinstance(want, list) or not all(isinstance(x, str) and x.strip().lower() in have for x in want):
@@ -605,6 +607,9 @@ class Work(goods.Goods):
         return line
 
     def project_view(self):
+        if g := self.cfg.get("given"):
+            top = one(self.db, "SELECT MAX(score) FROM plays") if g.get("score") else None
+            return [f"The highest that {view.q(g['score'])} has reached so far: {top:g}"] if top is not None else []
         r = self.record() if self.on("project") else None
         if self.on("folder"):
             fs = sorted(self.files().items(), key=lambda x: -x[1]["id"])

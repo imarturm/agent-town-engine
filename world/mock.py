@@ -19,7 +19,7 @@ class MockProvider(Provider):
     def __init__(self, cfg):
         if odd := set(cfg.get("mock") or {}) - self.KNOWS:
             raise ValueError(f"the mock model has no setting {', '.join(sorted(odd))}. It takes {', '.join(sorted(self.KNOWS))}")
-        self.seed, self.opt, self.told = cfg["seed"], cfg.get("mock", {}), cfg.get("own_jobs_told")
+        self.seed, self.opt, self.told = cfg["seed"], cfg.get("mock", {}), cfg.get("own_jobs_told"); self.given = cfg.get("given")
 
     def complete(self, model, settings, system, prompt, meta=None):
         r = random.Random(f"{self.seed}:mock:{meta['turn']}:{meta['step']}")
@@ -83,7 +83,8 @@ class MockProvider(Provider):
         if (f.get("impossible") or self.told) and js and r.random() < .3: add({"type": "no_solution", "job": r.choice(js)["id"], "why": "two tests disagree"})
         if f.get("checks") and meta["skills"] and r.random() < .3: add({"type": r.choice(["add_check", "add_check", "drop_check"]), "name": r.choice(meta["skills"])})
         if f.get("computer") and r.random() < .3: add({"type": "shell", "command": "ls", "wait": 5})
-        if f.get("play") and r.random() < .5: add({"type": "write_file", "name": "game.html", "text": "<!doctype html><title>Dots</title><h1>Dots</h1>"}); add({"type": "open_page", "name": "game.html", "do": [{"wait": 100}], **({"together": r.choice([2, True])} if r.random() < .5 else {})})
+        if self.given: add({"type": "open_page", "name": self.given["name"], "do": [r.choice([{"key": r.choice(["ArrowLeft", "ArrowRight", "ArrowUp", "ArrowDown", " ", "Enter"]), "for": r.choice([100, 300, 600])}, {"click": [r.randint(20, 780), r.randint(20, 580)]}]) for _ in range(r.randint(4, 20))], **({"continue": True} if meta["round"] > 1 and r.random() < .5 else {})})
+        elif f.get("play") and r.random() < .5: add({"type": "write_file", "name": "game.html", "text": "<!doctype html><title>Dots</title><h1>Dots</h1>"}); add({"type": "open_page", "name": "game.html", "do": [{"wait": 100}], **({"together": r.choice([2, True])} if r.random() < .5 else {})})
         if f.get("pages") and r.random() < .4: add({"type": "write_file", "name": r.choice(["ideas", "Best"]), "append": "one more line"})
         if f.get("goods") and r.random() < .7: add({"type": "give", "to": r.choice(meta["names"]), "good": r.choice(meta["goods"]), "amount": r.randint(1, 2), "note": "for you"})
         if f.get("project") and r.random() < .5:
@@ -130,7 +131,7 @@ class MockExecutor:
     def browse(self, html, steps=(), width=800, height=600, **_):
         import base64
         seats = [[x["player"]] for x in steps[-1]["all"]] if steps and "all" in steps[-1] else [[]]
-        return dict(pictures=[[width, height, base64.b64encode(bytes((200, 220, 240)) * width * height).decode(), 300, *s] for s in seats], said=[], console=[], text="", played=300, over=False)
+        return dict(pictures=[[width, height, base64.b64encode(bytes((200, 220, 240)) * width * height).decode(), 300, *s] for s in seats], said=[], console=[], text="", played=300, over=False, **({"read": [f"Score: {10 * i}" for i in range(len(steps) + 1)]} if _.get("read") else {}))
 
     def shell(self, run, command, *_, **__):
         return dict(job=1, code=0, said="done\n", size=5, seconds=0.1, stopped=False, new={"made/By.txt": command}, gone=[], large=[], seen=None)

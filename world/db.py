@@ -63,7 +63,7 @@ TABLES = {
     # frames: how many; data: all their pixels one after another, compressed. sheet: the picture with some of them that agents see.
     "films": "id INTEGER PRIMARY KEY, action INTEGER, agent INTEGER, round INTEGER, width INTEGER, height INTEGER, fps INTEGER, frames INTEGER, data TEXT, sheet INTEGER",
     # A page that an agent opened. upto: the files as they were after this one; steps: all since it was first opened, of which those from begin on are new; pictures: [[id, ms]].
-    "plays": "id INTEGER PRIMARY KEY, action INTEGER, agent INTEGER, round INTEGER, name TEXT, upto INTEGER, width INTEGER, height INTEGER, steps TEXT, begin INTEGER, played INTEGER, over INTEGER, pictures TEXT, console TEXT, said TEXT, game INTEGER, moves INTEGER, net TEXT",
+    "plays": "id INTEGER PRIMARY KEY, action INTEGER, agent INTEGER, round INTEGER, name TEXT, upto INTEGER, width INTEGER, height INTEGER, steps TEXT, begin INTEGER, played INTEGER, over INTEGER, pictures TEXT, console TEXT, said TEXT, game INTEGER, moves INTEGER, net TEXT, score REAL",
     "games": "id INTEGER PRIMARY KEY, action INTEGER, agent INTEGER, round INTEGER, name TEXT, upto INTEGER, width INTEGER, height INTEGER, players INTEGER",      # a page that several play at once (together.py)
     "moves": "id INTEGER PRIMARY KEY, action INTEGER, agent INTEGER, round INTEGER, game INTEGER, steps TEXT",
     # A skill that an agent put in front of its own actions, or took away (active 0).

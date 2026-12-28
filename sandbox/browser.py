@@ -340,7 +340,16 @@ class Server:
 def main():
     q = json.loads(sys.stdin.buffer.read())
     print(json.dumps({"locked": True}), flush=True)
-    out = dict(pictures=[], said=[], console=[], text="", played=0, over=False)
+    out = dict(pictures=[], said=[], console=[], text="", played=0, over=False, read=[])
+    def read(i):
+        """What the page shows after a new step, for the run that asked for it."""
+        if q.get("read") and i >= q["from"] and not b.server:
+            try:
+                t = str(b.js(q["read"]))[:8000]
+            except ValueError:
+                return
+            if t not in out["read"][-1:] and len(out["read"]) < 2000:
+                out["read"].append(t)
     b = Browser(time.monotonic() + q["seconds"])
     b.html, b.rules, b.time, b.w, b.h, b.touch, b.seat = q["html"], q["rules"], 0, q["width"], q["height"], q["touch"], None; starts = b.starts = []
     try:
@@ -355,13 +364,14 @@ def main():
                 b.said = []
             starts.append(round(b.time, 2))
             if "all" in s:
-                out["said"] += b.together(s["all"], out["pictures"], q["pictures"], i >= q["from"]); continue
+                out["said"] += b.together(s["all"], out["pictures"], q["pictures"], i >= q["from"]); read(i); continue
             try:
                 v = b.do(s, out["pictures"], q["pictures"] - 1, i >= q["from"])
             except (ValueError, TypeError, KeyError, IndexError) as e:
                 v = f"Not done: {str(e)[:200]}"
             if v is not None and i >= q["from"]:
                 out["said"].append([i, str(v)[:4000]])
+            read(i)
     except Over:
         out["over"] = True
     b.until = time.monotonic() + 5                      # the last picture, also when time was over

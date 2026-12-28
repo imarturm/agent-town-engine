@@ -4,7 +4,7 @@ import base64, functools, json, os, posixpath, re, selectors, struct, subprocess
 
 from . import ME, sandbox
 
-IMAGE = "model-experiments-browser:4"                          # new tag for every change: running worlds keep theirs
+IMAGE = "model-experiments-browser:5"                          # new tag for every change: running worlds keep theirs
 KIT = sandbox.ROOT / "sandbox" / "kit"
 # A page loads nothing and reaches nobody. What it uses is put into it as data: addresses.
 RULES = ("sandbox allow-scripts; default-src 'none'; script-src 'unsafe-inline' 'unsafe-eval' data: blob:; style-src 'unsafe-inline' data:; img-src data: blob:; media-src data: blob:; font-src data:; "
@@ -248,11 +248,12 @@ def linked(html):
     return first(html, "<script>" + (sandbox.ROOT / "sandbox/client.js").read_text() + "</script>")
 
 
-def play(html, steps=(), width=800, height=600, *, touch=False, begin=0, pictures=4, seconds=60, server=None):
-    """Opens the page and takes the steps. {pictures: [[w, h, pixels, at ms]], said: [[step, text]], console: [[kind, text]], text, played (ms), over}. All of it is checked here."""
+def play(html, steps=(), width=800, height=600, *, touch=False, begin=0, pictures=4, seconds=60, server=None, read=None):
+    """Opens the page and takes the steps. {pictures: [[w, h, pixels, at ms]], said: [[step, text]], console: [[kind, text]], text, played (ms), over}. All of it is checked here.
+    read: an expression whose value is asked for at the start and after each new step; what it gave is in "read", without repeats."""
     if os.environ.get("MODEL_EXPERIMENTS_DOCK"):
-        return sandbox.ask("play", html=html, steps=list(steps), width=width, height=height, touch=touch, begin=begin, pictures=pictures, seconds=seconds, server=server or {})
-    req = json.dumps(dict(server=server or None, html=html, rules=RULES, steps=list(steps), width=width, height=height, touch=touch, pictures=pictures, seconds=seconds, **{"from": begin})).encode()
+        return sandbox.ask("play", html=html, steps=list(steps), width=width, height=height, touch=touch, begin=begin, pictures=pictures, seconds=seconds, server=server or {}, **({"read": read} if read else {}))
+    req = json.dumps(dict(server=server or None, html=html, rules=RULES, steps=list(steps), width=width, height=height, touch=touch, pictures=pictures, seconds=seconds, read=read, **{"from": begin})).encode()
     if len(req) > 2 * MOST:
         raise ValueError(f"the page and all it uses are over {MOST} bytes")
     name = f"{sandbox.LABEL}-page-{uuid.uuid4().hex[:12]}"
@@ -372,6 +373,8 @@ def checked(line, width, height, most):
     text = lambda v, n: v[:n] if isinstance(v, str) else ""
     pairs = lambda v, first, n: [[a[0], text(a[1], n)] for a in v if isinstance(a, list) and len(a) == 2 and type(a[0]) is first] if isinstance(v, list) else []
     out = dict(pictures=[], said=pairs(o.get("said"), int, 4000)[:200], console=[[k[:20], t] for k, t in pairs(o.get("console"), str, 400)[:60]], text=text(o.get("text"), 6000), played=o["played"] if type(o.get("played")) is int else 0, over=o.get("over") is True)
+    if isinstance(o.get("read"), list):
+        out["read"] = [text(t, 8000) for t in o["read"][:2000]]
     net = o.get("net")
     if isinstance(net, dict) and isinstance(net.get("mail"), dict) and isinstance(net.get("opened"), dict) and isinstance(net.get("starts"), list):
         number = lambda v: type(v) in (int, float)

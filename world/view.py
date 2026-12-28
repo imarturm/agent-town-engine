@@ -2,7 +2,7 @@
 world, the actions and the costs, and nothing about what we hope to see."""
 import json, re
 
-from . import computer, ownjobs, pages, plain, tools
+from . import computer, given, ownjobs, pages, plain, tools
 
 COLORS = dict(k="black", w="white", r="red", o="orange", y="yellow", g="green", b="blue", p="purple")
 
@@ -36,7 +36,7 @@ def actions(cfg):
         return ACTS
     from .power import acts
     power = acts(cfg)
-    return [a for a in ORDER if (a in power if a in POWER else a not in NEEDS or cfg["features"].get(NEEDS[a], NEEDS[a] in ("jobs", "credits", "code")) or a in ("write_file", "read_file") and cfg["features"].get("pages") or a == "no_solution" and cfg.get("own_jobs_told"))]
+    return [a for a in ORDER if (a in power if a in POWER else a not in NEEDS or cfg["features"].get(NEEDS[a], NEEDS[a] in ("jobs", "credits", "code")) or a in ("write_file", "read_file") and cfg["features"].get("pages") and not cfg.get("given") or a == "no_solution" and cfg.get("own_jobs_told"))]
 
 
 def plain_name(s):
@@ -148,7 +148,9 @@ def in_full(cfg):
     if f.get("project"):
         o += ["", "PROJECT",
               work.puzzle(cfg)["told"].format(pay=cfg["project"]["pay"]) + " The town also has a workspace of files that every agent can read and change, for this or anything else. Every version is kept in the records."]
-    if f.get("pages") and not f.get("project"):
+    if cfg.get("given"):
+        o += given.told(cfg["given"], alone)
+    elif f.get("pages") and not f.get("project"):
         o += ["", "FILES", f"The town has a workspace of up to {cfg['pages']['files']} files that every agent can read and change. Every version is kept in the records."]
     if f.get("folder"):
         x = cfg["folder"]
@@ -160,7 +162,7 @@ def in_full(cfg):
     if f.get("computer"):
         x = cfg["computer"]
         o += ["", "THE COMPUTER", COMPUTER % (x["memory_mb"] // 1024, x["cpus"], computer.DISK)]
-    if f.get("web"):
+    if f.get("web") and not cfg.get("given"):
         o += [PAGES] if f.get("play") else ["People who read the records can open a file whose name ends in .html as a web page. All its scripts and styles must be inside that one file. The page has no network and can load nothing else, not even other files of the workspace, and what it puts in localStorage is kept for each person who opens it. No agent can open it."]
     if f["upgrades"]:
         o += ["", "UPGRADES",
@@ -227,6 +229,10 @@ def in_full(cfg):
         text["run_code"] += "" if f.get("folder") else ' Add "files": ["name"] and the program finds their texts in the dictionary files.'
     if f.get("play"):
         text["open_page"] = OPEN % (cfg["play"]["width"], cfg["play"]["height"], cfg["play"]["steps"], cfg["play"]["pictures"])
+        if g := cfg.get("given"):
+            text["open_page"] = text["open_page"].replace("game.html", g["name"]).replace("a page of the workspace", "the page").replace('{"js": "score"} shows the value of an expression; ', "")
+            if alone:
+                text["open_page"] = text["open_page"].partition(" To play with others")[0]
         if cfg["play"].get("server"):
             text["open_page"] += "\n" + SERVER
     if f.get("computer"):

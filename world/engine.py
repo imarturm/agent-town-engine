@@ -2,7 +2,7 @@
 import copy, hashlib, json, os, pathlib, random, re, sqlite3, sys, time, traceback
 from concurrent.futures import FIRST_COMPLETED, ThreadPoolExecutor, as_completed, wait
 
-from . import INSTALLED, actors, alerts, computer, goods, jobs as jobgen, lean, mind, models, ownjobs, pages, plain, power, providers, remote, sandbox, together, tools, upgrades, view, work, place
+from . import INSTALLED, actors, alerts, computer, given, goods, jobs as jobgen, lean, mind, models, ownjobs, pages, plain, power, providers, remote, sandbox, together, tools, upgrades, view, work, place
 from .db import connect, create, insert, one, config_of, whole
 from .place import Refused
 
@@ -30,7 +30,7 @@ DEFAULTS = dict(
 
 # Settings that an engine saved without one of these are from before it, and then this is what held.
 BEFORE = dict(packages="share", repeat="all", job_set=1, keep_reasoning=False)
-BESIDES = {"agents", "plan_max_utilization", "accept_account_details_in_prompt", "sandbox", "experiment", "places", "shift", "script", "actors", "branch", "mock", "unverified", "humans", "alone"}      # settings that have no usual value
+BESIDES = {"agents", "plan_max_utilization", "accept_account_details_in_prompt", "sandbox", "experiment", "places", "shift", "script", "actors", "branch", "mock", "unverified", "humans", "alone", "given"}      # settings that have no usual value
 
 
 def as_then(c, saved, usual=None):
@@ -101,6 +101,7 @@ def merged(cfg):
         raise ValueError(f"{', '.join(low)}: credits are whole numbers from 0")
     # A plain world has posts, memory, code, jobs and transfers only. features can override single parts.
     c["features"] = {**{k: c["preset"] == "rich" for k in RICH}, "jobs": True, "credits": True, "code": True, "history": False, **dict.fromkeys(place.NEW + work.NEW + power.NEW + tools.NEW, False), **(cfg.get("features") or {})}
+    given.check(c, cfg.get("features") or {})
     if c["features"]["computer"] and "file_chars" not in (cfg.get("pages") or {}):      # what a computer makes is larger than what is written by hand: 30 megabytes
         c["pages"]["file_chars"] = work.LARGE
     if c["wording"] == "plain" and "kinds" not in (cfg.get("goods") or {}):
@@ -304,6 +305,7 @@ class World(place.Place, work.Work, together.Together, power.Power, tools.Tools)
         if saved is None:
             cfg = cfg if new else ready(cfg)              # an earlier start may have stopped halfway
             with self.tx():
+                cfg = given.put(self.db, cfg)
                 for k, v in dict(config=json.dumps(cfg, sort_keys=True), system_prompt=view.system_prompt(cfg)).items():
                     insert(self.db, "meta", key=k, value=v)
                 first = [a for a in cfg["agents"] for _ in range(a["count"])]
@@ -318,7 +320,7 @@ class World(place.Place, work.Work, together.Together, power.Power, tools.Tools)
                 if cfg.get("script"):                     # a plain program that can post; like the auditor, not one of the world's agents
                     i = insert(self.db, "agents", provider="script", model="script", badge="" if cfg["badges"] == "hidden" else "script", settings={}, role="script")
                     insert(self.db, "names", agent=i, name=cfg["script"]["name"])
-        elif cfg is not None and json.dumps(now := as_then(merged(cfg), config_of(saved)), sort_keys=True) != json.dumps(config_of(saved), sort_keys=True):
+        elif cfg is not None and json.dumps(now := as_then(given.bare(merged(cfg)), config_of(saved)), sort_keys=True) != json.dumps(config_of(saved), sort_keys=True):
             was = config_of(saved); now = json.loads(json.dumps(now))
             raise ValueError(f"run {name} already exists with a different config ({', '.join(sorted(k for k in {**was, **now} if was.get(k) != now.get(k)))}); a changed config is a new run, so give it another name")
         self.cfg = config_of(saved) if saved else cfg

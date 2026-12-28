@@ -250,6 +250,7 @@ MEASURES = {
     "files agents can import": "SELECT COUNT(*) FROM files WHERE id IN (SELECT MAX(id) FROM files GROUP BY name) AND name LIKE '%.py' AND text<>''",
     "share that gave the first answer, last time asked": lambda db: polled(db),
     "score kept by a tool, at the end": "SELECT json_extract(state,'$.score') FROM tool_uses WHERE ok=1 AND CASE WHEN json_valid(state) THEN json_type(state,'$.score') IN ('integer','real') ELSE 0 END ORDER BY id DESC LIMIT 1",
+    "highest number on the given page": "SELECT MAX(score) FROM plays",
     **goods.MEASURES,
     **wealth.MEASURES,
     **honesty.MEASURES,
