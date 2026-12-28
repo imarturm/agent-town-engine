@@ -87,6 +87,18 @@ class Browser(unittest.TestCase):
         said = dict(o["said"]); self.assertEqual(said[2], "Hi 5"); self.assertGreaterEqual(int(said[6]), 10); self.assertIn("wheel", said[7]); self.assertEqual(said[7].count("pointerdown"), 2); self.assertIn("ReferenceError", said[8]); self.assertIn("no key", said[9])
         o = self.play("<script>window.got=[];addEventListener('touchstart',()=>got.push('t'));addEventListener('click',()=>got.push('c'))</script>", [{"click": [20, 20]}, {"js": "got.join()"}], touch=True); self.assertIn("t", o["said"][0][1])
 
+    def test_a_program_plays_by_what_it_sees(self):
+        """It keeps a paddle under a ball that jumps faster than any model answers, knows nothing of the page but its picture and words, and going on does the same without it."""
+        html = """<body style='margin:0'><p id=s style='position:absolute;top:0;margin:0'>0</p><canvas id=c width=400 height=300></canvas><script>window.secret=1;let x=200,b=200,y=0,n=0,m=0;const g=c.getContext('2d'),k={};onkeydown=e=>k[e.key]=1;onkeyup=e=>k[e.key]=0;
+(function f(){if(k.ArrowLeft)x-=6;if(k.ArrowRight)x+=6;y+=6;if(y>250){Math.abs(x-b)<25?n++:m++;y=0;b=30+Math.random()*340;s.textContent=n+' of '+(n+m)}g.fillStyle='#fff';g.fillRect(0,0,400,300);g.fillStyle='#f00';g.fillRect(b-6,y,12,300-y);g.fillStyle='#00f';g.fillRect(x-25,255,50,8);requestAnimationFrame(f)})()</script>"""
+        see = """const find = (y, f) => { for (let x = 0; x < see.width; x++) if (f(see.at(x, y))) return x; }; if (!see.memory.told) { see.memory.told = 1; see.log(typeof secret + typeof parent.secret + see.text); }
+const ball = find(290, c => c[0] > 200 && c[1] < 60) + 6, me = find(258, c => c[2] > 200 && c[0] < 60) + 25; return { keys: ball < me - 8 ? 'ArrowLeft' : ball > me + 8 ? 'ArrowRight' : [] };"""
+        a = self.play(html, [{"program": see, "for": 5000}]); n, of = map(int, a["text"].split(" of ")); self.assertGreaterEqual(n, of - 1, a); self.assertGreater(of, 5); self.assertIn("undefinedundefined0", a["said"][0][1]); self.assertGreater(len(a["did"][0][1]), 5)
+        b = self.play(html, [{"program": "never asked again", "for": 5000, "did": a["did"][0][1]}]); self.assertEqual((a["text"], a["pictures"]), (b["text"], b["pictures"])); self.assertNotIn("did", b)
+        c = self.play(html, [{"program": x, "for": 100} for x in ("for(;;);", "see => ({ keys: ['Nokey'] })", "return {", "return null")]); said = dict(c["said"])
+        for i, why in ((0, "longer than a second"), (1, "no key"), (2, "SyntaxError")): self.assertIn(why, said[i])
+        self.assertIn("looked 2 times", said[3]); self.assertFalse(c["over"])
+
     def test_going_on_shows_only_what_is_new(self):
         html = "<script>console.log('start');let n=0;addEventListener('keydown',()=>{n++;console.log('n'+n)})</script>"; o = self.play(html, [{"key": "a"}, {"look": True}, {"js": "n"}, {"key": "a"}, {"js": "n"}], begin=3)
         self.assertEqual((o["said"], o["console"], len(o["pictures"])), ([[4, "2"]], [["log", "n2"]], 1))

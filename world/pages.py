@@ -4,7 +4,7 @@ import base64, functools, json, os, posixpath, re, selectors, struct, subprocess
 
 from . import ME, sandbox
 
-IMAGE = "model-experiments-browser:5"                          # new tag for every change: running worlds keep theirs
+IMAGE = "model-experiments-browser:6"                          # new tag for every change: running worlds keep theirs
 KIT = sandbox.ROOT / "sandbox" / "kit"
 # A page loads nothing and reaches nobody. What it uses is put into it as data: addresses.
 RULES = ("sandbox allow-scripts; default-src 'none'; script-src 'unsafe-inline' 'unsafe-eval' data: blob:; style-src 'unsafe-inline' data:; img-src data: blob:; media-src data: blob:; font-src data:; "
@@ -21,7 +21,7 @@ SCRIPTS = {"phaser.js": "phaser.js", "d3.js": "d3.js"}
 FLAGS = ["--rm", "-i", "--pull", "never", "--network", "none", "--read-only", "--tmpfs", "/tmp:size=512m,mode=1777,noexec,nosuid,nodev", "--ipc", "none", "--cap-drop", "ALL", "--security-opt", "no-new-privileges",
          "--user", "65534:65534", "--cpus", "2", "--memory", "2g", "--memory-swap", "2g", "--pids-limit", "400", "--ulimit", "core=0", "--ulimit", "nofile=4096", "--log-driver", "none", "--label", sandbox.LABEL]
 MOST = 100_000_000                                      # bytes of one page with all it uses, and of one answer
-STEPS = ("wait", "key", "type", "click", "drag", "move", "scroll", "js", "look")
+STEPS = ("wait", "key", "type", "click", "drag", "move", "scroll", "js", "program", "look")
 
 
 def data(text, kind):
@@ -375,6 +375,10 @@ def checked(line, width, height, most):
     out = dict(pictures=[], said=pairs(o.get("said"), int, 4000)[:200], console=[[k[:20], t] for k, t in pairs(o.get("console"), str, 400)[:60]], text=text(o.get("text"), 6000), played=o["played"] if type(o.get("played")) is int else 0, over=o.get("over") is True)
     if isinstance(o.get("read"), list):
         out["read"] = [text(t, 8000) for t in o["read"][:2000]]
+    if isinstance(o.get("did"), list) and o["did"]:     # what an agent's program held down, and from when on
+        number = lambda v: type(v) in (int, float) and abs(v) < 1e6
+        fit = lambda x: isinstance(x, list) and len(x) == 4 and number(x[0]) and isinstance(x[1], list) and len(x[1]) <= 8 and all(isinstance(k, str) and len(k) <= 20 for k in x[1]) and (x[2] is None or isinstance(x[2], list) and len(x[2]) == 2 and all(map(number, x[2]))) and type(x[3]) is bool
+        out["did"] = [[a[0], [x for x in a[1][:1300] if fit(x)]] for a in o["did"] if isinstance(a, list) and len(a) == 2 and type(a[0]) is int and isinstance(a[1], list)]
     net = o.get("net")
     if isinstance(net, dict) and isinstance(net.get("mail"), dict) and isinstance(net.get("opened"), dict) and isinstance(net.get("starts"), list):
         number = lambda v: type(v) in (int, float)

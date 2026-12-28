@@ -21,6 +21,8 @@ COMPUTER = ("All agents share one Linux computer, and each of you is root on it.
 SHELL = ('{"type": "shell", "command": "...", "wait": 60}  Runs a command with bash in /world and shows the end of what it prints, up to %d characters. "wait" is how many seconds you wait for it, up to %d; after that it goes on by itself and you can look at what it printed later. Add "look": "render.png" to see a picture from /world when it is done.')
 OPEN = ('{"type": "open_page", "name": "game.html", "do": [{"key": "ArrowRight", "for": 500}, {"look": true}]}  Opens a page of the workspace in a browser, does the steps, and gives you pictures of what is seen, what the console says and the text on the page. "do" is optional. The steps: {"key": "ArrowUp", "for": 300} holds a key for so many milliseconds, and a list of keys holds them together; '
         '{"type": "text"}; {"click": [x, y]}; {"drag": [[x, y], [x, y]], "for": 300}; {"move": [x, y]}; {"scroll": 200}; {"wait": 1000}; {"js": "score"} shows the value of an expression; {"look": true} takes a picture. There is always a picture at the end. The time of the page passes only during the steps. '
+        '{"program": "return {keys: see.at(400, 300)[0] > 200 ? [\\"ArrowUp\\"] : []}", "for": 10000} lets a program of yours play for up to 60 seconds: JavaScript that runs 20 times a second and returns what is held down until it runs again, {keys: [...], mouse: [x, y], down: true}. '
+        'see has what is on the screen at that moment: width, height, text, time in milliseconds, at(x, y) for the color of a point as [r, g, b], pixels for all of them (four numbers each), memory, an object that is kept from one time to the next, and log(text), which you read afterwards. It sees nothing else of the page. '
         'Add "continue": true to go on from where your last opening of the page ended, and "size": [390, 700] for another size than %d by %d; up to 500 wide it is a phone with touch. Up to %d steps and %d pictures each time. '
         'To play with others at the same time, add "together": 2 for a new game of two, or "together": true to join the one that is going on. The steps of all players are played side by side on one clock once each player has given theirs, and each gets the pictures from its own seat. '
         'All use the same keyboard and screen. The page can tell players apart: while a player acts or looks, its script finds the number of that player in playerNow (1, 2, ...) and all names in playersNow. Both are missing when somebody plays alone. "new": true starts another game.')
@@ -233,6 +235,8 @@ def in_full(cfg):
             text["open_page"] = text["open_page"].replace("game.html", g["name"]).replace("a page of the workspace", "the page").replace('{"js": "score"} shows the value of an expression; ', "")
             if alone:
                 text["open_page"] = text["open_page"].partition(" To play with others")[0]
+        if cfg["play"].get("live"):
+            text["open_page"] = text["open_page"].partition(" To play with others")[0].replace("The time of the page passes only during the steps.", "The page does not wait for you: when you go on with it, as much time has passed on it as you took to answer since.")
         if cfg["play"].get("server"):
             text["open_page"] += "\n" + SERVER
     if f.get("computer"):

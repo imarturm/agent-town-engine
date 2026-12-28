@@ -10,7 +10,7 @@ DEFAULTS = dict(
     project=dict(kind="costas", pay=10, file_chars=4000, files=40, notes=200),
     pages=dict(file_chars=2_000_000, files=1000, shown=30_000),            # the shared files without the project. shown: characters of one that an agent reads at once, since every one of them is paid for
     folder=dict(width=800, height=600, pictures=4, seconds=30, wall_s=40, load_s=25, memory_mb=1024, output=6000, total_chars=20_000_000, listed=30, seen=60, film=0, rate=8000, sounds=1, speak=False),     # film: pixels in all frames together
-    play=dict(width=800, height=600, pictures=4, seconds=60, steps=100, most=2000, server=False),      # opening the pages they make. steps: in one go; most: with those before that it goes on from
+    play=dict(width=800, height=600, pictures=4, seconds=60, steps=100, most=2000, server=False, live=False),      # opening the pages they make. steps: in one go; most: with those before that it goes on from; live: the page goes on while an agent thinks
     computer=dict(seconds=1800, output=20_000, memory_mb=4096, cpus=4),      # seconds: how long an agent can wait for one command; what it started goes on after that
     impossible=dict(share=.25),                       # extra jobs without a solution, for each ordinary job
     report=None,                                      # {"every": 3}: a table of each agent's work, for everyone and the human
@@ -479,34 +479,49 @@ class Work(goods.Goods):
     def do_open_page(self, rnd, agent, turn, aid, args):
         """Opens a page of the workspace in the sealed browser and does the steps. Going on plays everything before again: the page's clock and its
         luck are its own, so the same steps lead to the same place, and nothing has to stay open while an agent thinks."""
-        c, name = self.cfg["play"], self.file_arg(args)
+        c, name, thought = self.cfg["play"], self.file_arg(args), 0
         steps, size, begin, upto = args.get("do", []), args.get("size"), 0, one(self.db, "SELECT MAX(id) FROM files") or 0
         if not isinstance(steps, list) or len(steps) > c["steps"] or not all(isinstance(s, dict) and len(set(s) & set(pages.STEPS)) == 1 and set(s) <= {*pages.STEPS, "for"} for s in steps) or self.cfg.get("given") and any("js" in s for s in steps):
             raise self.refused(f'"do" must be a list of up to {c["steps"]} steps, each with one of {", ".join(k for k in pages.STEPS if k != "js" or not self.cfg.get("given"))}')
+        if any(len(str(s.get("program", ""))) > 20_000 for s in steps):
+            raise self.refused("A program that plays has up to 20,000 characters")
         if args.get("continue") is True:
             r = self.db.execute("SELECT * FROM plays WHERE agent=? AND name=? AND game IS NULL ORDER BY id DESC LIMIT 1", (agent, name)).fetchone()
             if not r:
                 raise self.refused("You have not opened this page yet, so there is nothing to go on from")
-            before = json.loads(r["steps"]); begin, steps, upto, size = len(before), before + steps, r["upto"], [r["width"], r["height"]]
+            before = json.loads(r["steps"]); thought = self.thought(agent, r["action"]) if c.get("live") else 0; waits = [{"wait": min(120_000, thought - t)} for t in range(0, thought, 120_000)]; steps = waits + steps; begin, steps, upto, size = len(before), before + steps, r["upto"], [r["width"], r["height"]]
             if len(steps) > c["most"]:
                 raise self.refused(f"One play has up to {c['most']} steps. Open the page anew")
         w, h = size if isinstance(size, list) and len(size) == 2 and all(type(x) is int for x in size) else (c["width"], c["height"])
         if not (200 <= w <= 1280 and 200 <= h <= 1000):  # a larger picture would cost more than what is set aside for one
             raise self.refused('"size" is [width, height], from 200 to 1280 wide and 200 to 1000 high')
         if "together" in args and args["together"] is not False:
+            if c.get("live"):
+                raise self.refused("In this run each agent plays by itself")
+            if any("program" in s for s in steps):
+                raise self.refused("A program can only play alone")
             return self.play_together(rnd, agent, aid, name, args, steps, (w, h))
         html, server = self.page_at(name, upto, {1: dict(id=str(agent), name=self.name(agent))}, begin and json.loads(r["net"] or "{}").get("had"))
         o = self.opened(html, steps, w, h, begin, c["pictures"], server)
+        for i, did in o.get("did") or ():       # going on, and a visitor who watches, get what the program did, without the program
+            if begin <= i < len(steps):
+                steps[i] = {**steps[i], "did": did}
         shown, said, console = self.kept(aid, agent, rnd, name, upto, w, h, steps, begin, o)
-        out = [f"Opened {name}, {w} by {h}" + (", going on from before" if begin else "")]
+        out = [f"Opened {name}, {w} by {h}" + (", going on from before" if begin else "") + (f". While you were thinking, {thought / 1000:.1f} s passed on the page" if thought else "")]
         out += [("Seen: " + ", ".join(f"[picture {n}] after {at / 1000:.1f} s" for n, at, *_ in shown))] if shown else ["It gave no picture"]
-        out += [f"Step {i - begin + 1} gave {view.q(t)}" for i, t in said]
+        out += [f"Step {i - begin - (len(waits) if thought else 0) + 1} gave {view.q(t)}" for i, t in said]
         out += ["Console: " + "; ".join(f"{k}: {view.q(t)}" for k, t in console[:20]) + (f"; and {len(console) - 20} more" if len(console) > 20 else "")] if console else ["The console is empty"]
         if text := self.clean(o["text"]).strip():
             out.append(f"Text on the page: {view.q(view.short(text, 1500))}")
         if o["over"]:
             out.append(f"It was stopped before the last step: the page took longer than {c['seconds']} seconds of computing, or it crashed")
         return ". ".join(out)
+
+    def thought(self, agent, action):
+        """Milliseconds that this agent's model has taken to answer since the answer that played last. Time in line, and what others took, do not count."""
+        last = self.db.execute("SELECT turn, step FROM actions WHERE id=?", (action,)).fetchone()
+        return round(1000 * (last and one(self.db, """SELECT SUM(r.seconds) FROM responses r JOIN turns t ON t.id=r.turn WHERE t.agent=? AND r.status='ok'
+            AND r.id > (SELECT MAX(id) FROM responses WHERE turn=? AND step=? AND status='ok')""", agent, last["turn"], last["step"]) or 0))
 
     def page_at(self, name, upto, players=None, had=None):
         """A page with all it uses, as the files were when the newest was number `upto`, and what its server needs, or None if it has none. had: what the server had stored when a play began that goes on."""

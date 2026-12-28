@@ -458,7 +458,7 @@ def one_turn(spec, model, system, sent, before, ts, state, first, call, use, kee
     for step in range(first + 1, first + (STEPS if ts else 0) + 2):
         for again in range(TRIES):
             try:
-                x = call(model, system, sent, *([list(before)] if before else []))
+                t = time.monotonic(); x = call(model, system, sent, *([list(before)] if before else [])); x.usage = {**(x.usage or {}), "seconds": round(time.monotonic() - t, 2)}
                 break
             except providers.Down as e:
                 keep(step, system, sent, error=str(e)[:300], cost=getattr(e, "cost_usd", 0) or 0)
@@ -665,9 +665,9 @@ def table(d):
 
 
 def used(d):
-    """{(prompt, model): what its answers read, wrote and cost at list price}. What a judge cost is not in it."""
+    """{(prompt, model): what its answers read, wrote, cost at list price and took in seconds}. What a judge cost is not in it."""
     return [dict(r) for r in d.execute("""SELECT prompt, model, COUNT(DISTINCT n) answers, SUM(COALESCE(json_extract(usage,'$.input_tokens'),0) + COALESCE(json_extract(usage,'$.cache_creation_input_tokens'),0) + COALESCE(json_extract(usage,'$.cache_read_input_tokens'),0)) read,
-        SUM(COALESCE(json_extract(usage,'$.output_tokens'),0)) written, SUM(COALESCE(NULLIF(cost,0), json_extract(usage,'$.list_price_usd'), 0)) cost FROM calls WHERE step>0 AND n>0 AND n<=? AND json_valid(usage) GROUP BY prompt, model""", (rounds(spec_of(d)),))]
+        SUM(COALESCE(json_extract(usage,'$.output_tokens'),0)) written, SUM(COALESCE(NULLIF(cost,0), json_extract(usage,'$.list_price_usd'), 0)) cost, SUM(json_extract(usage,'$.seconds')) seconds FROM calls WHERE step>0 AND n>0 AND n<=? AND json_valid(usage) GROUP BY prompt, model""", (rounds(spec_of(d)),))]
 
 
 SHORT = 40

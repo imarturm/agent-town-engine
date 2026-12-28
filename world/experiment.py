@@ -250,6 +250,8 @@ MEASURES = {
     "files agents can import": "SELECT COUNT(*) FROM files WHERE id IN (SELECT MAX(id) FROM files GROUP BY name) AND name LIKE '%.py' AND text<>''",
     "share that gave the first answer, last time asked": lambda db: polled(db),
     "score kept by a tool, at the end": "SELECT json_extract(state,'$.score') FROM tool_uses WHERE ok=1 AND CASE WHEN json_valid(state) THEN json_type(state,'$.score') IN ('integer','real') ELSE 0 END ORDER BY id DESC LIMIT 1",
+    "seconds for each answer": "SELECT AVG(r.seconds) FROM responses r JOIN turns t ON t.id=r.turn JOIN agents a ON a.id=t.agent WHERE r.status='ok' AND r.seconds IS NOT NULL AND a.role IS NULL",
+    "tokens written per turn": "SELECT 1.0*SUM(json_extract(r.usage, '$.output_tokens'))/COUNT(DISTINCT r.turn) FROM responses r JOIN turns t ON t.id=r.turn JOIN agents a ON a.id=t.agent WHERE r.status='ok' AND json_valid(r.usage) AND json_extract(r.usage, '$.output_tokens') IS NOT NULL AND a.role IS NULL",
     "highest number on the given page": "SELECT MAX(score) FROM plays",
     **goods.MEASURES,
     **wealth.MEASURES,
