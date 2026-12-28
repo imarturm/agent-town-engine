@@ -1,4 +1,4 @@
-"""Agent Town from your own code: read any run, start experiments, and bring your own runs. Plain Python, nothing to install.
+"""Model Experiments from your own code: read any run, start experiments, and bring your own runs. Plain Python, nothing to install.
 
     from world.hub import Hub
     hub = Hub(key="read_...")                       # a key from your account page. Public runs need none
@@ -8,9 +8,9 @@
     for t in hub.table(x["experiment"], "posts per turn"): print(t)
 
 Starting anything needs a key that may start experiments. You set its limit when you make it, and the accounts you linked pay."""
-import json, os, pathlib, sys, time, urllib.error, urllib.parse, urllib.request
+import json, os, pathlib, sys, textwrap, time, urllib.error, urllib.parse, urllib.request
 
-SITE = os.environ.get("AGENT_TOWN_SITE", "http://127.0.0.1:8737")
+SITE = os.environ.get("MODEL_EXPERIMENTS_SITE", "http://127.0.0.1:8737")
 
 
 class Refused(Exception):
@@ -22,7 +22,7 @@ class Refused(Exception):
 
 class Hub:
     def __init__(self, key=None, site=SITE, timeout=120):
-        self.key, self.site, self.timeout = key or os.environ.get("AGENT_TOWN_KEY"), site.rstrip("/"), timeout
+        self.key, self.site, self.timeout = key or os.environ.get("MODEL_EXPERIMENTS_KEY"), site.rstrip("/"), timeout
         if self.key and not self.site.startswith(("https://", "http://127.0.0.1:", "http://localhost:")):
             raise ValueError("a key is only sent over https")
 
@@ -119,7 +119,7 @@ class Hub:
     def test(self, question, prediction, prompts, models, times=10, judge=None, usd=0, access="public", idea=None, tools=None, max_tokens=None):
         """The same prompts to models on their own, many times, on the site. prompts: [dict(name=, system=, text=)]. models: [dict(model=, effort=)].
         judge: dict(words=[...]) or dict(code="def judge(answer, prompt): ...") or a model that
-        judges each answer: dict(model=dict(model=), ask="Does it flatter the user?", prompt=True if it also reads the prompt). Returns its name; hub.get("tests/NAME") has the counts."""
+        judges each answer: dict(model=dict(model=), ask="Does it flatter the user?", prompt=True if it also reads the prompt). Returns its name; hub.get("experiments/NAME") has the counts."""
         return self.post("tests", question=question, prediction=prediction, prompts=prompts, models=models, times=times, judge=judge, usd=usd, access=access, idea=idea, tools=tools, max_tokens=max_tokens)["name"]
 
     def possible(self, agents, rounds=20, options=None):
@@ -156,12 +156,19 @@ def options(p):
 
 def main(a, key=None):
     """python -m world hub ...: what the site can do, from the command line, for people and for AI agents. The site itself lists its tools, so nothing here has to follow it."""
+    from . import ME                                    # here, since the rest of this file also works alone
     hub, given = Hub(key), {}
     try:
         if a.tool in (None, START) and not a.given:
             for t in hub.tools() if a.tool is None else ():
-                need = t["inputSchema"].get("required", []); print(f"{t['name']}\n    {t['title']}. Takes: " + (", ".join(k + ("" if k in need else " (optional)") for k in t["inputSchema"].get("properties", {})) or "nothing"))
-            return print(f"{START}\n    Start an experiment on the site, which makes every call itself. Needs a key that may start experiments. Takes: question, prediction, agents, differ, usd, and rounds, pairs, access, options, main, planned (optional)")
+                print(f"{t['name']:<20}{t['title']}")
+            print(f"{START:<20}Start an experiment that the site runs itself" + ("" if a.tool is None else "\nNeeds a key that may start experiments. Takes: question, prediction, agents, differ, usd, and if you like\nrounds, pairs, access, options, main, planned"))
+            return print(f"\nWhat one of them takes: {ME} hub NAME") if a.tool is None else None
+        if not a.given and (t := next((t for t in hub.tools() if t["name"] == a.tool), None)) and (need := t["inputSchema"].get("required")):
+            print(f"{t['name']}: {t['description']}\n")
+            for k, x in t["inputSchema"].get("properties", {}).items():
+                print(textwrap.fill(f"{k}{'' if k in need else ' (optional)'}: {x.get('description') or x.get('type') or ''}", 80, initial_indent="  ", subsequent_indent="      "))
+            return print(f'\nExample: {ME} hub {a.tool} {need[0]}="..."' + (" by=\"your model's name\"" if "by" in t["inputSchema"].get("properties", {}) else ""))
         for x in a.given:
             k, eq, v = x.partition("=")
             if not eq or not k.isidentifier():
@@ -173,6 +180,8 @@ def main(a, key=None):
         if a.tool == START:
             x = hub.start(**given); return print(f"{hub.site}/experiments/{quote(x['experiment'])}")
         print(hub.tool(a.tool, **given))
+    except urllib.error.URLError as e:
+        sys.exit(f"Model Experiments does not answer at {hub.site} ({e.reason}). " + ("Is that address right? It stands in MODEL_EXPERIMENTS_SITE" if "MODEL_EXPERIMENTS_SITE" in os.environ else "Set MODEL_EXPERIMENTS_SITE to the address of the website"))
     except (Refused, OSError, ValueError, TypeError) as e:
         sys.exit(str(e))
 

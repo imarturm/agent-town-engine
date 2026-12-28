@@ -4,9 +4,9 @@ outside itself, and with a limit on memory, processors and disk. It is never giv
 Files in /world are the shared files of the run and go into its records; the rest of the disk is gone when the run ends."""
 import functools, json, os, re, subprocess, threading, time
 
-from . import sandbox
+from . import ME, sandbox
 
-IMAGE = os.environ.get("AGENT_TOWN_COMPUTER") or "agent-town-computer:1"
+IMAGE = os.environ.get("MODEL_EXPERIMENTS_COMPUTER") or "model-experiments-computer:1"
 DISK = 20                                               # gigabytes
 MOST = 400_000_000                                      # bytes of one answer
 IDLE = 6 * 3600                                         # it stops by itself so long after its last command
@@ -34,7 +34,7 @@ def there():
     """Whether agents can have a computer here. On a server, which strangers use, only where the disk itself keeps each one to its size."""
     if time.monotonic() > known[0]:
         try:
-            known[1] = bool(sandbox.ask("image", computer=True) if os.environ.get("AGENT_TOWN_DOCK") else sandbox.image_id(IMAGE) and (not os.environ.get("AGENT_TOWN_RUNTIME") or quota()))
+            known[1] = bool(sandbox.ask("image", computer=True) if os.environ.get("MODEL_EXPERIMENTS_DOCK") else sandbox.image_id(IMAGE) and (not os.environ.get("MODEL_EXPERIMENTS_RUNTIME") or quota()))
         except sandbox.SandboxUnavailable:
             known[1] = False
         known[0] = time.monotonic() + 60
@@ -43,7 +43,7 @@ def there():
 
 def ready():
     if not there():
-        raise sandbox.SandboxUnavailable("this computer cannot give agents one of their own yet: python -m world build-sandbox --computer (once, several GB)")
+        raise sandbox.SandboxUnavailable(f"this computer cannot give agents one of their own yet: {ME} build-sandbox --computer (once, several GB)")
 
 
 def build():
@@ -58,11 +58,11 @@ def runs(name):
 
 
 def start(name, memory_mb, cpus):
-    most = int(os.environ.get("AGENT_TOWN_COMPUTERS") or 20)
+    most = int(os.environ.get("MODEL_EXPERIMENTS_COMPUTERS") or 20)
     if len(sandbox.docker("ps", "-q", "--filter", f"label={sandbox.LABEL}-computer").stdout.split()) >= most:
         raise sandbox.SandboxUnavailable(f"all {most} computers for agents on this machine are in use")
     r = sandbox.docker("run", "--name", name, *FLAGS, "--memory", f"{memory_mb}m", "--memory-swap", f"{memory_mb}m", "--cpus", str(min(cpus, os.cpu_count() or 1)), *(["--storage-opt", f"size={DISK}G"] if quota() else []),
-                       *(["--runtime", os.environ["AGENT_TOWN_RUNTIME"]] if os.environ.get("AGENT_TOWN_RUNTIME") else []), "--entrypoint", "/bin/sh", IMAGE, "-c", f"touch /tmp/began; {ALIVE.replace('/computer.py', '/tmp/began')}")
+                       *(["--runtime", os.environ["MODEL_EXPERIMENTS_RUNTIME"]] if os.environ.get("MODEL_EXPERIMENTS_RUNTIME") else []), "--entrypoint", "/bin/sh", IMAGE, "-c", f"touch /tmp/began; {ALIVE.replace('/computer.py', '/tmp/began')}")
     if r.returncode:
         raise sandbox.SandboxUnavailable(f"the computer did not start: {r.stderr[-300:]}")
 
@@ -70,7 +70,7 @@ def start(name, memory_mb, cpus):
 def do(run, command, put, gone, going, wait=60, output=20_000, each=30_000_000, all=200_000_000, memory_mb=4096, cpus=4, look=None):
     """One command. put: {name: text} new in the shared files since the last one; going: whether it had the others already.
     Gives {fresh: True} if it did not, because the computer was started anew: ask again with every file."""
-    if os.environ.get("AGENT_TOWN_DOCK"):
+    if os.environ.get("MODEL_EXPERIMENTS_DOCK"):
         return checked(sandbox.ask("computer", run=run, command=command, put=put, gone=gone, going=going, wait=wait, output=output, each=each, all=all, memory_mb=memory_mb, cpus=cpus, look=look), output)
     name = called(run)
     with lock:
@@ -128,6 +128,6 @@ def grown(name):
 
 
 def close(run):
-    if os.environ.get("AGENT_TOWN_DOCK"):
+    if os.environ.get("MODEL_EXPERIMENTS_DOCK"):
         return sandbox.ask("computer", run=run, close=True)
     sandbox.docker("rm", "-f", called(run))

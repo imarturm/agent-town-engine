@@ -12,7 +12,7 @@ class Escapes(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
         sealed()
-        os.environ["AGENT_TOWN_CANARY"] = SECRET
+        os.environ["MODEL_EXPERIMENTS_CANARY"] = SECRET
         (sandbox.ROOT / "data").mkdir(exist_ok=True)          # a fresh checkout has none
         cls.dir = tempfile.TemporaryDirectory(dir=sandbox.ROOT / "data")
         cls.file = pathlib.Path(cls.dir.name) / "canary.py"
@@ -159,7 +159,7 @@ class Escapes(unittest.TestCase):
         self.assertNotIn("--mount", sandbox.FLAGS)
 
     def test_no_fallback(self):
-        old, sandbox.IMAGE = sandbox.IMAGE, "agent-town-no-such-image:0"
+        old, sandbox.IMAGE = sandbox.IMAGE, "model-experiments-no-such-image:0"
         try:
             with self.assertRaises(sandbox.SandboxUnavailable):
                 run("print(1)")

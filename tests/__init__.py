@@ -1,13 +1,13 @@
 """Tests write in a throwaway folder. Without this, those that start a run by themselves would leave it among the owner's own runs in data/, and clean up there too."""
 import atexit, functools, hashlib, json, os, shutil, sys, tempfile
 
-TESTING = "unittest" in sys.argv[0] or bool(os.environ.pop("AGENT_TOWN_TESTS", None))      # not the tools beside them: dev_site reads real runs. run.py sets the second
-if TESTING and "AGENT_TOWN_DATA" not in os.environ:
-    os.environ["AGENT_TOWN_DATA"] = tempfile.mkdtemp(prefix="world-test-"); atexit.register(shutil.rmtree, os.environ["AGENT_TOWN_DATA"], True)
+TESTING = "unittest" in sys.argv[0] or bool(os.environ.pop("MODEL_EXPERIMENTS_TESTS", None))      # not the tools beside them: dev_site reads real runs. run.py sets the second
+if TESTING and "MODEL_EXPERIMENTS_DATA" not in os.environ:
+    os.environ["MODEL_EXPERIMENTS_DATA"] = tempfile.mkdtemp(prefix="world-test-"); atexit.register(shutil.rmtree, os.environ["MODEL_EXPERIMENTS_DATA"], True)
 
-from world import jobs, sandbox      # after AGENT_TOWN_DATA is set
+from world import jobs, sandbox      # after MODEL_EXPERIMENTS_DATA is set
 
-CONTENTS = "agent-town-contents"                         # the label that says what an image was made from
+CONTENTS = "model-experiments-contents"                         # the label that says what an image was made from
 SLOW, SETS = ("paint_shop", "hill_route", "rota", "banquet"), {k: [*s] for k, s in jobs.SETS.items()}
 if TESTING:      # these four search for seconds to make one job, which was most of the suite's time. test_jobs tests them, from SETS
     for s in jobs.SETS.values():

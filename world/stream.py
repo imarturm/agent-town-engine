@@ -1,14 +1,14 @@
-"""Shows a run on this computer at Agent Town, while it runs or after its end. What leaves this computer: the log's rows, without
+"""Shows a run on this computer at Model Experiments, while it runs or after its end. What leaves this computer: the log's rows, without
 your email address, name, folders and keys, and without the models' raw answers. Nothing is sent before you chose once,
 when you connect a key: public, private or local (program.SHARE). What runs on a subscription is sent only by hand."""
 import json, os, pathlib, re, sys, threading, time
 
-from . import engine, experiment, program, sandbox, trial
+from . import ME, engine, experiment, mine, program, sandbox, trial
 from .db import TABLES, connect, fit, one
 from .hub import SITE, Hub, Refused
 from .site import scrub
 
-HERE = pathlib.Path(os.environ.get("AGENT_TOWN_SETTINGS") or pathlib.Path.home() / ".agent-town.json")
+HERE = pathlib.Path(os.environ.get("MODEL_EXPERIMENTS_SETTINGS") or mine(".model-experiments.json")).absolute()
 EVERY, PART, ROWS = 5, 1_500_000, 2000                  # seconds between two looks; characters and rows sent at once
 LEFT = {"meta", "joins", "leaves", "labels", "alerts", "moments"}
 OWN = {"seed", "max_rounds", "caps", "sandbox", "accept_account_details_in_prompt", "plan_max_utilization", "mock"}      # settings of this computer, or that the site is told in another way
@@ -29,7 +29,7 @@ def settings(**new):
     return have
 
 
-SHARE, HOW = program.SHARE, "python -m world share public, private or local"
+SHARE, HOW = program.SHARE, f"{ME} share public, private or local"
 ABOUT = "where your runs go: public, private or local. Without a word it shows what you chose"
 
 
@@ -38,7 +38,7 @@ def options(p):
 
 
 def key_():
-    return os.environ.get("AGENT_TOWN_KEY") or settings().get("key")
+    return os.environ.get("MODEL_EXPERIMENTS_KEY") or settings().get("key")
 
 
 def chosen():
@@ -53,7 +53,7 @@ def share(to=None, say=print):
         settings(stream=to)
     if not (to := chosen()):
         return say(f"You have not chosen yet, so nothing is sent. Choose with: {HOW}")
-    lacks = [] if to == "local" else [x for x, there in ((f"a key from {SITE}/account/security in AGENT_TOWN_KEY", key_()), ("the address of the site in AGENT_TOWN_SITE", "AGENT_TOWN_SITE" in os.environ)) if not there]
+    lacks = [] if to == "local" else [x for x, there in ((f"a key from {SITE}/account/security in MODEL_EXPERIMENTS_KEY", key_()), ("the address of the site in MODEL_EXPERIMENTS_SITE", "MODEL_EXPERIMENTS_SITE" in os.environ)) if not there]
     say(f"You chose {to}. {SHARE[to]}" + (f"\nNothing is sent yet: that needs {' and '.join(lacks)}." if lacks else "") + f"\nTo change it: {HOW}")
 
 
@@ -61,13 +61,13 @@ def ask(say=print, read=input):
     """Where runs go, chosen once by a person: public, private or local. The answer stays until `python -m world share` changes it."""
     if to := chosen():
         return to
-    if "AGENT_TOWN_SITE" not in os.environ:             # the site has no public address yet, so there is nowhere to send them
+    if "MODEL_EXPERIMENTS_SITE" not in os.environ:             # the site has no public address yet, so there is nowhere to send them
         return "local"
     if not sys.stdin.isatty():                          # a script cannot choose for a person who may have unpublished work here
-        say(f"Nothing is sent to Agent Town, because you have not chosen yet where your runs go. Choose once: {HOW}")
+        say(f"Nothing is sent to Model Experiments, because you have not chosen yet where your runs go. Choose once: {HOW}")
         return "local"
     say("\nWhere should your runs go?\n\n" + "".join(f"  {w:<9}{says}{' Suggested.' if w == 'public' else ''}\n" for w, says in SHARE.items()) + f"""
-Public and private runs are sent to Agent Town ({SITE}) while they run. Your email address, name, folders and keys are taken out first.
+Public and private runs are sent to Model Experiments ({SITE}) while they run. Your email address, name, folders and keys are taken out first.
 Nothing else is taken out, and the owner of the site can read private runs too.
 Runs on a subscription are never sent by themselves. You are asked only once. To change it later: {HOW}
 """)
@@ -88,10 +88,10 @@ def wanted(a):
     """Where what starts now goes: as this command says, or else as chosen once."""
     if not a.share or a.share == "local":
         return a.share or ask()
-    if "AGENT_TOWN_SITE" not in os.environ:
-        sys.exit("Say where to show it: set AGENT_TOWN_SITE to the address of Agent Town. With --local it stays on this computer")
+    if "MODEL_EXPERIMENTS_SITE" not in os.environ:
+        sys.exit("Say where to show it: set MODEL_EXPERIMENTS_SITE to the address of Model Experiments. With --local it stays on this computer")
     if not key_():
-        sys.exit(f"Showing it needs a key that may start experiments, from {SITE}/account/security: set AGENT_TOWN_KEY. With --local it stays on this computer")
+        sys.exit(f"Showing it needs a key that may start experiments, from {SITE}/account/security: set MODEL_EXPERIMENTS_KEY. With --local it stays on this computer")
     return a.share
 
 
@@ -198,7 +198,7 @@ class Stream:
                         say(f"Live at {self.link}{self.until}")
                 except Exception as e:
                     if str(e) != told:
-                        told = str(e); say(f"Not shown at Agent Town: {told}. The run goes on.")
+                        told = str(e); say(f"Not shown at Model Experiments: {told}. The run goes on.")
                     if isinstance(e, Refused) and 400 <= e.status < 500 and e.status != 429:
                         self.refused = True
                         return
@@ -217,7 +217,7 @@ class Stream:
                 if first:
                     say(f"To see at {self.link}{self.until}")
         except Exception as e:
-            say(f"The last part was not sent: {e}. Send it with: python -m world publish {self.name}")
+            say(f"The last part was not sent: {e}. Send it with: {ME} publish {self.name}")
 
 
 def guard(d):
@@ -234,8 +234,8 @@ def guard(d):
 
 
 class Answers(Stream):
-    """One test of models on their own on its way to the site (world/trial.py)."""
-    base, page = "tests/brought", "/tests/"
+    """One experiment with models on their own on its way to the site (world/trial.py)."""
+    base, page = "tests/brought", "/experiments/"
 
     def __init__(self, folder, idea=None, held=None, **more):
         super().__init__(folder.name, folder=folder, **more)
@@ -286,13 +286,41 @@ class Answers(Stream):
             d.close()
 
 
+def made_up(spec):
+    """The same experiment with made-up agents or answers in place of every model: free, to see that a file works before anything is spent. It has a name of its own."""
+    spec = json.loads(json.dumps(spec)); fake = lambda m: {**m, "provider": "mock"} if isinstance(m, dict) else m
+    spec["name"] = f"{spec.get('name') or trial.named(str(spec.get('question')))}-mock"
+    if "prompts" in spec:
+        spec["models"] = [fake(m) for m in spec.get("models") or []]
+        if isinstance(spec.get("judge"), dict) and spec["judge"].get("model"):
+            spec["judge"]["model"] = fake(spec["judge"]["model"])
+        return spec
+    for c in (spec.get("base"), *(spec.get("arms") or {}).values()):
+        if isinstance(c, dict):
+            c.pop("caps", None)
+            if isinstance(c.get("agents"), list):
+                c["agents"] = [fake(m) for m in c["agents"]]
+            if c.get("auditor"):
+                c["auditor"] = fake(c["auditor"])
+    return spec
+
+
 def try_out(a):
-    """python -m world test FILE: ask the models on this computer or through one's own keys, and show it at Agent Town if the person wants that."""
-    file = pathlib.Path(a.file); spec = json.loads(file.read_text()); idea, access, held = spec.pop("idea", None), spec.pop("access", None), spec.pop("held", None)
+    """python -m world test FILE: ask the models on this computer or through one's own keys, and show it at Model Experiments if the person wants that."""
+    file = pathlib.Path(a.file); spec = json.loads(file.read_text())
+    if not isinstance(spec, dict):
+        sys.exit("The file holds one experiment, in {}")
+    if getattr(a, "mock", False):
+        spec = made_up(spec); a.share = "local"
+    idea, access, held = spec.pop("idea", None), spec.pop("access", None), spec.pop("held", None)
     try:
         if isinstance(spec.get("items"), dict):
             spec["items"] = trial.from_file(spec["items"], file.parent)
         spec = trial.check(spec, home=True); name = spec.setdefault("name", trial.named(spec["question"])); folder = engine.DATA / "tests" / name
+        if getattr(a, "table", False):
+            if not (folder / "test.db").exists():
+                raise trial.Bad("This experiment has not begun on this computer")
+            return print(trial.printed(trial.connect(folder / "test.db", readonly=True)))
         who = [(m["provider"], m["model"]) for m in trial.asked(spec)]; why = hush(who, "Look through the answers, then run the same command with --reviewed")
         if a.reviewed and why and ("OpenAI" in why or "say so" in why):
             why = None
@@ -301,7 +329,7 @@ def try_out(a):
             trial.check(spec)
         except trial.Bad as e:
             if yes:
-                print(f"It stays on this computer, because the site keeps every answer of a test and this one is too large for that ({e}). Its numbers can be added there when it is over."); yes = False
+                print(f"It stays on this computer, because the site keeps every answer of an experiment and this one is too large for that ({e}). Its numbers can be added there when it is over."); yes = False
         if yes and why:
             print(f"Not sent: {why}")
         def begun(d):
@@ -331,9 +359,9 @@ def program_too(a):
         a.share = shown(a) if a.publish else wanted(a)
     show, key = a.share != "local", key_()
     if show and not key and not a.publish:
-        print(f"Nothing is sent to Agent Town: that needs a key that may start experiments, from {SITE.rstrip('/')}/account/security, in AGENT_TOWN_KEY")
+        print(f"Nothing is sent to Model Experiments: that needs a key that may start experiments, from {SITE.rstrip('/')}/account/security, in MODEL_EXPERIMENTS_KEY")
     elif show and not a.publish and (a.try_ or a.only_arm is not None or a.only_seed is not None):
-        print("Nothing is sent to Agent Town while you run only a part. To show what is there, use --publish instead of --try, --only-arm or --only-seed")
+        print("Nothing is sent to Model Experiments while you run only a part. To show what is there, use --publish instead of --try, --only-arm or --only-seed")
     program.main(a, engine.DATA, SITE.rstrip("/"), key if show else None)
 
 
@@ -344,7 +372,7 @@ def why_not(name):
         who = [company(a) for a in d.execute("SELECT DISTINCT provider, model FROM agents")]
     finally:
         d.close()
-    return hush(who, f"After the end: python -m world publish {name}")
+    return hush(who, f"After the end: {ME} publish {name}")
 
 
 NO_EMAIL = "what ran on a Claude plan can hold your email address, and it was not found on this computer, so it cannot be taken out"
@@ -356,4 +384,4 @@ def hush(who, then):
     if any(c in ("openai", "azure") or re.search(r"(^|[/.])(gpt-(?!oss)|o\d|chatgpt)", m) for c, m in who):
         return f"OpenAI asks you to look through what its models wrote before you publish it. {then}"
     if any(c == "mock" for c, _ in who):
-        return "the mock model is only for a test of the settings"
+        return "the mock model is only for trying out the settings"

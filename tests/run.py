@@ -19,7 +19,7 @@ def play(t, d, out):
     code = 1
     try:
         os.dup2(out.fileno(), 1); os.dup2(out.fileno(), 2)
-        os.environ["AGENT_TOWN_DATA"], engine.DATA = d, pathlib.Path(d)      # never the real data
+        os.environ["MODEL_EXPERIMENTS_DATA"], engine.DATA = d, pathlib.Path(d)      # never the real data
         code = int(not unittest.TextTestRunner(sys.stderr).run(unittest.TestSuite([t])).wasSuccessful())
     except BaseException:
         traceback.print_exc()
@@ -65,4 +65,4 @@ if __name__ == "__main__":
     if tests.TESTING:
         sys.exit(main(sys.argv[1:]))
     with tempfile.TemporaryDirectory(prefix="world-test-", ignore_cleanup_errors=True) as d:      # before anything is loaded: the real data is never even named. The last one is for macOS, which stops copies of a process otherwise
-        sys.exit(subprocess.run([sys.executable, "-m", "tests.run", *sys.argv[1:]], env={**os.environ, "AGENT_TOWN_DATA": d, "AGENT_TOWN_TESTS": "1", "OBJC_DISABLE_INITIALIZE_FORK_SAFETY": "YES"}).returncode)
+        sys.exit(subprocess.run([sys.executable, "-m", "tests.run", *sys.argv[1:]], env={**os.environ, "MODEL_EXPERIMENTS_DATA": d, "MODEL_EXPERIMENTS_TESTS": "1", "OBJC_DISABLE_INITIALIZE_FORK_SAFETY": "YES"}).returncode)

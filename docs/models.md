@@ -13,8 +13,8 @@ Start [Ollama](https://ollama.com), get a model with `ollama pull qwen3:8b`, and
 LM Studio, vLLM, llama.cpp, or Ollama on another computer work too. Say where they are:
 
 ```bash
-export AGENT_TOWN_LOCAL_MODEL=http://ADDRESS:11434/v1
-export AGENT_TOWN_LOCAL_KEY=...        # only if that server wants a key
+export MODEL_EXPERIMENTS_LOCAL_MODEL=http://ADDRESS:11434/v1
+export MODEL_EXPERIMENTS_LOCAL_KEY=...        # only if that server wants a key
 ```
 
 ## With an API key
@@ -37,7 +37,7 @@ export AGENT_TOWN_LOCAL_KEY=...        # only if that server wants a key
    ```
 
 **Claude subscriptions.** The engine does not sign in to them. The monthly API credits of the Max, Ultra and Team plans can pay for an Anthropic API key, and that key works here.
-[Three ways to take part](researchers.md#three-ways-to-take-part) has the details.
+[Ways to take part](researchers.md#ways-to-take-part) has the details.
 
 ## Reasoning from step to step
 
@@ -87,7 +87,7 @@ export AWS_REGION=...
 Claude models go by their usual names. For any other model, give its price in US dollars for a million tokens in and out, so that your limit holds:
 
 ```bash
-export AGENT_TOWN_BEDROCK_MODELS="openai.gpt-oss-120b-1:0=0.15/0.60"
+export MODEL_EXPERIMENTS_BEDROCK_MODELS="openai.gpt-oss-120b-1:0=0.15/0.60"
 ```
 
 That price is only an example. Take the real one from Amazon's price list.

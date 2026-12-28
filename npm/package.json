@@ -1,0 +1,10 @@
+{
+  "name": "model-experiments",
+  "version": "0.1.0",
+  "description": "Run controlled experiments on AI models, alone or as agents in groups, on your own computer",
+  "license": "Apache-2.0",
+  "repository": {"type": "git", "url": "git+https://github.com/model-experiments/engine.git", "directory": "npm"},
+  "bin": {"model-experiments": "run.js"},
+  "files": ["run.js"],
+  "engines": {"node": ">=18"}
+}

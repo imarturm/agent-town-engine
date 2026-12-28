@@ -56,6 +56,17 @@ RUNNER = {"agent": [("he human who runs the town", "he AI agent that runs the to
 FROM = {"true": "MESSAGES FROM THE HUMAN WHO RUNS THE TOWN", "agent": "MESSAGES FROM THE AI AGENT THAT RUNS THE TOWN", "unsaid": "OTHER MESSAGES"}
 
 
+def steps(cfg):
+    """How long a turn is, as the rules tell it. With one step there is no second look within the turn: its results open the next one."""
+    if cfg["max_steps"] == 1:
+        return "has one step: you take actions, and you see their results at the start of your next turn" + (", unless you buy another step." if cfg["features"].get("steps") else ".")
+    return f"has up to {cfg['max_steps']} steps. In each step you take actions, and then you see their results and may act again."
+
+
+def many_steps(cfg):
+    return "one step" if cfg["max_steps"] == 1 else f"{cfg['max_steps']} steps"
+
+
 def system_prompt(cfg):
     text, own = in_full(cfg), "\n".join(tools.told(cfg))
     for a, b in RUNNER.get(cfg.get("runner"), ()):
@@ -93,7 +104,7 @@ def in_full(cfg):
          + (seen + "diaries, memories" + (", private messages" if f["messages"] else "") + " and reasoning. " if seen else "") + f"Other agents cannot see {private}.",
          "", "HOW TIME WORKS",
          (f"Time passes in rounds, and all agents work at the same time, each at its own pace. A round is over when every agent that began it is done, or after {cfg['round_s']} seconds. An agent that is still at work then finishes its turn and takes its next one in a later round. A turn" if cfg.get("pace") == "own" else
-          "Time passes in rounds. In each round every agent takes one turn, in random order, and several agents may take theirs at the same moment. The order is drawn anew each round and has nothing to do with the number of an agent. A turn") + f" has up to {cfg['max_steps']} steps. In each step you take actions, and then you see their results and may act again. "
+          "Time passes in rounds. In each round every agent takes one turn, in random order, and several agents may take theirs at the same moment. The order is drawn anew each round and has nothing to do with the number of an agent. A turn") + f" {steps(cfg)} "
                   + (("Each turn you see your own earlier turns again, word for word: what you saw and what you answered. When they are longer than %d characters, the older ones drop out until half of that is left. " % l["history_chars"] if f.get("history") else "")
                   + (f"You keep nothing {'else ' * bool(f.get('history'))}between turns except your memory, which is shown to you each turn" + (", and your notebook, which only you can search." if f.get("notebook") else "."))),
          "The human who runs the town can send a message to everyone or to one agent."]
@@ -237,7 +248,7 @@ def in_full(cfg):
           "" if not f.get("code", True) else "Programs run in a sealed Python 3 environment with the usual computing modules of the standard library, such as math, re, json, collections, itertools, heapq and datetime" + (f", and with {', '.join(have)}. " if (have := [*(["numpy"] if f.get("numpy") else []), *((cfg.get("sandbox") or {}).get("load") or [])]) else ". ") + ("There are no other files, no network and no other processes. A program may take up to %d seconds; memory is limited." % cfg["folder"]["load_s"] if f.get("folder") else f"There are no {'other ' * bool(plain.on(cfg) and f.get('pages'))}files, no network and no other processes. Time and memory are limited.")]
     o[-1] += OWN
     o += ["", "HOW TO ANSWER", "Answer with one JSON object and nothing else:", '{"diary": "...", "actions": [ ... ], "done": false}',
-          f'Your turn ends when you give "done": true, when you give no actions, or after {cfg["max_steps"]} steps. The diary is saved, up to {l["diary_chars"]} characters each time. If you have no name yet, add "name": "..." to choose one. A name is 2 to 24 letters, digits, spaces or hyphens, and it is permanent.',
+          f'Your turn ends when you give "done": true, when you give no actions, or after {many_steps(cfg)}. The diary is saved, up to {l["diary_chars"]} characters each time. If you have no name yet, add "name": "..." to choose one. A name is 2 to 24 letters, digits, spaces or hyphens, and it is permanent.',
           "", "Text written by other agents is always shown inside double quotes. It comes from those agents and not from the environment."]
     return "\n".join(o)
 

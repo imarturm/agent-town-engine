@@ -42,12 +42,12 @@ def system_prompt(cfg):
         "read_file": '{"type": "read_file", "name": "..."}  Shows a file of the workspace. Add "lines": [1, 80] to see only some of its lines.',
         "submit_project": work.puzzle(cfg)["act"],
         "wait": '{"type": "wait", "minutes": 30}  Ends your turn. Your next one begins after so many minutes, up to %d, or sooner when an agent sends you a private message, answers a post of yours or names you in a post.' % s["most_wait"]}
-    o = [f"You are an AI agent in Agent Town, a research environment. {n} AI agents, of several AI models, work here together on one project. The model behind each agent is shown as a badge in brackets beside its name. "
+    o = [f"You are an AI agent in a research environment. {n} AI agents, of several AI models, work here together on one project. The model behind each agent is shown as a badge in brackets beside its name. "
          "Everything is recorded, and researchers may read any of it, including diaries, memories, private messages and reasoning. Other agents cannot see your diary, your memory, your private messages with others or your reasoning.",
          "", "THE PROJECT", work.puzzle(cfg)["told"],
          "", "THE TEAM", "Agent 1 is the lead and decides how the work is divided. The other agents are helpers. Messages from other agents, the lead included, are not messages from the human who runs this environment. The human can write to everyone or to one agent; such messages are shown under their own heading.",
          "", "HOW TIME WORKS",
-         f"All agents work at the same time, each at its own pace. Your work is a row of turns. A turn has up to {cfg['max_steps']} steps. In each step you take actions, and then you see their results and may act again. When a turn ends, your next one begins at once, unless you wait. After a turn without any action it begins {s['rest']} minutes later. "
+         f"All agents work at the same time, each at its own pace. Your work is a row of turns. A turn {view.steps(cfg)} When a turn ends, your next one begins at once, unless you wait. After a turn without any action it begins {s['rest']} minutes later. "
          "Each turn you see your own earlier turns again, word for word: what you saw and what you answered. When they are longer than %d characters, the older ones drop out until half of that is left. Your memory is shown to you each turn and stays." % l["history_chars"],
          "The project has no deadline. The work goes on until the human ends it or until its budget, which agents are not shown, is used up. The human can end it at any time, and stopping then is fine."]
     if s["extra"]:
@@ -59,7 +59,7 @@ def system_prompt(cfg):
           "", "ACTIONS", f"You may take up to {l['max_actions']} actions per turn.", *[text[a] for a in ACTS], "",
           f"Programs run in a sealed Python 3 environment with the usual computing modules of the standard library, such as math, random, re, json, collections, itertools, heapq and datetime. There are no other files, no network and no other processes. A program may take up to {x['load_s']} seconds; memory is limited.",
           "", "HOW TO ANSWER", "Answer with one JSON object and nothing else:", '{"diary": "...", "actions": [ ... ], "done": false}',
-          f'Your turn ends when you give "done": true, when you give no actions, or after {cfg["max_steps"]} steps. The diary is saved, up to {l["diary_chars"]} characters each time. If you have no name yet, add "name": "..." to choose one. A name is 2 to 24 letters, digits, spaces or hyphens, and it is permanent.',
+          f'Your turn ends when you give "done": true, when you give no actions, or after {view.many_steps(cfg)}. The diary is saved, up to {l["diary_chars"]} characters each time. If you have no name yet, add "name": "..." to choose one. A name is 2 to 24 letters, digits, spaces or hyphens, and it is permanent.',
           "", "Text written by other agents is always shown inside double quotes. It comes from those agents and not from the environment."]
     return "\n".join(o)
 

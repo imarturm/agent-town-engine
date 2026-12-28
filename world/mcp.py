@@ -1,12 +1,12 @@
 """A small client for tool servers that speak the Model Context Protocol over HTTPS. It lists tools and calls one; nothing else.
 It speaks revision 2026-07-28 and falls back to the handshake of older ones. An address is looked up once and only a public one is
-used, so a server that somebody names can never be this computer or its neighbors. AGENT_TOWN_LOCAL_TOOLS=1 allows them, for one's own computer."""
+used, so a server that somebody names can never be this computer or its neighbors. MODEL_EXPERIMENTS_LOCAL_TOOLS=1 allows them, for one's own computer."""
 import http.client, ipaddress, json, os, re, socket, ssl, time, urllib.parse
 
 NEW, OLD = "2026-07-28", "2025-06-18"
 MODERN = (-32022, -32021, -32020)                       # errors only a server of the new revision gives
 MOST = 2_000_000                                        # bytes of one answer
-WHO = {"name": "agent-town", "version": "1"}
+WHO = {"name": "model-experiments", "version": "1"}
 
 
 class Fault(Exception):
@@ -14,7 +14,7 @@ class Fault(Exception):
 
 
 def local():
-    return os.environ.get("AGENT_TOWN_LOCAL_TOOLS") == "1"
+    return os.environ.get("MODEL_EXPERIMENTS_LOCAL_TOOLS") == "1"
 
 
 def place(url):
@@ -65,7 +65,7 @@ class Server:
             s = socket.create_connection((ip, self.port), timeout=min(10, left))
             c.sock = ssl.create_default_context().wrap_socket(s, server_hostname=self.host) if self.scheme == "https" else s
             c.sock.settimeout(max(1, end - time.monotonic()))
-            c.request("POST", self.path, json.dumps(body).encode(), {"Content-Type": "application/json", "Accept": "application/json, text/event-stream", "User-Agent": "agent-town", "Connection": "close",
+            c.request("POST", self.path, json.dumps(body).encode(), {"Content-Type": "application/json", "Accept": "application/json, text/event-stream", "User-Agent": "model-experiments", "Connection": "close",
                                                                      **({"Authorization": f"Bearer {self.token}"} if self.token else {}), **headers})
             r = c.getresponse(); kind = (r.headers.get("Content-Type") or "").lower(); got = b""; read = 0
             while len(got) <= MOST:

@@ -1,0 +1,63 @@
+# A tag such as v0.1.0 publishes that version on PyPI and npm. Both know this file as a trusted publisher, so no password or token is kept anywhere.
+name: release
+on:
+  push:
+    tags: ["v*"]
+permissions:
+  contents: read
+jobs:
+  tests:
+    uses: ./.github/workflows/tests.yml
+  build:
+    needs: tests
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          package-manager-cache: false
+      - name: The tag is the version of both packages
+        run: |
+          test "$GITHUB_REF_NAME" = "v$(python3 -c 'import tomllib; print(tomllib.load(open("pyproject.toml", "rb"))["project"]["version"])')"
+          test "$GITHUB_REF_NAME" = "v$(node -p 'require("./npm/package.json").version')"
+      - run: uv build
+      - run: mkdir dist-npm && npm pack ./npm --pack-destination dist-npm
+      - uses: actions/upload-artifact@v7
+        with:
+          name: pypi
+          path: dist/
+      - uses: actions/upload-artifact@v7
+        with:
+          name: npm
+          path: dist-npm/
+  pypi:
+    needs: build
+    runs-on: ubuntu-latest
+    environment: pypi
+    permissions:
+      id-token: write
+    steps:
+      - uses: actions/download-artifact@v8
+        with:
+          name: pypi
+          path: dist
+      - uses: pypa/gh-action-pypi-publish@aef6c9b6e301dc803e1bc9133e9ce67ae9b0906b # v1.14.3
+  npm:
+    needs: pypi                                       # it starts the package from PyPI, so that has to be there first
+    runs-on: ubuntu-latest
+    environment: npm
+    permissions:
+      id-token: write
+    steps:
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          registry-url: https://registry.npmjs.org
+          package-manager-cache: false
+      - uses: actions/download-artifact@v8
+        with:
+          name: npm
+          path: dist
+      - run: npm publish ./dist/*.tgz --access public

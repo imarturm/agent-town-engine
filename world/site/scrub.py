@@ -1,6 +1,7 @@
-"""One filter for everything the site sends and for everybody's runs: it takes out email addresses, keys, the private columns of a log, and the name,
+"""One filter for everything that agents and models wrote, in everybody's runs: it takes out email addresses, keys, the private columns of a log, and the name,
 folders and computer name of the owner. Claude Code puts its owner's email and folder into prompts by itself, so agents may repeat them, also in
-pieces or in other letters. It is plain code and works by itself: nobody has to check or clean a run."""
+pieces or in other letters. It is plain code and works by itself: nobody has to check or clean a run.
+What a person wrote as themselves (Typed) stays as it is, but for keys."""
 import base64, getpass, hashlib, json, os, pathlib, re, socket, subprocess, unicodedata
 
 from ..ownjobs import a_job, bare
@@ -45,6 +46,12 @@ TOKEN = re.compile(r"[\w.~+/-]{12,}")
 
 class Own(str):
     """Text that is meant for this reader and shown as it is: an account name."""
+
+
+class Typed(str):
+    """What a person wrote as themselves. Their name, address and contacts are theirs to give and stay; only keys are taken out. A part of it is so too."""
+    def __getitem__(self, i):
+        return Typed(str.__getitem__(self, i))
 
 
 class Given(list):
@@ -127,8 +134,8 @@ def hinting(said="", who=None):
 def look_up():
     """The details of the site's owner, read at start and never written into a log. A server is nobody's own computer, so it was told them."""
     global _email
-    if os.environ.get("AGENT_TOWN_NAME"):
-        x = json.loads(base64.b64decode(os.environ.get("AGENT_TOWN_OWNER") or "e30=")); _email = bool(x.get("emails"))
+    if os.environ.get("MODEL_EXPERIMENTS_NAME"):
+        x = json.loads(base64.b64decode(os.environ.get("MODEL_EXPERIMENTS_OWNER") or "e30=")); _email = bool(x.get("emails"))
     else:
         x = details(); _email = "@" in account().get("emailAddress", "")      # the one that Claude Code puts into prompts
     return personal(**x)
@@ -154,18 +161,25 @@ def fingerprint(key):
     return hashlib.sha256(key.encode()).hexdigest()
 
 
+def signed(s, ai=None):
+    """What stands under somebody's name: Typed, unless an AI agent wrote it with their key. ai: what that agent calls itself."""
+    return Typed(s) if s and ai is None else s
+
+
 def text(s, prints=()):
     if _mine is None:
         load()
+    typed = isinstance(s, Typed)
     s = s.replace(CONTACT, HOLD)
     s = SMALL.sub(r"\1[key]", NAMED.sub(lambda m: (m[1] or m[3] or m[4]) + (m[2] or "") + "[key]", SECRET.sub("[key]", s)))
     low = s.lower()
     for word, rare in RARE:
         if word in low:
             s = rare.sub(r"\1[key]", s)
-    if "Users" in s or "home" in s or "/var/folders/" in s:      # without one of these there is no such folder; looking for the words is a hundred times quicker
+    if not typed and ("Users" in s or "home" in s or "/var/folders/" in s):      # without one of these there is no such folder; looking for the words is a hundred times quicker
         s = PLACES.sub(GONE, s)
-    s = MAIL.sub(GONE, _mine.sub(GONE, s))
+    if not typed:
+        s = MAIL.sub(GONE, _mine.sub(GONE, s))
     if prints:                                          # stored keys of an unusual shape: only their hashes are known here
         s = TOKEN.sub(lambda m: "[key]" if fingerprint(m[0]) in prints else m[0], s)
     return s.replace(HOLD, CONTACT)

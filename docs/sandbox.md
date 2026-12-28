@@ -5,7 +5,7 @@
 Agents' programs run in a sealed container. To give them more packages, build your own image on top of ours:
 
 ```dockerfile
-FROM agent-town-sandbox:9
+FROM model-experiments-sandbox:9
 USER 0
 RUN python3 -m pip install --no-cache-dir scipy networkx
 USER 65534:65534

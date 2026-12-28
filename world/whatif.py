@@ -150,7 +150,7 @@ def config(name, plan, change, changed):
 
 def split(name, plan, change, worlds, pays, most=None):
     """Put the past of a world into new, empty ones that are stopped. worlds: their names. pays(agent): (provider, owner, key_ref) of whoever runs it from here on."""
-    fd, trunk = tempfile.mkstemp(prefix="agent-town-", suffix=".db", dir=engine.DATA); os.close(fd); trunk = pathlib.Path(trunk)
+    fd, trunk = tempfile.mkstemp(prefix="model-experiments-", suffix=".db", dir=engine.DATA); os.close(fd); trunk = pathlib.Path(trunk)
     try:
         a, b = connect(engine.run_dir(name) / "world.db", readonly=True), sqlite3.connect(trunk, isolation_level=None)
         a.backup(b); a.close(); b.row_factory = sqlite3.Row

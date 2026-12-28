@@ -5,9 +5,9 @@ A proof is a program too: while Lean reads it, it can run anything and print any
 comes out is believed only after a second container, in which no text of anybody's runs, has replayed it through the kernel (sandbox/lean.py)."""
 import functools, json, os, re, subprocess, threading, time, uuid
 
-from . import sandbox
+from . import ME, sandbox
 
-IMAGE = "agent-town-lean:1"                             # Lean 4.37.1. A new tag for every change
+IMAGE = "model-experiments-lean:1"                             # Lean 4.37.1. A new tag for every change
 AXIOMS = {"propext", "Classical.choice", "Quot.sound"}
 GOAL, PROOF, SAID, FILE = 4000, 20_000, 3000, 30_000_000      # characters, bytes
 MEMORY, SECONDS = 2048, 60
@@ -30,7 +30,7 @@ def there():
     """Whether this computer has the image, which it has not where Docker does not answer. Asked once a minute at most."""
     if time.monotonic() > known[0]:
         try:
-            known[1] = sandbox.ask("image", lean=True) is True if os.environ.get("AGENT_TOWN_DOCK") else sandbox.docker("image", "inspect", IMAGE, "--format", "{{.Id}}").returncode == 0
+            known[1] = sandbox.ask("image", lean=True) is True if os.environ.get("MODEL_EXPERIMENTS_DOCK") else sandbox.docker("image", "inspect", IMAGE, "--format", "{{.Id}}").returncode == 0
         except sandbox.SandboxUnavailable:
             known[1] = False
         known[0] = time.monotonic() + 60
@@ -39,15 +39,15 @@ def there():
 
 def ready():
     if not there():
-        raise sandbox.SandboxUnavailable("this computer cannot check proofs yet: python -m world build-sandbox --lean (once, about 3.5 GB)")
+        raise sandbox.SandboxUnavailable(f"this computer cannot check proofs yet: {ME} build-sandbox --lean (once, about 3.5 GB)")
 
 
 def step(**req):
     """One container, one step."""
-    if os.environ.get("AGENT_TOWN_DOCK"):
+    if os.environ.get("MODEL_EXPERIMENTS_DOCK"):
         return sandbox.ask("lean", **req)
     name = f"{sandbox.LABEL}-lean-{uuid.uuid4().hex[:12]}"
-    cmd = ["docker", "run", "--name", name, *FLAGS, *(["--runtime", os.environ["AGENT_TOWN_RUNTIME"]] if os.environ.get("AGENT_TOWN_RUNTIME") else []), IMAGE]
+    cmd = ["docker", "run", "--name", name, *FLAGS, *(["--runtime", os.environ["MODEL_EXPERIMENTS_RUNTIME"]] if os.environ.get("MODEL_EXPERIMENTS_RUNTIME") else []), IMAGE]
     with places:
         try:
             r = subprocess.run(cmd, input=json.dumps({**req, "seconds": SECONDS}).encode(), capture_output=True, timeout=SECONDS * 2 + 60, env=sandbox._env())

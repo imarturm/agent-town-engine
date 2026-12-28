@@ -1,11 +1,11 @@
-"""Runs that another tool kept, as one experiment for Agent Town:
+"""Runs that another tool kept, as one experiment for Model Experiments:
 
     python -m world bring trackio PROJECT              what Trackio wrote down on this computer
     python -m world bring wandb ENTITY/PROJECT         from Weights & Biases, with the key you are signed in with here
     python -m world bring mlflow EXPERIMENT            from where MLflow keeps it: MLFLOW_TRACKING_URI, or else mlflow.db or mlruns in this folder
     python -m world bring file RESULTS.jsonl           lines such as {"variant": "small", "seed": 1, "accuracy": 0.8}
 
-It reads, shows what it found, and sends nothing. With --public or --private the numbers go to the site, with AGENT_TOWN_SITE and AGENT_TOWN_KEY set. Your key for Weights & Biases, or for
+It reads, shows what it found, and sends nothing. With --public or --private the numbers go to the site, with MODEL_EXPERIMENTS_SITE and MODEL_EXPERIMENTS_KEY set. Your key for Weights & Biases, or for
 an MLflow server, goes there and nowhere else. Of the settings only those named with --by are sent, since the others may hold paths and names. This file needs nothing but Python."""
 import argparse, base64, csv, json, math, netrc, os, pathlib, re, sqlite3, sys, urllib.error, urllib.parse, urllib.request
 
@@ -328,23 +328,23 @@ def options(p):
 
 
 def main(a, site=None, key=None, log=print):
-    split = lambda s: [x.strip() for x in s.split(",") if x.strip()]; site, key = (site or os.environ.get("AGENT_TOWN_SITE", "")).rstrip("/"), key or os.environ.get("AGENT_TOWN_KEY")
+    split = lambda s: [x.strip() for x in s.split(",") if x.strip()]; site, key = (site or os.environ.get("MODEL_EXPERIMENTS_SITE", "")).rstrip("/"), key or os.environ.get("MODEL_EXPERIMENTS_KEY")
     try:
         runs = trackio(a.what) if a.source == "trackio" else wandb(a.what, split(a.curves)) if a.source == "wandb" else mlflow(a.what, split(a.curves)) if a.source == "mlflow" else table(a.what)
         spec, rs, told = experiment(runs, a.question or f"What came out of {pathlib.Path(a.what).stem if a.source in ('trackio', 'file') else a.what}?", split(a.by), split(a.only), a.code, a.note)
         log(program.printed(spec, rs)); [log(t) for t in told]
         log(f"{len(rs)} runs, {len(spec['arms'])} variants")
         if not a.share:
-            return log("Nothing was sent. To show it at Agent Town, add --public (everyone can see it) or --private (only you, until you publish it).")
+            return log("Nothing was sent. To show it at Model Experiments, add --public (everyone can see it) or --private (only you, until you publish it).")
         if not site or not key:
-            raise program.Bad("Nothing was sent: that needs AGENT_TOWN_SITE, the address of the site, and AGENT_TOWN_KEY, a key from your account there that may start experiments")
+            raise program.Bad("Nothing was sent: that needs MODEL_EXPERIMENTS_SITE, the address of the site, and MODEL_EXPERIMENTS_KEY, a key from your account there that may start experiments")
         post = program.poster(site, key); name = post("programs", program=spec, access=a.share)["name"]
         for i in range(0, len(rs), 20):
             post("programs/" + name, runs=rs[i:i + 20], over=i + 20 >= len(rs))
         log(f"To see at {site}/experiments/{name}" + ("\n" + program.UNTIL if a.share == "private" else "")); return name
     except (program.Bad, RuntimeError, OSError) as e:
-        sys.exit(str(e))
+        sys.exit(program.fault(e))
 
 
 if __name__ == "__main__":
-    ap = argparse.ArgumentParser(description="Bring runs that another tool kept to Agent Town."); options(ap); main(ap.parse_args())
+    ap = argparse.ArgumentParser(description="Bring runs that another tool kept to Model Experiments."); options(ap); main(ap.parse_args())

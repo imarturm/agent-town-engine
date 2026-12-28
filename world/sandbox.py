@@ -4,11 +4,12 @@ no fallback that runs code directly."""
 import contextlib, fcntl, json, os, pathlib, re, selectors, socket, subprocess, tempfile, threading, time, uuid
 from dataclasses import dataclass, field
 
+from . import INSTALLED, ME
 from .db import whole
 
-ROOT = pathlib.Path(__file__).resolve().parent.parent
-IMAGE = "agent-town-sandbox:9"     # new tag for every change: running worlds keep theirs
-LABEL = "agent-town-sandbox"
+ROOT = pathlib.Path(__file__).resolve().parent.parent if not INSTALLED else pathlib.Path(__file__).resolve().parent / "files"      # where sandbox/, docs/ and examples/ are. Nothing is written there
+IMAGE = "model-experiments-sandbox:9"     # new tag for every change: running worlds keep theirs
+LABEL = "model-experiments-sandbox"
 MAX_CODE = 2_000_000
 
 
@@ -38,7 +39,7 @@ def ask(what, **x):
     q = json.dumps({what: x}).encode() + b"\n"          # first: what cannot be written down is the caller's mistake
     try:
         with socket.socket(socket.AF_UNIX) as s:
-            s.settimeout(LONGEST_WAIT + 300); s.connect(os.environ["AGENT_TOWN_DOCK"]); s.sendall(q)
+            s.settimeout(LONGEST_WAIT + 300); s.connect(os.environ["MODEL_EXPERIMENTS_DOCK"]); s.sendall(q)
             with s.makefile("rb") as f:
                 out = json.loads(f.readline() or b"{}")
     except (OSError, ValueError) as e:
@@ -71,7 +72,7 @@ def _drain(pipe):
 
 
 def image_id(image=None):
-    if os.environ.get("AGENT_TOWN_DOCK") and not image:
+    if os.environ.get("MODEL_EXPERIMENTS_DOCK") and not image:
         return ask("image")
     for wait in (.2, .8, 2, 0):                         # while the image is built anew its name points to nothing for a moment
         r = docker("image", "inspect", image or IMAGE, "--format", "{{.Id}}")
@@ -81,18 +82,18 @@ def image_id(image=None):
     if r.returncode and image:
         raise SandboxUnavailable(f"there is no Docker image named {image} on this computer")
     if r.returncode:
-        raise SandboxUnavailable("sandbox image is missing; run: python3 -m world build-sandbox")
+        raise SandboxUnavailable(f"sandbox image is missing; run: {ME} build-sandbox")
     return r.stdout.strip()
 
 
-AT_ONCE = int(os.environ.get("AGENT_TOWN_SANDBOXES") or 2 * (os.cpu_count() or 4))      # on the whole machine, whichever worlds ask
+AT_ONCE = int(os.environ.get("MODEL_EXPERIMENTS_SANDBOXES") or 2 * (os.cpu_count() or 4))      # on the whole machine, whichever worlds ask
 LONGEST_WAIT = 600
 
 
 @contextlib.contextmanager
 def place(kind="sandboxes", most=None, wait=LONGEST_WAIT):
     """One of the places for sandboxes that all worlds on this machine share, or for another kind of program that weighs on it. A lock on a file, so a worker that dies gives its place back."""
-    folder, most = pathlib.Path(os.environ.get("AGENT_TOWN_DATA") or tempfile.gettempdir()) / f".{kind}-{os.getuid()}", most or AT_ONCE
+    folder, most = pathlib.Path(os.environ.get("MODEL_EXPERIMENTS_DATA") or tempfile.gettempdir()) / f".{kind}-{os.getuid()}", most or AT_ONCE
     folder.mkdir(mode=0o700, parents=True, exist_ok=True)
     end, first = time.monotonic() + wait, uuid.uuid4().int
     while True:
@@ -144,7 +145,7 @@ START = ["/usr/bin/env", "-i", "PYTHONHASHSEED=0", "/usr/local/bin/python3", "-s
 
 def run(*a, **k):
     """See run_: this one waits for a place first. No time limit of a program begins before it has one."""
-    if os.environ.get("AGENT_TOWN_DOCK"):
+    if os.environ.get("MODEL_EXPERIMENTS_DOCK"):
         k = dict(zip(("code", "entry", "calls"), a)) | k
         if k.pop("image", None) or k.pop("load", None):
             raise SandboxUnavailable("own images work only on one's own computer")
@@ -171,7 +172,7 @@ def run_(code, entry=None, calls=(), *, wall_s=10, call_s=2.0, load_s=3.0, memor
     except (ValueError, TypeError) as e:
         return Result("error", f"Bad input: {type(e).__name__}", calls=blank)
     name = f"{LABEL}-{uuid.uuid4().hex[:12]}"
-    cmd = ["docker", "run", "--name", name, "--memory", f"{memory_mb}m", "--memory-swap", f"{memory_mb}m", *FLAGS, *(["--runtime", os.environ["AGENT_TOWN_RUNTIME"]] if os.environ.get("AGENT_TOWN_RUNTIME") else []), "--entrypoint", "/usr/bin/timeout", image or IMAGE, "-s", "KILL", str(int(wall_s) + 50), *START]      # the container ends itself even if the engine has crashed
+    cmd = ["docker", "run", "--name", name, "--memory", f"{memory_mb}m", "--memory-swap", f"{memory_mb}m", *FLAGS, *(["--runtime", os.environ["MODEL_EXPERIMENTS_RUNTIME"]] if os.environ.get("MODEL_EXPERIMENTS_RUNTIME") else []), "--entrypoint", "/usr/bin/timeout", image or IMAGE, "-s", "KILL", str(int(wall_s) + 50), *START]      # the container ends itself even if the engine has crashed
     t0 = time.monotonic()
     try:
         p = subprocess.Popen(cmd, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE, env=_env())

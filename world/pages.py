@@ -2,9 +2,9 @@
 opens its page and a person who opens it on the site get the same one. Agents open pages in a browser in a sealed container of its own."""
 import base64, functools, json, os, posixpath, re, selectors, struct, subprocess, sys, threading, time, uuid, zlib
 
-from . import sandbox
+from . import ME, sandbox
 
-IMAGE = "agent-town-browser:4"                          # new tag for every change: running worlds keep theirs
+IMAGE = "model-experiments-browser:4"                          # new tag for every change: running worlds keep theirs
 KIT = sandbox.ROOT / "sandbox" / "kit"
 # A page loads nothing and reaches nobody. What it uses is put into it as data: addresses.
 RULES = ("sandbox allow-scripts; default-src 'none'; script-src 'unsafe-inline' 'unsafe-eval' data: blob:; style-src 'unsafe-inline' data:; img-src data: blob:; media-src data: blob:; font-src data:; "
@@ -199,7 +199,7 @@ def there():
     """Whether this computer can open pages for agents. Asked for every page that shows the settings, so Docker is asked once a minute at most."""
     if time.monotonic() > known[0]:
         try:
-            known[1] = bool(sandbox.ask("image", browser=True) if os.environ.get("AGENT_TOWN_DOCK") else sandbox.image_id(IMAGE))
+            known[1] = bool(sandbox.ask("image", browser=True) if os.environ.get("MODEL_EXPERIMENTS_DOCK") else sandbox.image_id(IMAGE))
         except sandbox.SandboxUnavailable:
             known[1] = False
         known[0] = time.monotonic() + 60
@@ -208,7 +208,7 @@ def there():
 
 def ready():
     if not there():
-        raise sandbox.SandboxUnavailable("this computer cannot open pages for agents yet: python -m world build-sandbox --browser (once, about 1.3 GB)")
+        raise sandbox.SandboxUnavailable(f"this computer cannot open pages for agents yet: {ME} build-sandbox --browser (once, about 1.3 GB)")
 
 
 CALLS = re.compile(r"\bconnect\s{0,8}\(")
@@ -236,13 +236,13 @@ def linked(html):
 
 def play(html, steps=(), width=800, height=600, *, touch=False, begin=0, pictures=4, seconds=60, server=None):
     """Opens the page and takes the steps. {pictures: [[w, h, pixels, at ms]], said: [[step, text]], console: [[kind, text]], text, played (ms), over}. All of it is checked here."""
-    if os.environ.get("AGENT_TOWN_DOCK"):
+    if os.environ.get("MODEL_EXPERIMENTS_DOCK"):
         return sandbox.ask("play", html=html, steps=list(steps), width=width, height=height, touch=touch, begin=begin, pictures=pictures, seconds=seconds, server=server or {})
     req = json.dumps(dict(server=server or None, html=html, rules=RULES, steps=list(steps), width=width, height=height, touch=touch, pictures=pictures, seconds=seconds, **{"from": begin})).encode()
     if len(req) > 2 * MOST:
         raise ValueError(f"the page and all it uses are over {MOST} bytes")
     name = f"{sandbox.LABEL}-page-{uuid.uuid4().hex[:12]}"
-    cmd = ["docker", "run", "--name", name, *FLAGS, *(["--runtime", os.environ["AGENT_TOWN_RUNTIME"]] if os.environ.get("AGENT_TOWN_RUNTIME") else []), IMAGE]
+    cmd = ["docker", "run", "--name", name, *FLAGS, *(["--runtime", os.environ["MODEL_EXPERIMENTS_RUNTIME"]] if os.environ.get("MODEL_EXPERIMENTS_RUNTIME") else []), IMAGE]
     with sandbox.place():
         out, err, code, late = answer(cmd, name, req, seconds + 60, 3 * width * height * pictures * 3 // 2 + 12_000_000)
     if late:
@@ -256,16 +256,16 @@ def play(html, steps=(), width=800, height=600, *, touch=False, begin=0, picture
 class Serving:
     """The agents' server.py in a sealed container of its own, for as long as people play. It has no network: its words come and go through this program.
     say() gives it one moment and returns what it answers."""
-    FLAGS = [*FLAGS[:FLAGS.index("--cpus")], "--cpus", os.environ.get("AGENT_TOWN_GAME_CPUS", "1"), "--memory", "256m", "--memory-swap", "256m", "--pids-limit", "16", "--ulimit", "core=0", "--ulimit", "nofile=64", "--log-driver", "none", "--label", sandbox.LABEL]
+    FLAGS = [*FLAGS[:FLAGS.index("--cpus")], "--cpus", os.environ.get("MODEL_EXPERIMENTS_GAME_CPUS", "1"), "--memory", "256m", "--memory-swap", "256m", "--pids-limit", "16", "--ulimit", "core=0", "--ulimit", "nofile=64", "--log-driver", "none", "--label", sandbox.LABEL]
 
     def __init__(self, files, store):
         self.name = f"{sandbox.LABEL}-game-{uuid.uuid4().hex[:12]}"; first_ = dict(files=files, store=store)
         try:
-            if os.environ.get("AGENT_TOWN_DOCK"):
+            if os.environ.get("MODEL_EXPERIMENTS_DOCK"):
                 import socket
-                self.p, self.s = None, socket.socket(socket.AF_UNIX); self.s.settimeout(60); self.s.connect(os.environ["AGENT_TOWN_DOCK"]); self.inp = self.out = self.s.makefile("rwb"); first_ = dict(serve=first_)
+                self.p, self.s = None, socket.socket(socket.AF_UNIX); self.s.settimeout(60); self.s.connect(os.environ["MODEL_EXPERIMENTS_DOCK"]); self.inp = self.out = self.s.makefile("rwb"); first_ = dict(serve=first_)
             else:
-                self.s, self.p = None, subprocess.Popen(["docker", "run", "--name", self.name, *self.FLAGS, *(["--runtime", os.environ["AGENT_TOWN_RUNTIME"]] if os.environ.get("AGENT_TOWN_RUNTIME") else []), "--entrypoint", "/usr/bin/env", IMAGE, "-i", "PYTHONHASHSEED=0", "/usr/bin/python3", "-s", "-S", "-P", "-B", "/server.py"],
+                self.s, self.p = None, subprocess.Popen(["docker", "run", "--name", self.name, *self.FLAGS, *(["--runtime", os.environ["MODEL_EXPERIMENTS_RUNTIME"]] if os.environ.get("MODEL_EXPERIMENTS_RUNTIME") else []), "--entrypoint", "/usr/bin/env", IMAGE, "-i", "PYTHONHASHSEED=0", "/usr/bin/python3", "-s", "-S", "-P", "-B", "/server.py"],
                                                         stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, env=sandbox._env()); self.inp, self.out = self.p.stdin, self.p.stdout
         except OSError as e:
             raise sandbox.SandboxUnavailable(type(e).__name__) from None

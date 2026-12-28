@@ -2,13 +2,13 @@
 import copy, hashlib, json, os, pathlib, random, re, sqlite3, sys, time, traceback
 from concurrent.futures import FIRST_COMPLETED, ThreadPoolExecutor, as_completed, wait
 
-from . import actors, alerts, computer, goods, jobs as jobgen, lean, mind, models, ownjobs, pages, plain, power, providers, remote, sandbox, together, tools, upgrades, view, work, place
+from . import INSTALLED, actors, alerts, computer, goods, jobs as jobgen, lean, mind, models, ownjobs, pages, plain, power, providers, remote, sandbox, together, tools, upgrades, view, work, place
 from .db import connect, create, insert, one, config_of, whole
 from .place import Refused
 
-DATA = pathlib.Path(os.environ.get("AGENT_TOWN_DATA") or sandbox.ROOT / "data")
+DATA = pathlib.Path(os.environ.get("MODEL_EXPERIMENTS_DATA") or (pathlib.Path.home() / ".model-experiments" if INSTALLED else sandbox.ROOT / "data")).absolute()
 models.more(DATA / "models.json")
-RESERVED = {"you", "nobody", "none", "human", "the human", "owner", "researcher", "researchers", "system", "engine", "world", "agent town", "environment", "anonymous", "everyone", "all"}
+RESERVED = {"you", "nobody", "none", "human", "the human", "owner", "researcher", "researchers", "system", "engine", "world", "agent town", "model experiments", "environment", "anonymous", "everyone", "all"}
 WHEN_BROKE = {"post", "reply", "message", "submit_job", "move"}
 PAID = ("jobs", "upgrades", "land", "steps", "autorun", "facts", "purse", "offices", "channels", "reach", "project")      # parts that make no sense without credits
 RICH = dict(messages=True, skills=True, chronicle=True, upgrades=True)
@@ -227,7 +227,7 @@ def fingerprint(files):
 
 def source_hash():
     root = sandbox.ROOT
-    return fingerprint([(p.relative_to(root).as_posix(), p.read_bytes()) for p in (*(root / "world").glob("*.py"), *(root / "sandbox").rglob("*")) if p.is_file()])
+    return fingerprint([(at + p.name if at else p.relative_to(root).as_posix(), p.read_bytes()) for at, ps in (("world/", (root.parent if INSTALLED else root / "world").glob("*.py")), ("", (root / "sandbox").rglob("*"))) for p in ps if p.is_file()])
 
 
 class Tried(Exception):

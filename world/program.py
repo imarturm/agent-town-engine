@@ -1,11 +1,11 @@
 """An experiment with any program: a training run, a probe, an algorithm, whatever prints numbers. It runs on your own computer or cluster:
 
-    python -m world program FILE
+    python -m world experiment FILE
 
 The file says {question, prediction, command, arms, seeds}. The command is started once for each arm and seed, in the folder of the file. {seed}, {arm} and
-the names of an arm's settings are filled in where they stand in it, and the same is in AGENT_TOWN_SEED, AGENT_TOWN_ARM and AGENT_TOWN_SETTINGS (JSON). The program
+the names of an arm's settings are filled in where they stand in it, and the same is in MODEL_EXPERIMENTS_SEED, MODEL_EXPERIMENTS_ARM and MODEL_EXPERIMENTS_SETTINGS (JSON). The program
 prints a line of JSON whenever it has numbers, such as {"accuracy": 0.91}, or {"step": 100, "loss": 0.4} for a curve. The last value of each counts.
-Runs with one seed are compared with each other. Everything a program prints stays here, in the folder of its run (AGENT_TOWN_OUT); only the numbers can be shown.
+Runs with one seed are compared with each other. Everything a program prints stays here, in the folder of its run (MODEL_EXPERIMENTS_OUT); only the numbers can be shown.
 What it saves in that folder, such as a trained model, stays here too: a run only lists its name and fingerprint, so that a later experiment can say it uses it ("uses").
 A run that is tried again finds there what it had saved, so a long training can go on from its last checkpoint. "sweep": {"lr": [0.1, 0.01], "width": [64, 256]}
 makes an arm of every combination, and "minutes" ends a run that takes longer. --gpus 0,1,2,3 gives each run a GPU of its own, and --slurm prints a job for a cluster.
@@ -16,7 +16,7 @@ import argparse, bisect, concurrent.futures, functools, hashlib, inspect, iterto
 
 ARMS, SEEDS, RUNS, NUMBERS, CURVES, POINTS = 60, 200, 2000, 40, 12, 200      # at most
 # Where a run goes: these three words are everywhere, as options, as the setting, in the question and on the pages of the site (world/web/forms.js).
-SHARE = {"public": "On Agent Town. Everyone can see it.", "private": "On Agent Town. Only you, until you publish it.", "local": "Stays on this computer. Best for confidential work."}
+SHARE = {"public": "On Model Experiments. Everyone can see it.", "private": "On Model Experiments. Only you, until you publish it.", "local": "Stays on this computer. Best for confidential work."}
 UNTIL = "Only you can see it, until you publish it on its page there."
 ROWS = 60                                                # variants, where the numbers are only brought: a benchmark has many models
 SPEC = {"name", "question", "prediction", "command", "arms", "sweep", "minutes", "seeds", "against", "main", "planned", "code", "models", "uses", "idea", "access", "note", "source"}
@@ -220,7 +220,7 @@ def run_one(spec, folder, here, arm, seed, gpus=(), stop=None, live=None):
     if file.exists():                                   # an attempt that broke off: its curves are still good if this one goes on from there
         with open(old, "ab") as f:
             f.write(file.read_bytes())
-    env = {**os.environ, "AGENT_TOWN_ARM": arm, "AGENT_TOWN_SEED": str(seed), "AGENT_TOWN_SETTINGS": json.dumps(settings), "AGENT_TOWN_OUT": str(d), "PYTHONUNBUFFERED": "1"}
+    env = {**os.environ, **{"AGENT_TOWN_" + k: v for k, v in dict(ARM=arm, SEED=str(seed), SETTINGS=json.dumps(settings), OUT=str(d)).items()}, "MODEL_EXPERIMENTS_ARM": arm, "MODEL_EXPERIMENTS_SEED": str(seed), "MODEL_EXPERIMENTS_SETTINGS": json.dumps(settings), "MODEL_EXPERIMENTS_OUT": str(d), "PYTHONUNBUFFERED": "1"}
     if gpus:
         env.update(dict.fromkeys(("CUDA_VISIBLE_DEVICES", "HIP_VISIBLE_DEVICES"), ",".join(gpus)))
     def so_far(state, **more):
@@ -532,7 +532,7 @@ class Sender:
                 log(f"To see at {self.link}" + ("\n" + UNTIL if self.at.get("access") == "private" else ""), flush=True)
         except Exception as e:
             if not self.told or over:
-                self.told = True; log(f"Not shown at Agent Town: {e}. The runs go on, and the same command sends them later.", flush=True)
+                self.told = True; log(f"Not shown at Model Experiments: {e}. The runs go on, and the same command sends them later.", flush=True)
 
 
 def poster(site, key):
@@ -557,6 +557,13 @@ def poster(site, key):
     return post
 
 
+def fault(e):
+    """What was wrong with what somebody typed, in one sentence."""
+    if isinstance(e, OSError) and e.filename:
+        return f"The file {e.filename} cannot be read: {e.strerror}"
+    return f"The file is not valid JSON: {e.msg} in line {e.lineno}, column {e.colno}" if isinstance(e, json.JSONDecodeError) else str(e)[:1].upper() + str(e)[1:]
+
+
 def choice(p, words=tuple(SHARE)):
     """The options that say where it goes, the same for every command. Without one it goes where the person chose once."""
     g = p.add_mutually_exclusive_group()
@@ -568,7 +575,7 @@ def options(p):
     p.add_argument("file"); p.add_argument("--at-once", type=int, help="how many runs side by side: 1, or as many as there are places on the GPUs")
     p.add_argument("--gpus", help="the GPUs to use, such as 0,1,2,3, or all: each run gets its own"); p.add_argument("--gpus-each", type=int, default=1, help="how many of them each run needs")
     p.add_argument("--slurm", nargs="?", const="", metavar="OPTIONS", help='print a job for a cluster with everything that is still missing, such as --slurm="--gpus=1 --time=2:00:00" > job.sh')
-    p.add_argument("--job", type=int, help="run only the run of this number, counted from 0 (what the job for a cluster does)"); p.add_argument("--publish", action="store_true", help="run nothing, only show at Agent Town what is there")
+    p.add_argument("--job", type=int, help="run only the run of this number, counted from 0 (what the job for a cluster does)"); p.add_argument("--publish", action="store_true", help="run nothing, only show at Model Experiments what is there")
     p.add_argument("--only-arm", help="run this variant alone, for a job on a cluster"); p.add_argument("--only-seed", type=int, help="run this seed alone")
     choice(p)
     p.add_argument("--try", dest="try_", action="store_true", help="first only one seed, and say how long the rest would take")
@@ -613,7 +620,7 @@ def cluster(spec, folder, a, file):
         near[-1:] = [(near[-1][0], i)] if near and near[-1][1] == i - 1 else [*near[-1:], (i, i)]
     return "\n".join(["#!/bin/bash", f"#SBATCH --job-name={spec['name']}", "#SBATCH --array=" + ",".join(f"{x}-{y}" if y > x else str(x) for x, y in near), f"#SBATCH --output={folder}/slurm-%a.txt",
                       *(f"#SBATCH {x}" for x in shlex.split(a.slurm or "")), f"cd {shlex.quote(os.getcwd())}", shlex.join(me) + ' --job "$SLURM_ARRAY_TASK_ID"',
-                      "", f"# Hand it in with sbatch. Then: {shlex.join(me)} --table, or --publish to show it at Agent Town."])
+                      "", f"# Hand it in with sbatch. Then: {shlex.join(me)} --table, or --publish to show it at Model Experiments."])
 
 
 # ---------- from Python ----------
@@ -636,7 +643,7 @@ def compare(f, arms=None, seeds=6, *, sweep=None, question=None, prediction=None
     """Call f(seed=..., **settings) for every arm and seed, and compare what it returns: a number, or a dict of numbers. If f yields dicts such as
     {"step": 10, "loss": 0.4}, they become curves, and the last value of each counts. Finished calls are kept on disk, so calling this again only does
     what is missing. at_once runs calls in threads, which helps where the work is done outside Python, as in NumPy or PyTorch.
-    share: "public" or "private" shows it at Agent Town too, with AGENT_TOWN_SITE and AGENT_TOWN_KEY set."""
+    share: "public" or "private" shows it at Model Experiments too, with MODEL_EXPERIMENTS_SITE and MODEL_EXPERIMENTS_KEY set."""
     if share not in SHARE:
         raise Bad("share is public, private or local")
     called = getattr(f, "__name__", "f"); spec = {k: v for k, v in dict(question=question or f"What changes the result of {called}?", prediction=prediction, arms=arms, sweep=sweep, seeds=seeds, main=main, planned=planned, against=against, **more).items() if v is not None}
@@ -665,9 +672,9 @@ def compare(f, arms=None, seeds=6, *, sweep=None, question=None, prediction=None
         return r
     live = None
     if share != "local":
-        site, key = os.environ.get("AGENT_TOWN_SITE", "").rstrip("/"), os.environ.get("AGENT_TOWN_KEY")
+        site, key = os.environ.get("MODEL_EXPERIMENTS_SITE", "").rstrip("/"), os.environ.get("MODEL_EXPERIMENTS_KEY")
         if not site or not key:
-            raise Bad("To show it, set AGENT_TOWN_SITE, the address of the site, and AGENT_TOWN_KEY, a key from your account there")
+            raise Bad("To show it, set MODEL_EXPERIMENTS_SITE, the address of the site, and MODEL_EXPERIMENTS_KEY, a key from your account there")
         live = Sender(folder, spec, poster(site, key), site, access=share); live.start(log or (lambda *a, **k: None))
     try:
         rs = run(spec, folder, None, at_once, log=log or (lambda *a, **k: None), done=live.done if live else lambda r: None, one=one)
@@ -707,7 +714,7 @@ def main(a, data=None, site=None, key=None):
         live = Sender(folder, spec, poster(site, key), site, idea, "private" if "private" in (a.share, access) else "public") if key and site and a.share != "local" and not only else None
         if a.publish:
             if not live:
-                raise Bad("Nothing was sent: that needs AGENT_TOWN_SITE, the address of the site, and AGENT_TOWN_KEY, a key from your account there")
+                raise Bad("Nothing was sent: that needs MODEL_EXPERIMENTS_SITE, the address of the site, and MODEL_EXPERIMENTS_KEY, a key from your account there")
             live.quietly(over=not missing(spec, folder)); rs = results(spec, folder)
         else:
             if live:
@@ -720,7 +727,7 @@ def main(a, data=None, site=None, key=None):
     except KeyboardInterrupt:
         sys.exit("\nStopped. The same command goes on from here.")
     except (Bad, OSError, ValueError) as e:
-        sys.exit(str(e))
+        sys.exit(fault(e))
     rest = missing(spec, folder); took = [r["seconds"] for r in rs if r.get("seconds") is not None]
     if a.try_ and rest and took:
         s = statistics.mean(took) * len(rest) / max(a.at_once or 1, len(places(a.gpus, a.gpus_each)))
@@ -730,4 +737,4 @@ def main(a, data=None, site=None, key=None):
 
 if __name__ == "__main__":
     ap = argparse.ArgumentParser(description="Run a program once for each variant and seed, and compare what comes out."); options(ap)
-    main(ap.parse_args(), site=os.environ.get("AGENT_TOWN_SITE", "").rstrip("/"), key=os.environ.get("AGENT_TOWN_KEY"))
+    main(ap.parse_args(), site=os.environ.get("MODEL_EXPERIMENTS_SITE", "").rstrip("/"), key=os.environ.get("MODEL_EXPERIMENTS_KEY"))

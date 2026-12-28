@@ -14,10 +14,10 @@ print(compare(fit, {"plain": {"ridge": 0}, "ridge": {"ridge": 5}}, seeds=8))
 
 ## Any program
 
-Describe it in a file, such as `examples/program.json`, and run `python -m world program FILE`. [For researchers](researchers.md#run-your-own-program) shows one.
+Describe it in a file, such as `examples/program.json`, and run `python -m world experiment FILE`. [For researchers](researchers.md#run-your-own-program) shows one.
 
 - `"minutes": 90` ends a run that takes longer.
-- `AGENT_TOWN_OUT` is a folder where a run finds what it saved earlier, so training can go on from its last checkpoint.
+- `MODEL_EXPERIMENTS_OUT` is a folder where a run finds what it saved earlier, so training can go on from its last checkpoint.
 - A run that ends in `NaN` is counted on its own. The comparison says how many did.
 
 ## On GPUs
@@ -33,20 +33,20 @@ Describe it in a file, such as `examples/program.json`, and run `python -m world
 This writes a Slurm job for all runs that are still missing:
 
 ```bash
-python -m world program FILE --slurm="--gpus=1 --time=2:00:00" > job.sh
+python -m world experiment FILE --slurm="--gpus=1 --time=2:00:00" > job.sh
 ```
 
-`program FILE --table` compares what is there so far.
+`experiment FILE --table` compares what is there so far.
 
 ## Large sets of questions
 
-A test can take its questions from a `.jsonl`, `.csv` or `.json` file. Say which columns to read:
+An experiment with models on their own can take its questions from a `.jsonl`, `.csv` or `.json` file. Say which columns to read:
 
 ```json
 "items": {"file": "questions.jsonl", "text": "question", "choices": "options", "answer": "answer"}
 ```
 
-`first` or `pick` takes only a part of the file. On your own computer a test takes up to 200,000 questions and 100 models. `--at-once 64` asks 64 at a time, and stopping loses nothing.
+`first` or `pick` takes only a part of the file. On your own computer it takes up to 200,000 questions and 100 models. `--at-once 64` asks 64 at a time, and stopping loses nothing.
 
 Models that answered the same questions are compared question by question.
 

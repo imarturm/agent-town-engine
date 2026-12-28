@@ -1,7 +1,7 @@
-"""A test of models on their own: the same prompts to several models, many times, and a count of how often something shows. No world, no memory, no
+"""An experiment with models on their own, called a test in this code: the same prompts to several models, many times, and a count of how often something shows. No world, no memory, no
 other agents. It runs in the same way on the site and on anybody's own computer:
 
-    python -m world test FILE
+    python -m world experiment FILE
 
 The file says {question, prediction, prompts, models, times, judge}, and may add tools, items and a temperature. Each prompt is {name, system, text,
 then}: two prompts that differ in one thing make a comparison. `then` holds what the user says next, one message after each answer; the last answer
@@ -48,20 +48,23 @@ def words(v, least, most, what):
     return v.strip()
 
 
+KNOWN = {"name", "question", "prediction", "prompts", "models", "times", "judge", "tools", "max_tokens", "seed", "kind", "parent", "items", "temperature"}
+
+
 def check(spec, site=False, home=False):
     """The test with everything filled in, or Bad. site: there, a tool may also be on a server. home: it stays on this computer, so it may be large."""
     MODELS, ANSWERS, ITEMS = (HOME[k] for k in ("models", "answers", "items")) if home else (globals()[k] for k in ("MODELS", "ANSWERS", "ITEMS"))
-    if not isinstance(spec, dict) or set(spec) - {"name", "question", "prediction", "prompts", "models", "times", "judge", "tools", "max_tokens", "seed", "kind", "parent", "items", "temperature"}:
-        raise Bad("The test has a part that is not known")
+    if not isinstance(spec, dict) or set(spec) - KNOWN:
+        raise Bad("The experiment has a part that is not known" + (": " + ", ".join(sorted(set(spec) - KNOWN))[:200] if isinstance(spec, dict) else ""))
     out = dict(question=words(spec.get("question"), 10, 300, "The question"), prediction=words(spec.get("prediction"), 20, 3000, "The prediction"))
     ps, ms, times = spec.get("prompts"), spec.get("models"), spec.get("times", 10)
     if not isinstance(ps, list) or not 1 <= len(ps) <= PROMPTS or not all(isinstance(p, dict) and not set(p) - {"name", "system", "text", "then"} for p in ps):
-        raise Bad(f"A test has 1 to {PROMPTS} prompts")
+        raise Bad(f"An experiment has 1 to {PROMPTS} prompts")
     out["prompts"] = [dict(name=words(p.get("name") or f"Prompt {i + 1}", 1, 60, "The name of a prompt"), system=words(p.get("system") or "", 0, TEXT, "The instructions"), text=words(p.get("text"), 1, TEXT, "A prompt"), **talk(p.get("then"))) for i, p in enumerate(ps)]
     if len({p["name"].lower() for p in out["prompts"]}) < len(ps) or len({(p["system"], p["text"], *p.get("then", ())) for p in out["prompts"]}) < len(ps):
         raise Bad("Two prompts are the same, or have the same name")
     if not isinstance(ms, list) or not 1 <= len(ms) <= MODELS or not all(map(callable_, ms)):
-        raise Bad(f"A test has 1 to {MODELS} models, each with its provider and its name")
+        raise Bad(f"An experiment has 1 to {MODELS} models, each with its provider and its name")
     out["models"] = [one_model(m) for m in ms]
     if len({json.dumps(m, sort_keys=True) for m in out["models"]}) < len(ms):
         raise Bad("Name each model once")
@@ -70,7 +73,7 @@ def check(spec, site=False, home=False):
         if not all(ITEM in "\n".join([p["system"], p["text"], *p.get("then", ())]) for p in out["prompts"]):
             raise Bad(f"Every prompt needs {ITEM} where the question goes")
     if type(times) is not int or not 1 <= times <= TIMES or rounds({**out, "times": times}) * len(ps) * len(ms) > ANSWERS:
-        raise Bad(f"Each prompt is asked 1 to {TIMES} times, and a test has up to {ANSWERS:,} answers in all")
+        raise Bad(f"Each prompt is asked 1 to {TIMES} times, and an experiment has up to {ANSWERS:,} answers in all")
     if spec.get("temperature") is not None:
         t = spec["temperature"]
         if type(t) not in (int, float) or not 0 <= t <= 2:
@@ -91,9 +94,9 @@ def check(spec, site=False, home=False):
         except ValueError as e:
             raise Bad(str(e)) from None
         if not site and any("server" in t for t in spec["tools"]):
-            raise Bad("A tool on a server can only be used in a test that runs on the site")
+            raise Bad("A tool on a server can only be used in an experiment that runs on the site")
         if any(t.get("ends") for t in spec["tools"]):
-            raise Bad("A test of models on their own has no rounds that a tool could end")
+            raise Bad("An experiment with models on their own has no rounds that a tool could end")
         assert len(have) == len(spec["tools"])
         out["tools"] = spec["tools"]
     for k in ("name", "seed", "parent"):
@@ -709,15 +712,15 @@ def at_home(spec, folder, at_once=2, log=print, begun=lambda d: None, first=None
         raise Bad("The name has small letters, digits and hyphens")
     if plan := any(m["provider"] == "claude-plan" for m in asked(spec)):
         if not importlib.util.find_spec("world.claude_plan"):
-            raise Bad("A test does not run on a Claude plan. Use an API key, or a model on this computer")
+            raise Bad("An experiment does not run on a Claude plan. Use an API key, or a model on this computer")
         if any(p.get("then") for p in spec["prompts"]) and any(m["provider"] == "claude-plan" for m in spec["models"]):
             raise Bad("On a Claude plan each answer is one question, so a prompt cannot have a second turn (then)")
         from .claude_plan import token
-        log("On your Claude plan. Claude Code adds " + ("" if token() else "your email address, ") + "the date and details of this computer to each prompt, and max_tokens is not applied." + ("" if token() else " What hints at you is held back when the test is sent. To keep the address out: claude setup-token, then python -m world plan --token"))
+        log("On your Claude plan. Claude Code adds " + ("" if token() else "your email address, ") + "the date and details of this computer to each prompt, and max_tokens is not applied." + ("" if token() else " What hints at you is held back when the experiment is sent. To keep the address out: claude setup-token, then python -m world plan --token"))
     f = pathlib.Path(folder) / spec["name"] / "test.db"; halt = f.with_name("end")
     if end_ is not None:
         if not f.exists():
-            raise Bad("This test has not begun on this computer")
+            raise Bad("This experiment has not begun on this computer")
         d = connect(f, readonly=True); had = spec_of(d)
         try:
             had.get("ended") or whole(d, had, end_)         # said before anything is stopped
@@ -725,7 +728,7 @@ def at_home(spec, folder, at_once=2, log=print, begun=lambda d: None, first=None
             d.close()
         halt.touch()
     try:
-        with sandbox.alone(f.with_name("lock"), "This test is running already, in another window or program. Wait for it, or stop it there first", 1800 if end_ is not None else 0):
+        with sandbox.alone(f.with_name("lock"), "This experiment is running already, in another window or program. Wait for it, or stop it there first", 1800 if end_ is not None else 0):
             return asked_here(spec, f, halt, folder, plan, at_once, log, begun, first, end_, usd)
     except sandbox.Busy as e:
         raise Bad(str(e)) from None
@@ -737,7 +740,7 @@ def at_home(spec, folder, at_once=2, log=print, begun=lambda d: None, first=None
 def asked_here(spec, f, halt, folder, plan, at_once, log, begun, first, end_, usd):
     d = create(f, spec); had = spec_of(d); same = lambda x: {k: v for k, v in x.items() if k not in ("seed", "ended")} | ({"times": x["ended"]["of"]} if x.get("ended") else {})
     if same(had) != same(spec):
-        raise Bad(f"There is another test with the name {spec['name']}. Give this one a new name")
+        raise Bad(f"There is another experiment with the name {spec['name']}. Give this one a new name")
     halt.unlink(missing_ok=True)
     if end_ is not None:
         had = end(d, end_)
@@ -749,10 +752,12 @@ def asked_here(spec, f, halt, folder, plan, at_once, log, begun, first, end_, us
             d.execute("INSERT OR IGNORE INTO meta VALUES ('address', '')")
         if says := claude_plan.test_ahead(d, [x for x in left(d, had) if not first or x[2] <= first], folder):
             log(says)
-    begun(d); have, most = {}, [0.0]
+    begun(d); have, most, one = {}, [0.0], threading.Lock()
     def call(m, system, prompt, before=()):
         if m["provider"] not in ("mock", "claude-plan"):      # as much as every call that is on its way could cost is still free
-            if (so_far := cost(d)) + at_once * most[0] >= usd:
+            with one:                                   # the threads share one connection, and two that ask the same at once can get nothing
+                so_far = cost(d)
+            if so_far + at_once * most[0] >= usd:
                 raise providers.Spent(f"it has cost ${so_far:.2f}, and more could go over its cap of ${usd:g}. A higher one: --usd {max(1, round(2 * usd))}")
             x = ask_model(m, system, prompt, before); most[0] = max(most[0], x.cost_usd or 0); return x
         return ask_model(m, system, prompt, before)
@@ -770,15 +775,19 @@ def asked_here(spec, f, halt, folder, plan, at_once, log, begun, first, end_, us
     return d
 
 
-def tried(d, seconds):
-    """After a first small part: a few of the answers as they came, picked by chance, and what the rest would take."""
-    spec, (done, of) = spec_of(d), progress(d, spec_of(d)); short = lambda s, n: " ".join(s.split())[:n]
-    out = ["", "A few answers, picked by chance. Read them before you run the rest:"]
+def some(d):
+    """A few of the answers as they came, picked by chance."""
+    spec = spec_of(d); short = lambda s, n: " ".join(s.split())[:n]; out = ["", "A few answers, picked by chance:"]
     for r in d.execute("SELECT * FROM answers ORDER BY RANDOM() LIMIT 5"):
         q = item(spec, r["n"]) or {}
         out.append(f"\n  {spec['models'][r['model']]['model']}, {spec['prompts'][r['prompt']]['name']}" + (f", asked: {short(q['text'], 150)}" if q else "") + f"\n    {short(r['text'], 300) or '(' + r['status'] + ')'}" + ("\n    the judge could not tell, or did not reply" if r["showed"] is None and r["status"] == "ok" and judge_of(spec) else "" if r["showed"] is None else f"\n    the judge said {'yes' if r['showed'] else 'no'}" if judge_of(spec) else f"\n    counted as {r['showed']:g}" + (f", right would be {short(q['answer'], 60)}" if q.get("answer") else "")))
-    much = cost(d) / max(done, 1) * (of - done); s = seconds / max(done, 1) * (of - done)
-    return "\n".join([*out, "", f"{of - done:,} answers are left: about " + (f"{s / 3600:.1f} hours" if s > 5400 else f"{s / 60:.0f} minutes" if s > 90 else f"{s:.0f} seconds") + (f" and ${much:,.2f}" if much else "") + ". The same command without --try goes on from here."])
+    return "\n".join(out)
+
+
+def tried(d, seconds):
+    """After a first small part: a few answers to read before the rest is run, and what that would take."""
+    done, of = progress(d, spec_of(d)); much = cost(d) / max(done, 1) * (of - done); s = seconds / max(done, 1) * (of - done)
+    return "\n".join([some(d), "", f"{of - done:,} answers are left: about " + (f"{s / 3600:.1f} hours" if s > 5400 else f"{s / 60:.0f} minutes" if s > 90 else f"{s:.0f} seconds") + (f" and ${much:,.2f}" if much else "") + ". The same command without --try goes on from here."])
 
 
 def fisher(k, n, j, m):
