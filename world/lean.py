@@ -3,7 +3,7 @@ usual axioms. Nobody's word counts for that, and no AI judges it.
 
 A proof is a program too: while Lean reads it, it can run anything and print anything. So it is read in a container without a network, and what
 comes out is believed only after a second container, in which no text of anybody's runs, has replayed it through the kernel (sandbox/lean.py)."""
-import functools, json, os, re, subprocess, threading, uuid
+import functools, json, os, re, subprocess, threading, time, uuid
 
 from . import sandbox
 
@@ -23,12 +23,18 @@ def build():
     return r.stdout.strip()
 
 
-@functools.cache
+known = [0, False]                                      # until when the answer below holds, and the answer
+
+
 def there():
-    """Whether this computer has the image. Asked once."""
-    if os.environ.get("AGENT_TOWN_DOCK"):
-        return sandbox.ask("image", lean=True) is True
-    return sandbox.docker("image", "inspect", IMAGE, "--format", "{{.Id}}").returncode == 0
+    """Whether this computer has the image, which it has not where Docker does not answer. Asked once a minute at most."""
+    if time.monotonic() > known[0]:
+        try:
+            known[1] = sandbox.ask("image", lean=True) is True if os.environ.get("AGENT_TOWN_DOCK") else sandbox.docker("image", "inspect", IMAGE, "--format", "{{.Id}}").returncode == 0
+        except sandbox.SandboxUnavailable:
+            known[1] = False
+        known[0] = time.monotonic() + 60
+    return known[1]
 
 
 def ready():

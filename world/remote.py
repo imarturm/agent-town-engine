@@ -124,11 +124,15 @@ class KeyedAPI(Provider):
             raise fail(Down, f"{self.label}: unreadable answer", risk)
         if stop in ("failed", "cancelled", "network_error", "insufficient_system_resource", "aborted"):
             raise fail(Down, f"{self.label}: the answer ended with {stop}", cost)
-        if plain(said) != model and plain(said) in models.CATALOG[self.id]["models"]:
+        if self.other(said, model):
             raise fail(LimitReached, f"{self.label} answered with {plain(said)} instead of {model}", cost)
         self.check(reply, cost)
         usage = {**usage, "stop_reason": stop, "effort": effort}
         return Response(text, think, self.kind(model, reply) if think else "none", said, usage, cost, json.dumps(reply))
+
+    def other(self, said, model):
+        """Did another model of this company answer?"""
+        return plain(said) != model and plain(said) in models.CATALOG[self.id]["models"]
 
     def where(self, model):
         return self.path
@@ -494,15 +498,28 @@ class ZaiAPI(ChatAPI):
         return set(models.CATALOG[self.id]["models"])
 
 
-# The maker's name at OpenRouter, and its own servers there. Models that the maker does not serve there itself are left out.
-OPENROUTER = {"openai": ("openai", "openai"), "gemini": ("google", "google-ai-studio"), "deepseek": ("deepseek", "deepseek"), "moonshot": ("moonshotai", "moonshotai"), "zai": ("z-ai", "z-ai")}
+# The maker's name at OpenRouter, and its own servers there. ELSEWHERE: models that the maker does not serve there itself, so others do, at the maker's price at most.
+OPENROUTER = {"anthropic": ("anthropic", "anthropic"), "openai": ("openai", "openai"), "gemini": ("google", "google-ai-studio"), "deepseek": ("deepseek", "deepseek"), "moonshot": ("moonshotai", "moonshotai"), "zai": ("z-ai", "z-ai")}
 ELSEWHERE = {"deepseek-v4-pro", "glm-5.1", "glm-5", "glm-4.7", "glm-4.6"}        # 24 Dec 2026
 SLUGS = {"deepseek-flash": "deepseek-v4.1-flash-1214"}
 
 
+def there(company, model):
+    """What a model is called at OpenRouter."""
+    m = models.CATALOG[company]["models"].get(model) or {}
+    if m.get("slug") or company not in OPENROUTER:
+        return m.get("slug") or OpenRouterFree.AT[model][0]
+    return f"{OPENROUTER[company][0]}/" + (re.sub(r"-(\d+)-(\d+)$", r"-\1.\2", model) if company == "anthropic" else SLUGS.get(model, model))
+
+
+def through(listed):
+    """Every model here that an OpenRouter account can use, by the names on its list."""
+    return [k for c in (*OPENROUTER, "openrouter-free", "openrouter") for k, m in models.CATALOG[c]["models"].items() if not m.get("also") and there(c, k) in listed]
+
+
 class OpenRouterAPI(ChatAPI):
-    """Another company's models through OpenRouter, for people who linked their account there. Always the maker's own servers, at most the
-    maker's own price, and never another model instead."""
+    """Models through OpenRouter, for people who linked their account there. Those of the companies in OPENROUTER come from the maker's own servers at
+    the maker's own price at most. "openrouter" is every other model: whoever serves it there answers, for little more than its listed price at most. Never another model instead."""
     base, REASONED = "https://openrouter.ai/api/v1", ("reasoning_details",)
 
     def keeps(self, model):
@@ -511,7 +528,6 @@ class OpenRouterAPI(ChatAPI):
 
     def __init__(self, company, cfg, key, _base=None):
         self.id, self.env = company, "no OpenRouter key"
-        self.maker, self.server = OPENROUTER[company]
         super().__init__(cfg, key=key, _base=_base)
         self.label = "OpenRouter"
 
@@ -528,26 +544,37 @@ class OpenRouterAPI(ChatAPI):
         if why:
             raise fail(LimitReached, why, cost)
 
-    def slug(self, model):
-        return f"{self.maker}/{SLUGS.get(model, model)}"
-
     def verify(self, key=None):
-        listed = {m.get("id") for m in self._send("GET", self.listing, None, 0, self._key).get("data") or []}
-        return {m for m in models.CATALOG[self.id]["models"] if m not in ELSEWHERE and self.slug(m) in listed}
+        """All that this account can use, whatever the company."""
+        return set(through({m.get("id") for m in self._send("GET", self.listing, None, 0, self._key).get("data") or []}))
+
+    def servers(self, model):
+        return {"only": [OPENROUTER[self.id][1]], "allow_fallbacks": False} if self.id in OPENROUTER and model not in ELSEWHERE else {"allow_fallbacks": True}
+
+    def other(self, said, model):
+        tail = lambda m: there(self.id, m).split("/")[-1]
+        return said != tail(model) and plain(said) not in (model, tail(model)) and plain(said) in {tail(m) for m in models.CATALOG[self.id]["models"]}
 
     def body(self, model, effort, most, system, prompt):
-        m = models.find(self.id, model)
-        return {"model": self.slug(model), "max_tokens": most, "service_tier": "default", **({"reasoning": {"effort": effort}} if effort else {"reasoning": {"enabled": True}} if m["reasoning"] != "none" else {}),
-                "provider": {"only": [self.server], "allow_fallbacks": False, "max_price": {"prompt": m["in"], "completion": m["out"]}},
+        m, room = models.find(self.id, model), models.ROOM.get(self.id, 1)
+        first = [{"type": "text", "text": system, "cache_control": {"type": "ephemeral"}}] if self.id == "anthropic" and system else system
+        return {"model": there(self.id, model), "max_tokens": most, "service_tier": "default", **({"reasoning": {"effort": effort}} if effort else {"reasoning": {"enabled": True}} if m["reasoning"] != "none" else {}),
+                "provider": {**self.servers(model), "max_price": {"prompt": m["in"] * room, "completion": m["out"] * room}},
                 "plugins": [{"id": x, "enabled": False} for x in ("web", "response-healing", "context-compression")],       # an account can turn them on for every call
-                "messages": [{"role": "system", "content": system}, {"role": "user", "content": prompt}]}
+                "messages": [*([{"role": "system", "content": first}] if system or self.id != "openrouter" else []), {"role": "user", "content": prompt}]}
+
+    def keep(self, body, prompt, model):
+        """The others do it unasked."""
+        m = body["messages"][-1]
+        if self.id == "anthropic" and (parts := m["content"] if isinstance(m["content"], list) else blocks(prompt)):
+            m["content"] = [*parts[:-1], {**parts[-1], "cache_control": {"type": "ephemeral"}}]
 
     def read(self, r):
         text, _, usage, stop = super().read(r)
         return text, r["choices"][0]["message"].get("reasoning") or "", usage, stop
 
     def sees(self, model):
-        return self.id == "gemini" or self.id == "openai" and "oss" not in model
+        return self.id in ("anthropic", "gemini") or self.id == "openai" and "oss" not in model or bool(models.find(self.id, model).get("sees"))
 
     @staticmethod
     def seen(parts):
@@ -558,7 +585,7 @@ class OpenRouterAPI(ChatAPI):
 
     def price(self, model, usage, reply):
         paid = reply["usage"].get("cost")
-        return float(paid) if type(paid) in (int, float) and paid >= 0 else super().price(model, usage, reply)
+        return float(paid) if type(paid) in (int, float) and paid >= 0 else super().price(model, usage, reply) * models.ROOM.get(self.id, 1)
 
     def kind(self, model, reply):
         """Raw only if the maker says that it gives raw reasoning and OpenRouter does not call it a summary."""
@@ -568,6 +595,8 @@ class OpenRouterAPI(ChatAPI):
     def judge(self, status, err, reply=None):
         if status == 402 or status == 403 and "limit" in str(err.get("message", "")).lower():
             return LimitReached, "The linked OpenRouter account has no credit left, or its limit for this site is reached"
+        if status == 404 and "endpoint" in str(err.get("message", "")).lower():
+            return LimitReached, "OpenRouter has no server for this model now that fits its listed price and the privacy settings of the linked account"
         if status == 403 and ((reply or {}).get("openrouter_metadata") or {}).get("pipeline"):       # their filter, not the model's refusal
             return LimitReached, "A filter in the linked OpenRouter account blocked the call. Turn it off there for this site's key"
         if status == 403:
@@ -575,22 +604,17 @@ class OpenRouterAPI(ChatAPI):
 
 
 class OpenRouterFree(OpenRouterAPI):
-    """Models that cost nothing there, each at one server that stores nothing. OpenRouter allows 50 such calls a day, or 1,000 after a payment."""
+    """Models that cost nothing there. Those in AT are asked at one server that stores nothing; the others are served by whoever offers them, who may keep what is
+    sent. OpenRouter allows 50 such calls a day, or 1,000 after a payment."""
     AT = {"glm-5.3-free": ("z-ai/glm-5.3:free", "decart")}
 
     def __init__(self, cfg, key, _base=None):
-        self.id, self.env, self.maker, self.server = "openrouter-free", "no OpenRouter key", None, None
+        self.id, self.env = "openrouter-free", "no OpenRouter key"
         ChatAPI.__init__(self, cfg, key=key, _base=_base)
         self.label = "OpenRouter"
 
-    def slug(self, model):
-        return self.AT[model][0]
-
-    def body(self, model, effort, most, system, prompt):
-        self.server = self.AT[model][1]
-        b = super().body(model, effort, most, system, prompt)
-        b["provider"].update(only=[self.AT[model][1]], zdr=True, data_collection="deny")
-        return b
+    def servers(self, model):
+        return {"only": [self.AT[model][1]], "allow_fallbacks": False, "zdr": True, "data_collection": "deny"} if model in self.AT else super().servers(model)
 
 
 def back(b, *path):

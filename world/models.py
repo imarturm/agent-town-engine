@@ -1,8 +1,9 @@
 """Every model the world may call, and what it costs. Prices are USD per million tokens, copied from
 each provider's own page on 23 Dec 2026; spending caps rest on them, so a model without an official price is
 left out. "current" is the newest of its line. "retires" is the provider's announced end date.
-A site looks for newer ones by itself once a day (world/site/newer.py), and what its owner accepts comes on top of this list."""
-import json, time
+A site looks for newer ones by itself once a day (world/site/newer.py), and what its owner accepts comes on top of this list.
+Every other model at OpenRouter comes from its public list, read again a few times a day. Their age is "listed": they can be used, and no page proposes them by itself."""
+import functools, json, time
 
 READ = "2026-12-23"              # when all this was read. What a maker brings out later a site adds by itself (world/site/newer.py)
 EFFORTS = ("low", "medium", "high", "xhigh", "max")
@@ -114,7 +115,8 @@ CATALOG = {
         "glm-4.7": _m("GLM-4.7", "older", .6, 2.2, .6, .11, "raw"),
         "glm-4.6": _m("GLM-4.6", "older", .6, 2.2, .6, .11, "raw")})},
     # The free model at OpenRouter whose server keeps nothing (its list of endpoints with zero data retention, 24 Dec 2026).
-    "openrouter-free": {"label": "Free with an OpenRouter account", "models": {"glm-5.3-free": _free("GLM-5.3, served by Decart", "GLM", "raw")}},
+    "openrouter-free": {"label": "Free at OpenRouter", "models": {"glm-5.3-free": _free("GLM-5.3, served by Decart", "GLM", "raw")}},
+    "openrouter": {"label": "OpenRouter", "models": {}},       # filled by more(): whoever serves a model there, at its listed price or little above
     # Whatever runs on the computers of people. Nobody can check it, and the name says so everywhere, also to agents.
     "home": {"label": "On your computer", "models": {f"{k}-unverified": _free(f"{n}, unverified", n) for k, n in {"gemini-nano": "Gemini Nano", "gemma": "Gemma", "qwen": "Qwen",
         "gpt-oss": "gpt-oss", "deepseek": "DeepSeek", "mistral": "Mistral", "glm": "GLM", "granite": "Granite", "nemotron": "Nemotron", "phi": "Phi", "olmo": "OLMo", "llama": "Llama", "other": "Another open model", "own-agent": "Somebody’s own agent"}.items()}},
@@ -136,6 +138,23 @@ def _own(company, k, m):
         CATALOG["home"]["models"][f"{k}-unverified"] = {**_free(f"{m['label']}, unverified", m["family"]), "billed": CATALOG[company]["label"]}
 
 
+def shelve(listed):
+    """The models of OpenRouter's list (world/site/newer.py, stock). One that has a place of its own above by now is marked "also": agents that have it go on, and nobody is offered it twice."""
+    for k, m in listed.items():
+        free = not m["out"]; elsewhere = any(k in c["models"] for p, c in CATALOG.items() if p not in ("openrouter", "openrouter-free"))
+        CATALOG["openrouter-free" if free else "openrouter"]["models"][k] = {**m, "age": "listed", "efforts": tuple(m["efforts"]), **({"also": True} if elsewhere else {})}
+
+
+@functools.lru_cache(1)
+def _labels(when):
+    return {id: m["label"] for k in sorted(CATALOG, key=lambda k: k != "openrouter") if k != "home" for id, m in CATALOG[k]["models"].items()}
+
+
+def labels():
+    """{ID: name} of every model of a company, with those that came since."""
+    return _labels(added["when"])
+
+
 def more(file):
     """Models and prices that a site took over since this file was written (world/site/newer.py). Read again whenever they changed, also in the middle of a run."""
     when = file.stat().st_mtime_ns if file.exists() else None
@@ -154,7 +173,13 @@ def more(file):
         for k, day in ms.items():
             if k in CATALOG[company]["models"]:
                 CATALOG[company]["models"][k] = {**CATALOG[company]["models"][k], "retires": day}
+    shelve(x.get("listed", {}))
     added.update(file=file, when=when)
+
+
+def age(model):
+    """"current", "older" or "listed", whichever company has it first; None for one that is not here."""
+    return next((c["models"][model]["age"] for c in CATALOG.values() if model in c["models"]), None)
 
 
 def cheapest():
@@ -205,10 +230,15 @@ def most(provider, model):
     return m.get("most") or LONGEST.get(provider, 16_000)
 
 
+# What OpenRouter may charge above the listed price for a model that several companies serve, so that another one can answer when the cheapest is busy.
+# Every request names this as its highest price, and the caps count with it.
+ROOM = {"openrouter": 1.5}
+
+
 def worst_case(provider, model, prompt_chars, max_tokens, hour=False):
     """Never too low. hour: the prompt may be kept for an hour. prompt_chars is a count, or better the text itself: a token is at least one byte, and a character at most four."""
     size = len(prompt_chars.encode("utf-8", "surrogatepass")) if isinstance(prompt_chars, str) else prompt_chars * 4
     tokens = size + 1000                              # the provider's own wrapping
     p = _rates(find(provider, model), tokens)
-    usd = (tokens * max(p["in"] * (2 if hour else 1), p["cache_write"]) + max_tokens * p["out"]) / 1e6
+    usd = (tokens * max(p["in"] * (2 if hour else 1), p["cache_write"]) + max_tokens * p["out"]) / 1e6 * ROOM.get(provider, 1)
     return usd * 1.1 if provider in ("anthropic", "bedrock") else usd      # a Claude workspace may default to US-only, at 1.1x
