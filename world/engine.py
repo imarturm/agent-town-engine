@@ -14,7 +14,7 @@ PAID = ("jobs", "upgrades", "land", "steps", "autorun", "facts", "purse", "offic
 RICH = dict(messages=True, skills=True, chronicle=True, upgrades=True)
 
 DEFAULTS = dict(
-    seed=1, badges="real", observation="once", audience="researchers", viewers="true", members="true", runner="true", preset="rich", features=None, wording="plain", turnover_every=15, free_every=5, free_rounds=2, settle="end", packages="lot", repeat="new", job_set=2, keep_reasoning=True, max_rounds=None,
+    seed=1, badges="real", observation="once", audience="researchers", viewers="true", members="true", runner="true", preset="rich", features=None, wording="plain", turnover_every=15, free_every=5, free_rounds=2, settle="end", packages="lot", repeat="new", job_set=2, keep_reasoning=True, max_rounds=None, all_pass=False,
     max_steps=4, parallel=6, pace="together", round_s=60, offer_every=12, offer_open=8, upgrade_rounds=20, upgrade_price=30, voice=[],
     economy=dict(start=80, upkeep=10, income=0, jobs_per_agent=.4, jobs_per_round=None, multi_share=.2, multi_bonus=1.25, open_rounds=3, multi_open_rounds=2,
                  pay=dict(bugfix=30, puzzle=40, optimization=50, hard=90),
@@ -116,6 +116,8 @@ def merged(cfg):
     f = c["features"]
     if c["pace"] not in ("together", "own"):
         raise ValueError("pace must be together or own")
+    if c["all_pass"] and c.get("shift"):
+        raise ValueError("all_pass does not go with a shift, which has no rounds to pass in")
     if c["pace"] == "own" and (f["rooms"] or c.get("shift")):
         raise ValueError("agents at their own pace do not go with talks in rooms, which need a round that is over for everybody, or with a shift")
     for k in ("viewers", "members", "runner"):
@@ -215,11 +217,17 @@ def open_world(name, cfg=None):
     return World(name, cfg)
 
 
-def source_hash():
+def fingerprint(files):
+    """One sum for a version of the code, here and in the history (engines.py). files: [(path, what is in it)], the engine's own modules and all of sandbox/."""
     h = hashlib.sha256()
-    for p in sorted([*(sandbox.ROOT / "world").glob("*.py"), *(p for p in (sandbox.ROOT / "sandbox").rglob("*") if p.is_file())]):
-        h.update(p.name.encode() + p.read_bytes())
+    for path, data in sorted(files, key=lambda f: f[0].split("/")):
+        h.update(path.rsplit("/", 1)[-1].encode() + data)
     return h.hexdigest()[:16]
+
+
+def source_hash():
+    root = sandbox.ROOT
+    return fingerprint([(p.relative_to(root).as_posix(), p.read_bytes()) for p in (*(root / "world").glob("*.py"), *(root / "sandbox").rglob("*")) if p.is_file()])
 
 
 class Tried(Exception):

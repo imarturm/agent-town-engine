@@ -2,7 +2,7 @@
 import base64, io, json, os, pathlib, tempfile, time, unittest, wave
 from concurrent.futures import ThreadPoolExecutor
 from unittest import mock
-from world import engine, pages, sandbox, view, work
+from world import engine, pages, sandbox
 from world.mock import MockExecutor
 
 GAME = """<!doctype html><html><head><title>Box</title><style>body{margin:0;overflow:hidden}</style></head><body><script type="module">

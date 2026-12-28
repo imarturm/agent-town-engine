@@ -149,10 +149,12 @@ fits = {}                                               # tables of a log, as it
 
 
 def config_of(x):
-    """The settings of a run, as text or as they are. Those from before 27 December 2026 call the preset "town"."""
+    """The settings of a run, as text or as they are. Those from before 27 December 2026 call the preset "town", and the wording from before the plain one too."""
     c = json.loads(x or "{}") if x is None or isinstance(x, str) else x
     if isinstance(c, dict) and "town" in c:
         c = {"preset" if k == "town" else k: v for k, v in c.items()}
+    if isinstance(c, dict) and c.get("wording") == "town":
+        c = {**c, "wording": "old"}
     return c
 
 

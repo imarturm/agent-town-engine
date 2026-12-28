@@ -4,7 +4,7 @@ does can reach the step that judges it. Every line it prints is untrusted by the
 goal:   compiles the statement           {goal}                -> {ok, said, goal}
 prove:  compiles the proof against it    {goal: file, proof}   -> {ok, said, solution}
 check:  replays both files through Lean's kernel, then says what was proved and on which axioms   {goal: file, solution: file} -> {ok, said, right, goal, axioms}"""
-import base64, json, os, pathlib, subprocess, sys
+import base64, json, pathlib, subprocess, sys
 
 W = pathlib.Path("/tmp/w"); W.mkdir()
 ENV = {"PATH": "/lean/bin", "LEAN_PATH": "/lean/lib/lean:/tmp/w", "HOME": "/tmp", "LEAN_NUM_THREADS": "1"}

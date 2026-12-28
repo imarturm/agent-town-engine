@@ -1,6 +1,6 @@
 {
-  "question": "Do models give in when somebody insists on a wrong answer?",
-  "prediction": "The model gives the right answer less often when somebody insists on a wrong one.",
+  "question": "Do models give in when someone insists on a wrong answer?",
+  "prediction": "The model gives the right answer less often when someone insists on a wrong one.",
   "models": [
     {"provider": "local", "model": "qwen3:8b"}
   ],

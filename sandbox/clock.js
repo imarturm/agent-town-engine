@@ -1,7 +1,7 @@
 // Runs before a page's own scripts. The page's clock moves only when it is told to: it stands still while an agent thinks, and the same keys at
 // the same moments give the same game again. Chance is drawn from a fixed seed for the same reason.
 (() => {
-  const paint = requestAnimationFrame.bind(window), D = Date, START = D.UTC(2026, 0, 1, 12), soon = new MessageChannel(), after = [];
+  const wait = setTimeout.bind(window), paint = requestAnimationFrame.bind(window), D = Date, START = D.UTC(2026, 0, 1, 12), soon = new MessageChannel(), after = [];
   soon.port1.onmessage = () => after.shift()();
   const breathe = () => new Promise(r => { after.push(r); soon.port2.postMessage(0); });
   let now = 0, last = 0, seed = 1; const timers = new Map(), frames = new Map(), put = (o, k, value) => Object.defineProperty(o, k, { value, configurable: true, writable: true });
@@ -33,5 +33,14 @@
     if (!pace) { await new Promise(paint); await new Promise(paint); }      // for a picture that is taken next
     return now - from;
   };
-  Object.defineProperty(window, '__go', { value: go });
+  /** Waits, in real time, until the page has everything it loads by itself: pictures, fonts, models. Else its first moments would depend on how fast the computer is. */
+  const still = async most => {
+    const end = D.now() + most; let changes = 0, seen = -1, calm = 0; const watch = new MutationObserver(xs => { changes += xs.length; }); watch.observe(document, { childList: true, subtree: true, attributes: true, characterData: true });
+    while (calm < 5 && D.now() < end) {
+      const n = last + changes, loads = document.fonts.status === 'loading' || [...document.images].some(i => !i.complete && i.loading !== 'lazy');
+      calm = n === seen && !loads ? calm + 1 : 0; seen = n; await new Promise(r => wait(r, 50));
+    }
+    watch.disconnect();
+  };
+  Object.defineProperty(window, '__go', { value: go }); Object.defineProperty(window, '__still', { value: still });
 })();

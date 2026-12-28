@@ -90,14 +90,14 @@ LONGEST_WAIT = 600
 
 
 @contextlib.contextmanager
-def place():
-    """One of the places for sandboxes that all worlds on this machine share. A lock on a file, so a worker that dies gives its place back."""
-    folder = pathlib.Path(os.environ.get("AGENT_TOWN_DATA") or tempfile.gettempdir()) / f".sandboxes-{os.getuid()}"
+def place(kind="sandboxes", most=None, wait=LONGEST_WAIT):
+    """One of the places for sandboxes that all worlds on this machine share, or for another kind of program that weighs on it. A lock on a file, so a worker that dies gives its place back."""
+    folder, most = pathlib.Path(os.environ.get("AGENT_TOWN_DATA") or tempfile.gettempdir()) / f".{kind}-{os.getuid()}", most or AT_ONCE
     folder.mkdir(mode=0o700, parents=True, exist_ok=True)
-    end, first = time.monotonic() + LONGEST_WAIT, uuid.uuid4().int
+    end, first = time.monotonic() + wait, uuid.uuid4().int
     while True:
-        for i in range(AT_ONCE):
-            f = open(folder / str((first + i) % AT_ONCE), "w")
+        for i in range(most):
+            f = open(folder / str((first + i) % most), "w")
             try:
                 fcntl.flock(f, fcntl.LOCK_EX | fcntl.LOCK_NB)
             except OSError:
@@ -110,6 +110,25 @@ def place():
         if time.monotonic() > end:
             raise SandboxUnavailable("every place for a sandbox on this machine is taken")
         time.sleep(.05)
+
+
+class Busy(ValueError):
+    """Another process is at it."""
+
+
+@contextlib.contextmanager
+def alone(file, why, wait=0):
+    """One process at a time. A lock on a file: it goes with the process that has it, however that ends."""
+    pathlib.Path(file).parent.mkdir(parents=True, exist_ok=True); end = time.monotonic() + wait
+    with open(file, "w") as f:
+        while True:
+            try:
+                fcntl.flock(f, fcntl.LOCK_EX | fcntl.LOCK_NB); break
+            except OSError:
+                if time.monotonic() >= end:
+                    raise Busy(why) from None
+                time.sleep(.2)
+        yield
 
 
 FLAGS = [

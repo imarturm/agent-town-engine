@@ -12,9 +12,12 @@ makes an arm of every combination, and "minutes" ends a run that takes longer. -
 
 From Python, without any file:   compare(train, {"small": {"width": 64}, "large": {"width": 256}}, seeds=6)
 This file needs nothing but Python, so it also works alone: python3 program.py FILE."""
-import argparse, bisect, concurrent.futures, functools, functools, hashlib, inspect, itertools, json, math, os, pathlib, queue, re, shlex, signal, statistics, subprocess, sys, threading, time, traceback
+import argparse, bisect, concurrent.futures, functools, hashlib, inspect, itertools, json, math, os, pathlib, queue, re, shlex, signal, statistics, subprocess, sys, threading, time, traceback
 
 ARMS, SEEDS, RUNS, NUMBERS, CURVES, POINTS = 60, 200, 2000, 40, 12, 200      # at most
+# Where a run goes: these three words are everywhere, as options, as the setting, in the question and on the pages of the site (world/web/forms.js).
+SHARE = {"public": "On Agent Town. Everyone can see it.", "private": "On Agent Town. Only you, until you publish it.", "local": "Stays on this computer. Best for confidential work."}
+UNTIL = "Only you can see it, until you publish it on its page there."
 ROWS = 60                                                # variants, where the numbers are only brought: a benchmark has many models
 SPEC = {"name", "question", "prediction", "command", "arms", "sweep", "minutes", "seeds", "against", "main", "planned", "code", "models", "uses", "idea", "access", "note", "source"}
 FILL = re.compile(r"\{([\w .-]{1,60})\}")
@@ -392,7 +395,8 @@ def chance(a, b):
 
 def effect(a, b):
     """(usual difference, low, high) of the pairs: the middle of the averages of every two differences (Hodges and Lehmann), and all that chance does not rule out
-    at p .05, so the range and p never disagree. It holds the true one in about 95 of 100 such experiments. Below 6 pairs there is no such range."""
+    at p .05, so the range and p agree, unless some pairs do not differ: those say nothing about
+    whether there is an effect (p leaves them out), but they do say that it is small (the range counts them), so it can then reach zero although p is low. It holds the true one in about 95 of 100 such experiments. Below 6 pairs there is no such range."""
     d = [b[s] - a[s] for s in a if a[s] is not None and b.get(s) is not None]
     if not d:
         return None, None, None
@@ -484,7 +488,7 @@ class Sender:
     def begin(self):
         """Before the first run ends, so that the site has the prediction before any result."""
         if "name" not in self.at:
-            self.keep(dict(site=self.site, name=self.post("programs", program=self.spec, **self.more)["name"], sent={}))
+            self.keep(dict(site=self.site, name=self.post("programs", program=self.spec, **self.more)["name"], access=self.more["access"], sent={}))
 
     def keep(self, at):
         self.at = at; new = self.file.with_suffix(".new"); new.write_text(json.dumps(at)); new.replace(self.file)
@@ -525,7 +529,7 @@ class Sender:
         try:
             first = "name" not in self.at; self.send(over)
             if first or over:
-                log(f"To see at {self.link}", flush=True)
+                log(f"To see at {self.link}" + ("\n" + UNTIL if self.at.get("access") == "private" else ""), flush=True)
         except Exception as e:
             if not self.told or over:
                 self.told = True; log(f"Not shown at Agent Town: {e}. The runs go on, and the same command sends them later.", flush=True)
@@ -553,13 +557,20 @@ def poster(site, key):
     return post
 
 
+def choice(p, words=tuple(SHARE)):
+    """The options that say where it goes, the same for every command. Without one it goes where the person chose once."""
+    g = p.add_mutually_exclusive_group()
+    for w in words:
+        g.add_argument("--" + w, dest="share", action="store_const", const=w, help=SHARE[w])
+
+
 def options(p):
     p.add_argument("file"); p.add_argument("--at-once", type=int, help="how many runs side by side: 1, or as many as there are places on the GPUs")
     p.add_argument("--gpus", help="the GPUs to use, such as 0,1,2,3, or all: each run gets its own"); p.add_argument("--gpus-each", type=int, default=1, help="how many of them each run needs")
     p.add_argument("--slurm", nargs="?", const="", metavar="OPTIONS", help='print a job for a cluster with everything that is still missing, such as --slurm="--gpus=1 --time=2:00:00" > job.sh')
-    p.add_argument("--job", type=int, help="run only the run of this number, counted from 0 (what the job for a cluster does)"); p.add_argument("--send", action="store_true", help="run nothing, only show at Agent Town what is there")
+    p.add_argument("--job", type=int, help="run only the run of this number, counted from 0 (what the job for a cluster does)"); p.add_argument("--publish", action="store_true", help="run nothing, only show at Agent Town what is there")
     p.add_argument("--only-arm", help="run this variant alone, for a job on a cluster"); p.add_argument("--only-seed", type=int, help="run this seed alone")
-    g = p.add_mutually_exclusive_group(); g.add_argument("--stream", action="store_true", help="show it at Agent Town while it runs"); g.add_argument("--local", "--no-stream", dest="no_stream", action="store_true", help="keep it on this computer and send nothing"); p.add_argument("--private", action="store_true", help="with streaming: only you can open it there")
+    choice(p)
     p.add_argument("--try", dest="try_", action="store_true", help="first only one seed, and say how long the rest would take")
     p.add_argument("--table", action="store_true", help="run nothing, only print what is there")
 
@@ -602,7 +613,7 @@ def cluster(spec, folder, a, file):
         near[-1:] = [(near[-1][0], i)] if near and near[-1][1] == i - 1 else [*near[-1:], (i, i)]
     return "\n".join(["#!/bin/bash", f"#SBATCH --job-name={spec['name']}", "#SBATCH --array=" + ",".join(f"{x}-{y}" if y > x else str(x) for x, y in near), f"#SBATCH --output={folder}/slurm-%a.txt",
                       *(f"#SBATCH {x}" for x in shlex.split(a.slurm or "")), f"cd {shlex.quote(os.getcwd())}", shlex.join(me) + ' --job "$SLURM_ARRAY_TASK_ID"',
-                      "", f"# Hand it in with sbatch. Then: {shlex.join(me)} --table, or --send to show it at Agent Town."])
+                      "", f"# Hand it in with sbatch. Then: {shlex.join(me)} --table, or --publish to show it at Agent Town."])
 
 
 # ---------- from Python ----------
@@ -621,11 +632,13 @@ class Compared:
     __repr__ = __str__
 
 
-def compare(f, arms=None, seeds=6, *, sweep=None, question=None, prediction=None, main=None, planned=None, against=None, name=None, at_once=1, data="data", log=print, show=False, **more):
+def compare(f, arms=None, seeds=6, *, sweep=None, question=None, prediction=None, main=None, planned=None, against=None, name=None, at_once=1, data="data", log=print, share="local", **more):
     """Call f(seed=..., **settings) for every arm and seed, and compare what it returns: a number, or a dict of numbers. If f yields dicts such as
     {"step": 10, "loss": 0.4}, they become curves, and the last value of each counts. Finished calls are kept on disk, so calling this again only does
     what is missing. at_once runs calls in threads, which helps where the work is done outside Python, as in NumPy or PyTorch.
-    show: at Agent Town too, with AGENT_TOWN_SITE and AGENT_TOWN_KEY set."""
+    share: "public" or "private" shows it at Agent Town too, with AGENT_TOWN_SITE and AGENT_TOWN_KEY set."""
+    if share not in SHARE:
+        raise Bad("share is public, private or local")
     called = getattr(f, "__name__", "f"); spec = {k: v for k, v in dict(question=question or f"What changes the result of {called}?", prediction=prediction, arms=arms, sweep=sweep, seeds=seeds, main=main, planned=planned, against=against, **more).items() if v is not None}
     spec = check(spec); spec["name"] = name or re.sub(r"[^a-z0-9]+", "-", (question or called).lower()).strip("-")[:50] or "function"; spec = check(spec)
     folder = pathlib.Path(data) / "programs" / spec["name"]; spec = settle(folder, spec, spec["name"])
@@ -651,11 +664,11 @@ def compare(f, arms=None, seeds=6, *, sweep=None, question=None, prediction=None
         r = result(dict(arm=arm, seed=seed, state="failed" if why or not (ns or broken) else "ok", numbers=ns, curves=cs, broken=broken, seconds=time.monotonic() - began, why=why or "returned no numbers"), spec); keep(d, r)
         return r
     live = None
-    if show:
+    if share != "local":
         site, key = os.environ.get("AGENT_TOWN_SITE", "").rstrip("/"), os.environ.get("AGENT_TOWN_KEY")
         if not site or not key:
             raise Bad("To show it, set AGENT_TOWN_SITE, the address of the site, and AGENT_TOWN_KEY, a key from your account there")
-        live = Sender(folder, spec, poster(site, key), site); live.start(log or (lambda *a, **k: None))
+        live = Sender(folder, spec, poster(site, key), site, access=share); live.start(log or (lambda *a, **k: None))
     try:
         rs = run(spec, folder, None, at_once, log=log or (lambda *a, **k: None), done=live.done if live else lambda r: None, one=one)
     finally:
@@ -689,8 +702,10 @@ def main(a, data=None, site=None, key=None):
         only = (None, spec["seeds"][0]) if a.try_ else (a.only_arm, a.only_seed) if a.only_arm is not None or a.only_seed is not None else None
         if only and (only[0] not in (None, *spec["arms"]) or only[1] not in (None, *spec["seeds"])):
             raise Bad("There is no such variant or seed")
-        live = Sender(folder, spec, poster(site, key), site, idea, "private" if a.private or access == "private" else "public") if key and site and not a.no_stream and not only else None
-        if a.send:
+        if a.publish and a.share == "local":
+            raise Bad("--publish sends it and --local keeps it here. Choose one")
+        live = Sender(folder, spec, poster(site, key), site, idea, "private" if "private" in (a.share, access) else "public") if key and site and a.share != "local" and not only else None
+        if a.publish:
             if not live:
                 raise Bad("Nothing was sent: that needs AGENT_TOWN_SITE, the address of the site, and AGENT_TOWN_KEY, a key from your account there")
             live.quietly(over=not missing(spec, folder)); rs = results(spec, folder)

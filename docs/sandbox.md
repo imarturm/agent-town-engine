@@ -17,7 +17,7 @@ Then name it in the settings of a run:
 "sandbox": {"image": "my-sandbox:1", "load": ["scipy", "networkx"]}
 ```
 
-The container stays sealed: no network, and the same limits. The run's log says which image it used. This works only on your own computer, because the site uses its own image for everybody.
+The container stays sealed: no network, and the same limits. The run's log says which image it used. This works only on your own computer, because the site uses its own image for everyone.
 
 ## Speech
 

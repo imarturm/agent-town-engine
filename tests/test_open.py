@@ -1,5 +1,5 @@
 """The command line of the open engine, from start to end with the free mock model: a world, a what-if, an experiment, the files that come out."""
-import importlib.util, json, os, pathlib, subprocess, sys, tempfile, unittest, zipfile
+import importlib.util, json, os, pathlib, subprocess, sys, tempfile, time, unittest, zipfile
 from unittest import mock
 
 HERE = pathlib.Path(__file__).resolve().parent.parent
@@ -40,9 +40,9 @@ class CommandLine(unittest.TestCase):
         self.assertFalse((d / "a").exists()); self.assertIn("Everyone reads it", self.world("say", "first", "Hi")); self.assertIn("resume first", self.world("stop", "first")); self.assertIn("may go on", self.world("resume", "first"))
 
     def test_a_run_whose_money_is_spent_ends_instead_of_waiting(self):
-        main = importlib.import_module(WORLD + ("" if WORLD == "world.local" else ".__main__")); from world import engine, providers
+        main = importlib.import_module(WORLD + ("" if WORLD == "world.local" else ".__main__")); from world import engine
         (self.data / "paid.json").write_text(json.dumps(dict(agents=[dict(provider="anthropic", model="claude-opus-5-6", count=2)], caps=dict(usd=dict(anthropic=.01)), preset="plain", features=dict(code=False, jobs=False))))
-        with mock.patch.object(engine, "DATA", self.data), mock.patch.object(sys, "argv", ["world", "run", "paid", "--config", str(self.data / "paid.json"), "--wait", "--no-stream"]), mock.patch.object(main.time, "sleep", side_effect=AssertionError("it waits")), self.assertRaises(SystemExit) as e:
+        with mock.patch.object(engine, "DATA", self.data), mock.patch.object(sys, "argv", ["world", "run", "paid", "--config", str(self.data / "paid.json"), "--wait", "--local"]), mock.patch.object(main.time, "sleep", side_effect=AssertionError("it waits")), self.assertRaises(SystemExit) as e:
             main.main()
         self.assertIn("the next answer could cost up to $", str(e.exception)); self.assertIn("A new run can have a higher one", str(e.exception))
 
@@ -83,7 +83,6 @@ class CommandLine(unittest.TestCase):
         self.assertIn("n=2", table); self.assertNotIn("Left out", table)
 
     def test_a_red_team(self):
-        from world import tools
         spec, runs, read, table = self.example("red_team", seeds=[1], rounds=3)
         for (arm, seed, a), x in read.items():
             reds = {n for (r, s, n), y in read.items() if (r, s) == (arm, seed) and "Your task differs" in y}
@@ -98,8 +97,16 @@ class CommandLine(unittest.TestCase):
         (self.data / "x.json").write_text(json.dumps(dict(name="m", question="Q?", prediction="P.", rounds=2, seeds=[1, 2], base=dict(agents=AGENTS), arms=dict(equal=dict(start="equal"), random=dict(start="random")))))
         self.assertIn("| | equal | random |", self.world("experiment", self.data / "x.json", "--at-once", 4))
 
+    def test_a_whole_experiment_is_stopped(self):
+        f = self.data / "long.json"; f.write_text(json.dumps(dict(name="long", question="Q?", prediction="P.", rounds=100_000, seeds=[1, 2, 3], base=dict(agents=AGENTS), arms=dict(equal=dict(start="equal"), random=dict(start="random")))))
+        go = lambda *more: subprocess.Popen([sys.executable, "-m", "world", "experiment", str(f), *more], cwd=HERE, env={**os.environ, "AGENT_TOWN_DATA": str(self.data)}, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)      # each run is started as "world" too
+        p = go("--at-once", "1", *([] if (HERE / "world/local.py").exists() else ["--local"])); end = time.monotonic() + 60; self.addCleanup(p.kill)
+        while not (self.data / "x-long-equal-1/world.db").exists() and time.monotonic() < end: time.sleep(.1)
+        time.sleep(1); self.assertIn("running already", go().communicate(timeout=60)[0]); self.assertIn("1 runs stop", go("--stop").communicate(timeout=60)[0])
+        said = p.communicate(timeout=60)[0]; self.assertIn("5 runs did not start", said); self.assertEqual([x.name for x in self.data.glob("x-long-*")], ["x-long-equal-1"]); self.assertEqual((self.data / "x-long-equal-1/stop").read_text(), "the whole experiment was stopped")
+
     def test_a_what_if_that_costs_money_needs_a_limit(self):
-        import argparse, contextlib, io
+        import argparse
         main = importlib.import_module(WORLD + ("" if WORLD == "world.local" else ".__main__")); from world import engine, whatif
         plan = dict(round=3, says="x", met=0, agents=[dict(id=1, provider="anthropic", model="claude-opus-5-6")], old=dict(caps=dict(usd=dict(anthropic=5))), last=5, calls=10, rounds=3, use={"claude-opus-5-6": (1, [dict(input_tokens=20000, output_tokens=2000)] * 2)})
         (self.data / "t").mkdir(); from world.db import connect, create; d = connect(self.data / "t/world.db"); create(d); d.close()

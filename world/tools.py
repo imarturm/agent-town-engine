@@ -54,8 +54,15 @@ def check(c):
 
 
 def over(db, cfg):
-    """Whether a tool that may end the run ("ends": true) has said so, with {"over": true} in the state it keeps."""
-    return any(one(db, "SELECT CASE WHEN json_valid(state) THEN json_type(state,'$.over')='true' END FROM tool_uses WHERE name=? AND ok=1 AND state IS NOT NULL ORDER BY id DESC LIMIT 1", t["name"]) for t in cfg.get("tools") or [] if t.get("ends") is True)
+    """Whether the run ends before its last round: a tool that may end it ("ends": true) has said so, with {"over": true} in the state it keeps, or with `all_pass` nobody wanted to do anything more."""
+    return cfg.get("all_pass") is True and passed(db) or any(one(db, "SELECT CASE WHEN json_valid(state) THEN json_type(state,'$.over')='true' END FROM tool_uses WHERE name=? AND ok=1 AND state IS NOT NULL ORDER BY id DESC LIMIT 1", t["name"]) for t in cfg.get("tools") or [] if t.get("ends") is True)
+
+
+def passed(db):
+    """Whether every agent had its turn in the newest round and did nothing in it but pass. One that could not be asked has not passed."""
+    r = db.execute("SELECT round, turn_order FROM rounds ORDER BY round DESC LIMIT 1").fetchone(); order = json.loads(r[1] or "[]") if r else []
+    return bool(order) and len(order) == one(db, """SELECT COUNT(*) FROM turns t JOIN done d ON d.turn=t.id AND d.outcome='acted' WHERE t.round=?
+        AND NOT EXISTS(SELECT 1 FROM actions a WHERE a.turn=t.id AND a.type<>'pass')""", r[0])
 
 
 def luck(cfg):

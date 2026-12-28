@@ -14,7 +14,7 @@ inputs:
     description: The address of the site
     required: true
   private:
-    description: "true: only you can open it"
+    description: "true: only you can see it, until you publish it"
     default: "false"
 outputs:
   address:
@@ -34,6 +34,7 @@ runs:
         PYTHONPATH: ${{ github.action_path }}
         CODE: ${{ github.server_url }}/${{ github.repository }}/tree/${{ github.sha }}
       run: |
-        more=(); if [ "$PRIVATE" = "true" ]; then more+=(--private); fi
-        python3 -m world.bring file "$FILE" --question "$QUESTION" --code "$CODE" --send "${more[@]}" | tee "$RUNNER_TEMP/agent-town.txt"
+        share=--public; if [ "$PRIVATE" = "true" ]; then share=--private; fi
+        python3 -m world.bring file "$FILE" --question "$QUESTION" --code "$CODE" "$share" | tee "$RUNNER_TEMP/agent-town.txt"
         echo "address=$(sed -n 's/^To see at //p' "$RUNNER_TEMP/agent-town.txt" | tail -1)" >> "$GITHUB_OUTPUT"
+        sed -n 's/^To see at \(.*\)/[See these results at Agent Town](\1)/p' "$RUNNER_TEMP/agent-town.txt" | tail -1 >> "$GITHUB_STEP_SUMMARY"

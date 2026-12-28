@@ -213,11 +213,12 @@ def what_if(a):
 
 def sent(a, runs):
     """Where the runs of one experiment go, said once before they start, as words for the command of each."""
-    if not stream.wanted(a):
+    to = stream.wanted(a)
+    if to == "local":
         print("These runs stay on this computer.", flush=True); return ["--local"]
     why = stream.hush({(x["provider"], x["model"]) for c in runs.values() for x in c["agents"]}, "After the end: python -m world publish NAME")
-    print(f"Not streamed: {why}" if why else f"Shown at {stream.SITE} while they run" + (", only to you." if a.private else "."), flush=True)
-    return ["--stream", *(["--private"] if a.private else [])]
+    print(f"Not sent: {why}" if why else f"Shown at {stream.SITE} while they run, " + ("to everyone." if to == "public" else "only to you until you publish them."), flush=True)
+    return ["--" + to]
 
 
 @contextlib.contextmanager
@@ -269,25 +270,25 @@ def command():
     box.add_argument("--computer", action="store_true", help="also the computer that agents of a run can have for themselves, with compilers, Blender and ffmpeg, several GB")
     p = sub.add_parser("run", help="start an agent run from a settings file, or go on with one")
     p.add_argument("name"); p.add_argument("--config"); p.add_argument("--rounds", type=rounds)
-    hub.choice(p); p.add_argument("--wait", action="store_true", help="when a limit is reached, wait and go on by itself")
+    program.choice(p); p.add_argument("--wait", action="store_true", help="when a limit is reached, wait and go on by itself")
     for c, h in (("stop", "stop a run between two calls"), ("resume", "let it go on (then use run)")):
         sub.add_parser(c, help=h).add_argument("name")
     p = sub.add_parser("export", help="write its log as JSONL files"); p.add_argument("name"); p.add_argument("--inspect", action="store_true", help="as one .eval file, for Inspect and Inspect Scout")
     p = sub.add_parser("whatif", help="take a run back to a round, change one thing, and let it go on several times with and without the change"); p.add_argument("name")
     p.add_argument("--without-post", type=int, metavar="POST", help="the change: this post had never been there"); p.add_argument("--message", help="the change: everyone gets this message from the human, in --round"); p.add_argument("--round", type=int)
     p.add_argument("--rounds", type=int, default=5, help="how far to run on"); p.add_argument("--each", type=int, default=7, help="how many futures on each side; with fewer than 7 no difference can be clear"); p.add_argument("--prediction", help="what you expect, written down before anything runs")
-    p.add_argument("--usd", type=float, default=0, help="the most that all of it together may cost, for models that cost money"); p.add_argument("--at-once", type=int, default=2); hub.choice(p)
+    p.add_argument("--usd", type=float, default=0, help="the most that all of it together may cost, for models that cost money"); p.add_argument("--at-once", type=int, default=2); program.choice(p)
     p = sub.add_parser("say", help="write to the agents"); p.add_argument("name"); p.add_argument("text"); p.add_argument("--to", type=int)
-    p = sub.add_parser("experiment", help="play every arm of an experiment file as agent runs side by side, and compare them"); p.add_argument("file"); p.add_argument("--at-once", type=int, default=2); p.add_argument("--table", action="store_true", help="only print the comparison so far"); hub.choice(p)
+    p = sub.add_parser("experiment", help="play every arm of an experiment file as agent runs side by side, and compare them"); p.add_argument("file"); p.add_argument("--at-once", type=int, default=2); p.add_argument("--table", action="store_true", help="only print the comparison so far"); p.add_argument("--stop", action="store_true", help="stop all of it: no further run starts, and those under way stop between two calls"); program.choice(p)
     p = sub.add_parser("test", help="put the same prompts to models on their own many times and count what comes out"); p.add_argument("file"); p.add_argument("--at-once", type=int, default=2)
-    hub.choice(p); p.add_argument("--reviewed", action="store_true", help="you have looked through what OpenAI's models wrote"); p.add_argument("--try", dest="try_", nargs="?", type=int, const=3, metavar="N", help="first only N answers for each prompt and model (3), with a few to read and what the rest would take"); p.add_argument("--save", metavar="FILE", help="every answer as a table, .csv or .jsonl")
+    program.choice(p); p.add_argument("--reviewed", action="store_true", help="you have looked through what OpenAI's models wrote"); p.add_argument("--try", dest="try_", nargs="?", type=int, const=3, metavar="N", help="first only N answers for each prompt and model (3), with a few to read and what the rest would take"); p.add_argument("--end", metavar="REASON", help="end the test early, for good, also while it runs: only complete rounds count, and its page gives your reason"); p.add_argument("--save", metavar="FILE", help="every answer as a table, .csv or .jsonl")
     p = sub.add_parser("servers", help="your own model servers, such as vLLM: a model on one is called MODEL@NAME"); p.add_argument("do", choices=("add", "remove", "list"), nargs="?", default="list"); p.add_argument("name", nargs="?"); p.add_argument("url", nargs="?")
     p.add_argument("--key-env", metavar="VARIABLE", help="the environment variable that holds its key"); p.add_argument("--settings", metavar="JSON", help="sent with every call to it, unless a run says otherwise")
     program.options(sub.add_parser("program", help="run any program of yours once for each variant and seed, such as a training run, and compare the numbers it prints"))
     from . import bring
     bring.options(sub.add_parser("bring", help="runs that Trackio, Weights & Biases or a file kept, as one experiment"))
-    p = sub.add_parser("publish", help="show a run at Agent Town after its end"); p.add_argument("name"); p.add_argument("--title"); p.add_argument("--private", action="store_true")
-    p = sub.add_parser("stream", help="whether your runs are shown at Agent Town while they run"); p.add_argument("to", choices=("on", "off", "show"), nargs="?", default="show")
+    p = sub.add_parser("publish", help="show a run at Agent Town after its end, to everyone unless you chose private"); p.add_argument("name"); p.add_argument("--title"); program.choice(p, ("public", "private"))
+    stream.options(sub.add_parser("share", help=stream.ABOUT))
     hub.options(sub.add_parser("hub", help="what Agent Town can do, from here: ask a question, propose an experiment, add a finding, search, read"))
     a = ap.parse_args()
 
@@ -303,11 +304,8 @@ def command():
             from . import computer
             print(computer.build())
         return
-    if a.cmd == "stream":
-        if a.to != "show":
-            stream.settings(stream=a.to == "on")
-        have = stream.settings()
-        return print(f"Streaming is {'on' if have.get('stream') else 'off'}" + ("" if have.get("key") or os.environ.get("AGENT_TOWN_KEY") or not have.get("stream") else f". It needs a key from {stream.SITE}/account: set AGENT_TOWN_KEY"))
+    if a.cmd == "share":
+        return stream.share(a.to)
     if a.cmd == "hub":
         return hub.main(a, stream.settings().get("key"))
     if a.cmd == "servers":
@@ -324,8 +322,11 @@ def command():
         from . import experiment
         with mistakes(ValueError, TypeError):
             spec = json.load(open(a.file)); experiment.configs(spec)
+        if a.stop:
+            return print(f"{len(experiment.halt(spec))} runs stop after the calls that are on their way, and no other starts. The same command without --stop goes on")
         if not a.table:
-            experiment.start(spec, a.at_once, sent(a, experiment.configs(spec)))      # asked here, because its worlds run without a keyboard
+            with mistakes(sandbox.Busy):
+                experiment.start(spec, a.at_once, sent(a, experiment.configs(spec)))      # asked here, because its worlds run without a keyboard
         return print(experiment.table(spec))
     with mistakes(ValueError):
         d = run_dir(a.name)
@@ -333,12 +334,12 @@ def command():
         with mistakes(ValueError):
             world = open_world(a.name, json.load(open(a.config)) if a.config else None)
         live, over = None, False
-        if stream.wanted(a):
+        if (to := stream.wanted(a)) != "local":
             why = stream.why_not(a.name)
             if why:
-                print(f"Not streamed: {why}")
+                print(f"Not sent: {why}")
             else:
-                live = stream.Stream(a.name, access="private" if a.private else "public").start()
+                live = stream.Stream(a.name, access=to).start()
         try:
             while True:
                 try:
@@ -390,8 +391,8 @@ def command():
             print("Your email address, name, folders and keys are taken out of everything that is sent."); why = None
         if why:
             sys.exit(why[0].upper() + why[1:])
-        s = stream.Stream(a.name, access="private" if a.private else "public", title=a.title, reviewed=reviewed)
-        n = s.send(over=True); print(f"{n} rows sent. {s.link}")
+        s = stream.Stream(a.name, access=stream.shown(a), title=a.title, reviewed=reviewed)
+        n = s.send(over=True); print(f"{n} rows sent. To see at {s.link}{s.until}")
 
 
 if __name__ == "__main__":

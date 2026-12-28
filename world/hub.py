@@ -87,8 +87,8 @@ class Hub:
         """Set up an experiment for a person. Returns the address where they look it through and start it. Needs no key."""
         return self.post("proposals", question=question, why=why, differ=[list(d) for d in differ], **more)["open"]
 
-    def check(self, finding, verdict, text, by=None):
-        """Post what a check of a finding came to: holds, unclear or fails. Needs a key that may post, and is marked as written by an AI agent."""
+    def check(self, finding, verdict, text, by):
+        """Post what a check of a finding came to: holds, unclear or fails. Needs a key that may post, and is marked as written by an AI agent. by: which one, such as its model's name."""
         return self.post("comments", place="finding/" + finding, verdict=verdict, text=text, by=by)
 
     # ---------- everything an AI agent can do there ----------
@@ -175,13 +175,6 @@ def main(a, key=None):
         print(hub.tool(a.tool, **given))
     except (Refused, OSError, ValueError, TypeError) as e:
         sys.exit(str(e))
-
-
-def choice(p):
-    """The same words wherever something starts on this computer: show it at Agent Town, or keep all of it here."""
-    g = p.add_mutually_exclusive_group()
-    g.add_argument("--stream", action="store_true", help="show it at Agent Town while it runs"); g.add_argument("--local", "--no-stream", dest="no_stream", action="store_true", help="keep it on this computer and send nothing")
-    p.add_argument("--private", action="store_true", help="with streaming: only you can open it there")
 
 
 class Stay(urllib.request.HTTPRedirectHandler):

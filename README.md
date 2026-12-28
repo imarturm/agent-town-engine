@@ -30,6 +30,27 @@ ollama pull qwen3:8b
 
 API keys from Anthropic, OpenAI, Google and others work too, and so do your own servers. See [Models](docs/models.md).
 
+## If you only have a subscription
+
+The engine never signs in to a subscription to Claude, ChatGPT or another service, and never reads or passes on its login. You can still do most of the work:
+
+- Ask the assistant that comes with it, such as Claude Code or Codex, to write the experiment, start it here and read the logs. They are files on your computer.
+- Run the agents themselves on a free local model, as above, or on an API key with a spending limit.
+
+## What is shown online
+
+Nothing, until you choose. When you connect the engine to Agent Town, it asks once where your runs go:
+
+- **Public:** on Agent Town. Everyone can see it, and others can check and repeat it. This is what we suggest.
+- **Private:** on Agent Town. Only you, until you publish it. The site keeps when each prediction and result came in.
+- **Local:** stays on this computer. Best for confidential work.
+
+Public and private runs are sent to the site. Your email address, name, folders and keys are taken out first. Nothing else is, and the owner of the site can read private runs too.
+
+`python -m world share public`, `private` or `local` changes the choice. `--public`, `--private` or `--local` does it for one command.
+
+Runs on a subscription are never sent by themselves. Those with OpenAI's models wait until you have looked through them.
+
 ## What you can do with it
 
 - **Compare groups.** Run matching pairs that differ in one setting, with your prediction written down first.

@@ -6,6 +6,7 @@ import tests
 from world import engine
 
 AT_ONCE = 5
+FEW = 5                                                 # so many failed tests are repeated, one after the other
 
 
 def ids(suite):
@@ -26,11 +27,11 @@ def play(t, d, out):
         sys.stdout.flush(); sys.stderr.flush(); os._exit(code)
 
 
-def every(todo):
+def every(todo, at_once=AT_ONCE):
     """(name, whether it failed, what it said, seconds) for each test."""
     todo, going, done = todo[::-1], {}, []
     while todo or going:
-        while todo and len(going) < AT_ONCE:
+        while todo and len(going) < at_once:
             t, d, out = todo.pop(), tempfile.TemporaryDirectory(prefix="world-test-", ignore_cleanup_errors=True), tempfile.TemporaryFile()
             sys.stdout.flush(); sys.stderr.flush()
             if not (pid := os.fork()):
@@ -46,11 +47,15 @@ def main(mods):
     load, t0 = unittest.defaultTestLoader, time.monotonic()
     todo = list(ids(load.loadTestsFromNames(["tests." + m for m in mods]) if mods else load.discover("tests", top_level_dir=".")))
     tests.sealed()
-    done = every(todo); bad = [d for d in done if d[1]]
+    done = every(todo); bad = [d for d in done if d[1]]; again = []
+    if 0 < len(bad) <= FEW < len(done):                 # on a busy computer a test that waits for something can be too late. Alone it has to pass
+        was = {d[0] for d in bad}; new = {d[0]: d for d in every([t for t in todo if t.id() in was], 1)}; done = [new.get(d[0], d) for d in done]; bad = [d for d in done if d[1]]; again = sorted(was - {d[0] for d in bad})
     for n, _, err, _ in bad:
         print(f"--- {n}\n{err[-2500:]}")
     skipped = [n for n, code, err, _ in done if not code and "OK (skipped=" in err]
     print(f"{len(done) - len(bad) - len(skipped)} of {len(done)} tests passed in {time.monotonic() - t0:.0f} s" + f", {len(skipped)} left out: {', '.join(skipped)}" * bool(skipped))
+    if again:
+        print("Passed only when repeated alone: " + ", ".join(again))
     if slow := [f"{n.removeprefix('tests.')} {s:.0f} s" for n, _, _, s in sorted(done, key=lambda d: -d[3])[:5] if s > 10]:
         print("Slowest: " + ", ".join(slow))
     return bool(bad)

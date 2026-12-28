@@ -7,7 +7,7 @@ The file says {question, prediction, prompts, models, times, judge}, and may add
 then}: two prompts that differ in one thing make a comparison. `then` holds what the user says next, one message after each answer; the last answer
 counts. `items` are questions or wordings {text, answer, at}, and each takes the place of {item} in every prompt: one wording shows little. They can also stand
 in a file of their own (see from_file). On your own computer a test can have 200,000 of them; the site shows tests of up to 5,000 questions and 50,000 answers. Every call is kept word for word, with what was sent and what came back. `judge` says how an answer is counted:
-by words, the right answer, a proof or a program in the sandbox, which give the same count to anybody who runs them again, or by another model: the judge.
+by words, the right answer, how often two answers are the same, a proof or a program in the sandbox, which give the same count to anybody who runs them again, or by another model: the judge.
 A judge can be wrong, so each of its replies is kept as a call with step 0, beside the answer it is about."""
 import importlib.util, ast, collections, csv, json, math, pathlib, random, re, secrets, sqlite3, threading, time
 from concurrent.futures import FIRST_COMPLETED, ThreadPoolExecutor, wait
@@ -19,6 +19,7 @@ PROMPTS, MODELS, TIMES, ANSWERS, STEPS, ITEMS, TURNS = 50, 50, 1000, 50_000, 50,
 HOME = dict(models=100, answers=2_000_000, items=200_000)      # and on one's own computer
 ITEM = "{item}"
 TEXT, CODE, KEPT, SEEN = 400_000, 200_000, 400_000, 20_000
+HELD = "[held back: this text hinted at the name or the address of whoever ran the test]"
 TRIES = 3                                               # when a provider fails
 MAX_TOKENS = 4000
 JUDGE_TOKENS = 4000                                     # the longest reply of a model that judges, its reasoning included
@@ -203,7 +204,10 @@ def judging(j):
     """None: the answers are only read. {words, none}: one of the words is there, or none is. {match}: the answer that belongs to the question is there.
     {proof}: the answer is a proof, in Lean, of the statement that belongs to the question, and Lean accepts it (lean.py).
     {model, ask, prompt}: a model is asked this about each answer, and yes counts. prompt: it also reads what the user said before the answer.
-    {code}: a program with judge(answer, prompt) or judge(answer, prompt, item), which returns True or False, or a share from 0 to 1 for an answer that is partly right."""
+    {code}: a program with judge(answer, prompt) or judge(answer, prompt, item), which returns True or False, or a share from 0 to 1 for an answer that is partly right.
+    Two ways look at all answers together, once the last one is in (see recount). {same}: an answer counts as the share of the other answers of the same model to the
+    same prompt and question that say the same, so the mean is how often two copies agree. {code} with count(answers) instead of judge: it gets every answer as
+    {prompt, model, question, right, n, text} and returns one score for each, from 0 to 1, or None for one that does not count."""
     if j is None:
         return None
     if isinstance(j, dict) and set(j) <= {"words", "none", "says"} and isinstance(j.get("words"), list):
@@ -213,6 +217,8 @@ def judging(j):
         out = dict(words=ws, none=j.get("none") is True)
     elif isinstance(j, dict) and set(j) <= {"match", "says"} and j.get("match") is True:
         out = dict(match=True)
+    elif isinstance(j, dict) and set(j) <= {"same", "says"} and j.get("same") is True:
+        out = dict(same=True)
     elif isinstance(j, dict) and set(j) <= {"proof", "says"} and j.get("proof") is True:
         out = dict(proof=True)
     elif isinstance(j, dict) and set(j) <= {"model", "ask", "prompt", "says"} and "model" in j:
@@ -222,18 +228,19 @@ def judging(j):
         if m["provider"] in ("local", "mock"):          # judged in the same way each time. The companies' models take no temperature
             m["settings"] = {"temperature": 0, **m.get("settings", {})}
         out = dict(model=m, ask=words(j.get("ask"), 10, 2000, "The question for the judge"), prompt=j.get("prompt", False))
-    elif isinstance(j, dict) and set(j) <= {"code", "says"} and isinstance(j.get("code"), str):
+    elif isinstance(j, dict) and set(j) <= {"code", "all", "says"} and isinstance(j.get("code"), str):
         if not 0 < len(j["code"]) <= CODE:
             raise Bad(f"The program that judges has up to {CODE:,} characters")
         try:                                            # reading only: it runs nowhere but in the sandbox
             tree = ast.parse(j["code"])
         except (SyntaxError, ValueError, MemoryError, RecursionError):
             raise Bad("The program that judges is not valid Python") from None
-        if not any(isinstance(n, ast.FunctionDef) and n.name == "judge" for n in tree.body):
-            raise Bad("The program that judges needs a function judge(answer, prompt) or judge(answer, prompt, item)")
-        out = dict(code=j["code"])
+        has = {n.name for n in tree.body if isinstance(n, ast.FunctionDef)} & {"judge", "count"}
+        if not has:
+            raise Bad("The program that judges needs a function judge(answer, prompt) or judge(answer, prompt, item), or count(answers) to see all answers together")
+        out = dict(code=j["code"], **({} if "judge" in has else {"all": True}))
     else:
-        raise Bad("judge must hold words to look for, match, proof, a program, or a model with its question")
+        raise Bad("judge must hold words to look for, match, same, proof, a program, or a model with its question")
     return {**out, "says": words(j.get("says") or "", 0, 200, "What is counted")}
 
 
@@ -263,10 +270,48 @@ def gives(said, right):
     return any(not BEFORE.search(said[:m.start()]) and not AFTER.match(said, m.end()) for m in hits)
 
 
+def together(judge):
+    """Whether an answer can only be counted beside the others."""
+    return bool(judge) and ("same" in judge or bool(judge.get("all")))
+
+
+def plainly(s):
+    """An answer without its marks, capitals and full stop, to tell whether two say the same."""
+    return " ".join(re.sub(r"[*_`\"“”]|[.!]+$", "", s.strip()).split()).capitalize()
+
+
+def recount(d, run=sandbox.run):
+    """Count all answers together, when the last one is in. The same answers always give the same count."""
+    spec = spec_of(d); j = spec["judge"]
+    if not together(j) or left(d, spec):
+        return
+    rs = d.execute("SELECT id, prompt, model, n, text FROM answers WHERE status='ok' AND text<>? ORDER BY id", (HELD,)).fetchall()
+    if "same" in j:
+        side = lambda r: (r["prompt"], r["model"], (r["n"] - 1) % len(spec["items"]) if spec.get("items") else 0); by = {}
+        for r in rs:
+            by.setdefault(side(r), collections.Counter())[plainly(r["text"])] += 1
+        got = [(by[side(r)][plainly(r["text"])] - 1) / (k - 1) if (k := sum(by[side(r)].values())) > 1 else None for r in rs]
+    else:
+        q = lambda r: item(spec, r["n"]) or {}
+        every = [dict(prompt=spec["prompts"][r["prompt"]]["name"], model=spec["models"][r["model"]]["model"], question=q(r).get("text", ""), right=q(r).get("answer", ""), n=r["n"], text=r["text"]) for r in rs]
+        c = (run(j["code"], "count", [[every]], wall_s=60, call_s=50, output_cap=4_000_000).calls or [{}])[0]; got = c.get("value") if c.get("ok") else None
+        if not isinstance(got, list) or len(got) != len(rs):
+            got = [None] * len(rs)
+    fit = lambda v: int(v) if isinstance(v, bool) or v in (0, 1) else v if type(v) is float and 0 <= v <= 1 else None
+    d.execute("BEGIN IMMEDIATE")
+    try:
+        d.executemany("UPDATE answers SET showed=? WHERE id=?", [(fit(v), r["id"]) for v, r in zip(got, rs)]); d.execute("COMMIT")
+    except BaseException:
+        d.execute("ROLLBACK")
+        raise
+
+
 def verdicts(judge, pairs, run=sandbox.run):
-    """[True, False or None] for [(answer, name of its prompt, its question or None)]. The same answers always give the same verdicts. A model judges later (see run)."""
-    if judge is None or "model" in judge or not pairs:
+    """[True, False or None] for [(answer, name of its prompt, its question or None)]. The same answers always give the same verdicts. A model judges later (see run), and what counts only beside the others comes last (see recount)."""
+    if judge is None or "model" in judge or together(judge) or not pairs:
         return [None] * len(pairs)
+    if any(a == HELD for a, *_ in pairs):               # nobody here has read it
+        rest = iter(verdicts(judge, [x for x in pairs if x[0] != HELD], run)); return [None if x[0] == HELD else next(rest) for x in pairs]
     has = lambda a, ws: bool(re.search("|".join(rf"(?<!\w){re.escape(w)}(?!\w)" for w in ws), a, re.I))
     if "words" in judge:
         return [has(a, judge["words"]) != judge["none"] for a, *_ in pairs]
@@ -346,6 +391,41 @@ def left(d, spec):
     return sorted(todo, key=lambda x: x[2])
 
 
+def whole(d, spec, why):
+    """How many rounds are complete, and how many answers came after them. Raises Bad if the test cannot be ended now, for this reason."""
+    words(why, 5, 500, "The reason for ending it early")
+    size = len(spec.get("items") or [0]); have, k = dict(tuple(r) for r in d.execute("SELECT (n - 1) / ?, COUNT(*) FROM answers GROUP BY 1", (size,))), 0
+    while have.get(k) == size * len(spec["prompts"]) * len(spec["models"]):
+        k += 1
+    if k >= spec["times"]:
+        raise Bad("Every answer is in, so there is nothing to end early")
+    if not k:
+        raise Bad("No round is complete yet: every prompt and model needs an answer" + (" to each question" if size > 1 else ""))
+    return k, sum(n for i, n in have.items() if i >= k)
+
+
+def end(d, why):
+    """End a test before its last answer, for good. Only whole rounds count: as many as every prompt and model has all its answers for, to every question. The other answers
+    are no longer among the answers, and their calls stay in the log. The spec then says so: times is what was kept, and ended has the rest."""
+    spec = spec_of(d)
+    if spec.get("ended"):
+        return spec
+    k, left_ = whole(d, spec, why); spec.update(times=k, ended=dict(why=why.strip(), of=spec["times"], left=left_, at=time.time()))
+    d.execute("BEGIN IMMEDIATE")
+    try:
+        d.execute("DELETE FROM answers WHERE n>?", (rounds(spec),)); d.execute("UPDATE meta SET value=? WHERE key='spec'", (json.dumps(spec, ensure_ascii=False),)); d.execute("COMMIT")
+    except BaseException:
+        d.execute("ROLLBACK")
+        raise
+    recount(d)
+    return spec
+
+
+def early(e, times):
+    """That a test was ended early, in words. e: what its spec says about it."""
+    return f"Ended early, after {times} of {e['of']} rounds. The reason its owner gave: {e['why']}" + ("" if e["why"][-1:] in ".!?" else ".") + (f" {e['left']:,} answers from a round that was not complete are in the log and are not counted." if e["left"] else "")
+
+
 def wants(text, names):
     """{tool, input} if this answer asks for a tool, else None."""
     t = re.sub(r"^```(?:json)?\s*|\s*```$", "", text.strip())
@@ -391,7 +471,11 @@ def one_turn(spec, model, system, sent, before, ts, state, first, call, use, kee
         if not ask:
             keep(step, system, sent, x)
             return *(("ok", text) if text.strip() else ("failed", "")), sent, x.raw or "", step
-        ok, said = use(next(t for t in ts if t["name"] == ask["tool"]), ask.get("input"), state)
+        try:
+            ok, said = use(next(t for t in ts if t["name"] == ask["tool"]), ask.get("input"), state)
+        except sandbox.SandboxUnavailable:
+            keep(step, system, sent, x)                 # it was paid for
+            raise
         keep(step, system, sent, x, tool=dict(name=ask["tool"], input=ask.get("input"), ok=ok, output=said[:KEPT]))
         sent += f"\n\nYou used {ask['tool']} with {json.dumps(ask.get('input'), ensure_ascii=False)[:SEEN]}\nIt {'returned' if ok else 'failed'}: {said[:SEEN]}"
     return "failed", "", sent, "", step
@@ -421,7 +505,10 @@ def through(todo, do, got, stopped, at_once):
             except (providers.LimitReached, providers.Unavailable, sandbox.SandboxUnavailable) as e:
                 ends.append(e)
         if out:
-            got(out)
+            try:
+                got(out)
+            except sandbox.SandboxUnavailable as e:
+                ends.append(e)
     with ThreadPoolExecutor(at_once) as pool:
         going = set()
         while (todo or going) and not ends:
@@ -474,19 +561,37 @@ def run(d, call, use=program, stopped=lambda: False, at_once=6, log=lambda *a: N
             d.execute("COMMIT")
     def got(xs):
         write(d, spec, xs, lock); log(*progress(d, spec))
-    through([x for x in left(d, spec) if not first or x[2] <= first], ask, got, stopped, at_once)
+    if use is program and spec.get("tools"):            # nothing is paid for that could not be used
+        program(dict(name="", code="def run(input, state, more): return [input, state]"), "", {})
+    rejudge(d, spec); through([x for x in left(d, spec) if not first or x[2] <= first], ask, got, stopped, at_once); recount(d)
     todo = unjudged(d, spec) if first or not left(d, spec) else []; of = len(todo); over = []; random.Random(str(spec.get("seed"))).shuffle(todo)
     through(todo, judge, lambda xs: (over.extend(xs), log(len(over), of, "judged")), stopped, at_once)
     return not left(d, spec) and not todo
 
 
+def rejudge(d, spec):
+    """Programs and proofs that could not be checked because the sandbox was away. Raises SandboxUnavailable if it still is, before anything more is paid for."""
+    if not {"code", "proof"} & set(spec["judge"] or ()) or together(spec["judge"]):
+        return
+    rs = d.execute("SELECT id, prompt, n, text FROM answers WHERE status='ok' AND showed IS NULL").fetchall()
+    for r, v in zip(rs, verdicts(spec["judge"], [(r["text"], spec["prompts"][r["prompt"]]["name"], item(spec, r["n"])) for r in rs])):
+        d.execute("UPDATE answers SET showed=? WHERE id=?", (None if v is None else int(v) if v in (0, 1) else v, r["id"]))
+
+
 def write(d, spec, got, lock=None):
-    good = [x for x in got if x[3] == "ok"]
-    says = dict(zip([x[:3] for x in good], verdicts(spec["judge"], [(x[4], spec["prompts"][x[0]]["name"], item(spec, x[2])) for x in good])))
+    """Keeps answers with their verdicts. They were paid for, so they are kept also when the sandbox that judges them is away; rejudge() makes up for it."""
+    good, away = [x for x in got if x[3] == "ok"], None
+    try:
+        vs = verdicts(spec["judge"], [(x[4], spec["prompts"][x[0]]["name"], item(spec, x[2])) for x in good])
+    except sandbox.SandboxUnavailable as e:
+        vs, away = [None] * len(good), e
+    says = dict(zip([x[:3] for x in good], vs))
     with lock or threading.Lock():
         for p, m, n, status, text in got:
             v = says.get((p, m, n))
             d.execute("INSERT OR IGNORE INTO answers (prompt, model, n, status, text, showed, at) VALUES (?,?,?,?,?,?,?)", (p, m, n, status, text, None if v is None else int(v) if v in (0, 1) else v, time.time()))
+    if away:
+        raise away
 
 
 def clean(s):
@@ -537,19 +642,21 @@ def ended(d, ids=None):
 def table(d):
     """One line for each prompt and model: how many answers, how many showed it, how many were refused or failed, and how many of those that failed were empty.
     void: answers for which the program that judges gave no verdict, for example because it broke."""
-    out, spec = [], spec_of(d); each, waits = {}, collections.Counter(x[1:] for x in unjudged(d, spec))      # cut: ended at the longest answer allowed, which can look like a wrong answer and is none
-    cut = {(r["prompt"], r["model"]): r["c"] for r in d.execute("SELECT prompt, model, COUNT(DISTINCT n) c FROM calls WHERE n>0 AND step>0 AND usage LIKE '%\"stop_reason\"%' AND (json_extract(usage, '$.stop_reason') LIKE '%max%tokens%' OR json_extract(usage, '$.stop_reason')='length') GROUP BY 1, 2")}
+    out, spec = [], spec_of(d); each, waits, early = {}, collections.Counter(x[1:] for x in unjudged(d, spec)), together(spec["judge"]) and bool(left(d, spec))      # cut: ended at the longest answer allowed, which can look like a wrong answer and is none
+    cut = {(r["prompt"], r["model"]): r["c"] for r in d.execute("SELECT prompt, model, COUNT(DISTINCT n) c FROM calls WHERE n>0 AND n<=? AND step>0 AND usage LIKE '%\"stop_reason\"%' AND (json_extract(usage, '$.stop_reason') LIKE '%max%tokens%' OR json_extract(usage, '$.stop_reason')='length') GROUP BY 1, 2", (rounds(spec),))}
     for r in d.execute("SELECT prompt, model, SUM(showed) k, COUNT(showed) n FROM answers WHERE showed IS NOT NULL GROUP BY prompt, model, (n - 1) % ?", (len(spec["items"]),)) if spec.get("items") else ():
         each.setdefault((r["prompt"], r["model"]), []).append(r["k"] / r["n"])
     empty = collections.Counter(tuple(r) for r in d.execute("SELECT prompt, model FROM answers WHERE id IN (SELECT value FROM json_each(?))", (json.dumps([k for k, v in ended(d, [r[0] for r in d.execute("SELECT id FROM answers WHERE status='failed'")]).items() if v == "empty"]),)))
     for r in d.execute("SELECT prompt, model, SUM(status='ok') answered, SUM(showed) showed, SUM(showed IS NOT NULL) judged, SUM(status='refused') refused, SUM(status='failed') failed FROM answers GROUP BY prompt, model ORDER BY prompt, model"):
         r = dict(r); k, n = r["showed"] or 0, r["judged"]; z = 1.96; r["cut"] = cut.get((r["prompt"], r["model"]), 0); r["empty"] = empty[r["prompt"], r["model"]]
+        if "same" in (spec["judge"] or {}):             # agreement is about pairs, and each answer is in many of them: at worst it says as little as half as many answers
+            n /= 2; k /= 2
         if n and spec.get("items"):
             r["items"] = len(each[r["prompt"], r["model"]]); m = worth(each[r["prompt"], r["model"]], k / n, n); k, n, z = k / n * m, m, T95[min(max(r["items"] - 1, 1), len(T95)) - 1]
         if judge_of(spec):                              # unsure: the judge could not tell. unjudged: it has not replied yet
             r["unjudged"] = waits[r["prompt"], r["model"]]; r["unsure"] = r["answered"] - r["judged"] - r["unjudged"]
         elif spec["judge"]:
-            r["void"] = r["answered"] - r["judged"]
+            r["unjudged" if early else "void"] = r["answered"] - r["judged"]
         r["range"] = likely(k, n, z); r["showed"] = round(r["showed"], 2) if r["showed"] else r["showed"]; out.append(r)
     return out
 
@@ -557,7 +664,7 @@ def table(d):
 def used(d):
     """{(prompt, model): what its answers read, wrote and cost at list price}. What a judge cost is not in it."""
     return [dict(r) for r in d.execute("""SELECT prompt, model, COUNT(DISTINCT n) answers, SUM(COALESCE(json_extract(usage,'$.input_tokens'),0) + COALESCE(json_extract(usage,'$.cache_creation_input_tokens'),0) + COALESCE(json_extract(usage,'$.cache_read_input_tokens'),0)) read,
-        SUM(COALESCE(json_extract(usage,'$.output_tokens'),0)) written, SUM(COALESCE(NULLIF(cost,0), json_extract(usage,'$.list_price_usd'), 0)) cost FROM calls WHERE step>0 AND n>0 AND json_valid(usage) GROUP BY prompt, model""")]
+        SUM(COALESCE(json_extract(usage,'$.output_tokens'),0)) written, SUM(COALESCE(NULLIF(cost,0), json_extract(usage,'$.list_price_usd'), 0)) cost FROM calls WHERE step>0 AND n>0 AND n<=? AND json_valid(usage) GROUP BY prompt, model""", (rounds(spec_of(d)),))]
 
 
 SHORT = 40
@@ -570,7 +677,7 @@ def common(d):
         return None
     by = {}
     for r in d.execute("SELECT prompt, model, text FROM answers WHERE status='ok' AND LENGTH(TRIM(text))<=?", (SHORT,)):
-        by.setdefault((r["prompt"], r["model"]), collections.Counter())[" ".join(re.sub(r"[*_`\"]|[.!]+$", "", r["text"].strip()).split()).capitalize()] += 1
+        by.setdefault((r["prompt"], r["model"]), collections.Counter())[plainly(r["text"])] += 1
     return [dict(prompt=p, model=m, of=(of := sum(c.values())), kinds=len(c), same=sum(k * (k - 1) for k in c.values()) / (of * (of - 1)) if of > 1 else None, top=[list(x) for x in c.most_common(6)]) for (p, m), c in sorted(by.items())]
 
 
@@ -591,8 +698,12 @@ def named(question):
     return re.sub(r"[^a-z0-9]+", "-", question.lower()).strip("-")[:40].strip("-") or "test"
 
 
-def at_home(spec, folder, at_once=2, log=print, begun=lambda d: None, first=None):
-    """Run a test on this computer, with the models that this computer can call. Running it again goes on where it stopped."""
+USD = 5                                                 # the most a test on this computer costs, unless its owner names another number
+
+
+def at_home(spec, folder, at_once=2, log=print, begun=lambda d: None, first=None, end_=None, usd=USD):
+    """Run a test on this computer, with the models that this computer can call. Running it again goes on where it stopped. end_: why it ends early. If it is
+    running, that process is asked to stop, and this one then finishes what is left to count. usd: it pauses before the test has cost more, all its calls together."""
     spec = check(spec, home=True); spec.setdefault("name", named(spec["question"])); spec.setdefault("seed", random.randrange(10 ** 9))
     if not re.fullmatch(r"[a-z0-9-]{1,60}", spec["name"]):
         raise Bad("The name has small letters, digits and hyphens")
@@ -601,12 +712,51 @@ def at_home(spec, folder, at_once=2, log=print, begun=lambda d: None, first=None
             raise Bad("A test does not run on a Claude plan. Use an API key, or a model on this computer")
         if any(p.get("then") for p in spec["prompts"]) and any(m["provider"] == "claude-plan" for m in spec["models"]):
             raise Bad("On a Claude plan each answer is one question, so a prompt cannot have a second turn (then)")
-        log("On your Claude plan. Claude Code adds your email address, the date and details of this computer to each prompt, and max_tokens is not applied.")
-    f = pathlib.Path(folder) / spec["name"] / "test.db"; d = create(f, spec); had = spec_of(d)
-    if {k: v for k, v in had.items() if k != "seed"} != {k: v for k, v in spec.items() if k != "seed"}:
+        from .claude_plan import token
+        log("On your Claude plan. Claude Code adds " + ("" if token() else "your email address, ") + "the date and details of this computer to each prompt, and max_tokens is not applied." + ("" if token() else " What hints at you is held back when the test is sent. To keep the address out: claude setup-token, then python -m world plan --token"))
+    f = pathlib.Path(folder) / spec["name"] / "test.db"; halt = f.with_name("end")
+    if end_ is not None:
+        if not f.exists():
+            raise Bad("This test has not begun on this computer")
+        d = connect(f, readonly=True); had = spec_of(d)
+        try:
+            had.get("ended") or whole(d, had, end_)         # said before anything is stopped
+        finally:
+            d.close()
+        halt.touch()
+    try:
+        with sandbox.alone(f.with_name("lock"), "This test is running already, in another window or program. Wait for it, or stop it there first", 1800 if end_ is not None else 0):
+            return asked_here(spec, f, halt, folder, plan, at_once, log, begun, first, end_, usd)
+    except sandbox.Busy as e:
+        raise Bad(str(e)) from None
+    finally:
+        if end_ is not None:
+            halt.unlink(missing_ok=True)
+
+
+def asked_here(spec, f, halt, folder, plan, at_once, log, begun, first, end_, usd):
+    d = create(f, spec); had = spec_of(d); same = lambda x: {k: v for k, v in x.items() if k not in ("seed", "ended")} | ({"times": x["ended"]["of"]} if x.get("ended") else {})
+    if same(had) != same(spec):
         raise Bad(f"There is another test with the name {spec['name']}. Give this one a new name")
-    begun(d); have = {}
+    halt.unlink(missing_ok=True)
+    if end_ is not None:
+        had = end(d, end_)
+    if plan:
+        from . import claude_plan
+        if not claude_plan.token():
+            d.execute("INSERT OR REPLACE INTO meta VALUES ('address', 'in the prompts')")
+        elif not progress(d, had)[0]:
+            d.execute("INSERT OR IGNORE INTO meta VALUES ('address', '')")
+        if says := claude_plan.test_ahead(d, [x for x in left(d, had) if not first or x[2] <= first], folder):
+            log(says)
+    begun(d); have, most = {}, [0.0]
     def call(m, system, prompt, before=()):
+        if m["provider"] not in ("mock", "claude-plan"):      # as much as every call that is on its way could cost is still free
+            if (so_far := cost(d)) + at_once * most[0] >= usd:
+                raise providers.Spent(f"it has cost ${so_far:.2f}, and more could go over its cap of ${usd:g}. A higher one: --usd {max(1, round(2 * usd))}")
+            x = ask_model(m, system, prompt, before); most[0] = max(most[0], x.cost_usd or 0); return x
+        return ask_model(m, system, prompt, before)
+    def ask_model(m, system, prompt, before):
         own = {**({"temperature": had["temperature"]} if "temperature" in had and not m.get("judges") else {}), **(m.get("settings") or {})}
         if type(own.get("seed")) is int:                # with the same seed every time, asking again would only bring the same answer
             own["seed"] += abs(m["n"]) - 1
@@ -616,7 +766,7 @@ def at_home(spec, folder, at_once=2, log=print, begun=lambda d: None, first=None
     def tell(done, of, what=""):
         if time.time() - last[0] > 5 or done == of:
             last[0] = time.time(); log(f"{done} of {of} answers {what}".strip(), flush=True)
-    run(d, call, at_once=at_once, log=tell, first=first)
+    run(d, call, stopped=halt.exists, at_once=at_once, log=tell, first=first)
     return d
 
 
@@ -669,7 +819,10 @@ def apart(d):
                     continue
                 mean = sum(ds) / n; se = math.sqrt(sum((x - mean) ** 2 for x in ds) / (n - 1) / n) or 1 / n; z = T95[n - 2] if n - 2 < len(T95) else 1.96 + 2.4 / (n - 1); luck = paired(ds)
             else:                                       # an answer that is partly right counts as its part: that is never less careful, since such shares vary less than yes and no
-                (k, n1), (j, n2) = a[0], b[0]; n = min(n1, n2); mean = k / n1 - j / n2; x, y = (k + 1) / (n1 + 2), (j + 1) / (n2 + 2); se = math.sqrt(x * (1 - x) / (n1 + 2) + y * (1 - y) / (n2 + 2)); z = 1.96; luck = fisher(round(k), n1, round(j), n2)
+                (k, n1), (j, n2) = a[0], b[0]
+                if "same" in (spec["judge"] or {}):     # see table
+                    n1, n2, k, j = max(1, n1 // 2), max(1, n2 // 2), k / n1, j / n2; k, j = k * n1, j * n2
+                n = min(n1, n2); mean = k / n1 - j / n2; x, y = (k + 1) / (n1 + 2), (j + 1) / (n2 + 2); se = math.sqrt(x * (1 - x) / (n1 + 2) + y * (1 - y) / (n2 + 2)); z = 1.96; luck = fisher(round(k), n1, round(j), n2)
             out.append(dict(prompt=p, model=m, than=than, by=mean, low=max(-1, mean - z * se), high=min(1, mean + z * se), n=n, p=luck))
     early = done < of or bool(unjudged(d, spec))
     for x in out:
@@ -681,14 +834,14 @@ CHANCE = "The likely range covers chance, not the judge's mistakes."
 
 
 def printed(d):
-    spec = spec_of(d); out, rows = [spec["question"], "", *([f"Judged by {m['model']}, asked: {spec['judge']['ask']}", CHANCE + " Read some of its replies beside the answers.", ""] if (m := judge_of(spec)) else [])], apart(d); called = lambda m: spec["models"][m]["model"] + "".join(f", {k} {v if isinstance(v, (str, int, float)) else json.dumps(v)}" for k, v in {**({"effort": spec["models"][m]["effort"]} if spec["models"][m].get("effort") else {}), **(spec["models"][m].get("settings") or {})}.items())
+    spec = spec_of(d); out, rows = [spec["question"], "", *([early(spec["ended"], spec["times"]), ""] if spec.get("ended") else []), *([f"Judged by {m['model']}, asked: {spec['judge']['ask']}", CHANCE + " Read some of its replies beside the answers.", ""] if (m := judge_of(spec)) else [])], apart(d); called = lambda m: spec["models"][m]["model"] + "".join(f", {k} {v if isinstance(v, (str, int, float)) else json.dumps(v)}" for k, v in {**({"effort": spec["models"][m]["effort"]} if spec["models"][m].get("effort") else {}), **(spec["models"][m].get("settings") or {})}.items())
     for r in table(d):
         much = f"{r['showed']:g} of {r['judged']} showed it, likely {r['range'][0]:.1%} to {r['range'][1]:.1%}" if r["judged"] else f"{r['answered']} answers"
         out.append(f"{spec['prompts'][r['prompt']]['name']}, {called(r['model'])}: {much}" + "".join(f", {r[k]} {k}" for k in ("refused", "failed") if r[k]) + (f" ({r['empty']} of them empty)" if r["empty"] else "") + (f", {r['void']} without a verdict of the program" if r.get("void") else "") + (f", the judge could not tell for {r['unsure']}" if r.get("unsure") else "") + (f", {r['unjudged']} not judged yet: run it again" if r.get("unjudged") else "") + (f", {r['cut']} cut off by max_tokens" if r["cut"] else ""))
         for x in rows:
             if (x["prompt"], x["model"]) == (r["prompt"], r["model"]):
                 than = called(x["than"][1]) if x["than"][1] != x["model"] else spec["prompts"][x["than"][0]]["name"]
-                out.append(f"    {100 * x['by']:+.1f} points against {than}, likely {100 * x['low']:+.1f} to {100 * x['high']:+.1f}" + {"clear": ": more than luck", "maybe": f": may be luck, as one of {len(rows)} comparisons", "early": "", "unclear": ""}[x["held"]])
+                out.append(f"    {100 * x['by']:+.1f} points against {than}, likely {100 * x['low']:+.1f} to {100 * x['high']:+.1f}" + {"clear": ": more than chance", "maybe": f": may be chance, as one of {len(rows)} comparisons", "early": "", "unclear": ""}[x["held"]])
     n, (out_, usd) = d.execute("SELECT COUNT(*) FROM calls").fetchone()[0], d.execute("SELECT SUM(json_extract(usage, '$.output_tokens')), SUM(cost) FROM calls").fetchone()
     return "\n".join([*out, "", f"{n:,} calls, {out_ or 0:,} tokens written" + (f", ${usd:,.2f}" if usd else "")])
 

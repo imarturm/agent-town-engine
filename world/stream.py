@@ -1,8 +1,9 @@
 """Shows a run on this computer at Agent Town, while it runs or after its end. What leaves this computer: the log's rows, without
-your email address, name, folders and keys, and without the models' raw answers. Nothing is sent before you said yes once."""
+your email address, name, folders and keys, and without the models' raw answers. Nothing is sent before you chose once,
+when you connect a key: public, private or local (program.SHARE). What runs on a subscription is sent only by hand."""
 import json, os, pathlib, re, sys, threading, time
 
-from . import engine, experiment, sandbox, trial
+from . import engine, experiment, program, sandbox, trial
 from .db import TABLES, connect, fit, one
 from .hub import SITE, Hub, Refused
 from .site import scrub
@@ -28,42 +29,75 @@ def settings(**new):
     return have
 
 
+SHARE, HOW = program.SHARE, "python -m world share public, private or local"
+ABOUT = "where your runs go: public, private or local. Without a word it shows what you chose"
+
+
+def options(p):
+    p.add_argument("to", choices=tuple(SHARE), nargs="?", metavar="public|private|local")
+
+
+def key_():
+    return os.environ.get("AGENT_TOWN_KEY") or settings().get("key")
+
+
+def chosen():
+    """What was chosen once: public, private or local, or None. Older settings hold True or False."""
+    v = settings().get("stream")
+    return None if v is None else {True: "public", False: "local"}.get(v, v) if v in (True, False, *SHARE) else "local"
+
+
+def share(to=None, say=print):
+    """python -m world share: shows the choice, or changes it."""
+    if to:
+        settings(stream=to)
+    if not (to := chosen()):
+        return say(f"You have not chosen yet, so nothing is sent. Choose with: {HOW}")
+    lacks = [] if to == "local" else [x for x, there in ((f"a key from {SITE}/account/security in AGENT_TOWN_KEY", key_()), ("the address of the site in AGENT_TOWN_SITE", "AGENT_TOWN_SITE" in os.environ)) if not there]
+    say(f"You chose {to}. {SHARE[to]}" + (f"\nNothing is sent yet: that needs {' and '.join(lacks)}." if lacks else "") + f"\nTo change it: {HOW}")
+
+
 def ask(say=print, read=input):
-    """Asked once, on the first run at a keyboard. The answer stays until `python -m world stream on` or `off`."""
-    have = settings()
-    if "stream" in have:
-        return have["stream"] is True
-    if not sys.stdin.isatty():                          # somebody who has set these expects it to arrive
-        if os.environ.get("AGENT_TOWN_SITE") or os.environ.get("AGENT_TOWN_KEY"):
-            say("Nothing is sent to Agent Town, because you have not said yes yet and nobody can be asked here. To send your runs from now on: python -m world stream on")
-        return False
-    if "AGENT_TOWN_SITE" not in os.environ:                   # the site has no public address yet, so there is nowhere to send them
-        return False
-    say(f"\nShow your runs at Agent Town ({SITE}) while they run? Others can watch, talk about them and repeat them.\n"
-        "They are marked as run on your own computer. Your email address, name, folders and keys are taken out first.\n"
-        "You can change this at any time: python -m world stream off")
-    yes = read("Stream to Agent Town? [Y/n] ").strip().lower() in ("", "y", "yes")
-    if yes and not (have.get("key") or os.environ.get("AGENT_TOWN_KEY")):
-        key = read(f"Paste a key that may start experiments, from {SITE}/account (Enter: not now): ").strip()
+    """Where runs go, chosen once by a person: public, private or local. The answer stays until `python -m world share` changes it."""
+    if to := chosen():
+        return to
+    if "AGENT_TOWN_SITE" not in os.environ:             # the site has no public address yet, so there is nowhere to send them
+        return "local"
+    if not sys.stdin.isatty():                          # a script cannot choose for a person who may have unpublished work here
+        say(f"Nothing is sent to Agent Town, because you have not chosen yet where your runs go. Choose once: {HOW}")
+        return "local"
+    say("\nWhere should your runs go?\n\n" + "".join(f"  {w:<9}{says}{' Suggested.' if w == 'public' else ''}\n" for w, says in SHARE.items()) + f"""
+Public and private runs are sent to Agent Town ({SITE}) while they run. Your email address, name, folders and keys are taken out first.
+Nothing else is taken out, and the owner of the site can read private runs too.
+Runs on a subscription are never sent by themselves. You are asked only once. To change it later: {HOW}
+""")
+    to = None
+    while to not in SHARE:
+        to = read("Type public, private or local (Enter: public): ").strip().lower() or "public"
+    if to != "local" and not key_():
+        key = read(f"Sending needs a key. Make one at {SITE}/account/security that can start experiments, and paste it here (Enter: not now): ").strip()
         if not key:
             say("Nothing is sent. You are asked again next time.")
-            return False
+            return "local"
         settings(key=key)
-    settings(stream=yes)
-    return yes
+    settings(stream=to)
+    return to
 
 
 def wanted(a):
-    """Whether what starts now is shown at Agent Town: as this start says, or else as answered once."""
-    if a.no_stream:
-        return False
-    if not getattr(a, "stream", False):
-        return ask()
+    """Where what starts now goes: as this command says, or else as chosen once."""
+    if not a.share or a.share == "local":
+        return a.share or ask()
     if "AGENT_TOWN_SITE" not in os.environ:
         sys.exit("Say where to show it: set AGENT_TOWN_SITE to the address of Agent Town. With --local it stays on this computer")
-    if not (settings().get("key") or os.environ.get("AGENT_TOWN_KEY")):
-        sys.exit(f"Showing it needs a key that may start experiments, from {SITE}/account: set AGENT_TOWN_KEY. With --local it stays on this computer")
-    return True
+    if not key_():
+        sys.exit(f"Showing it needs a key that may start experiments, from {SITE}/account/security: set AGENT_TOWN_KEY. With --local it stays on this computer")
+    return a.share
+
+
+def shown(a):
+    """How something is shown that a person sends by hand: to everyone, unless they said private here or once for all."""
+    return a.share or ("private" if chosen() == "private" else "public")
 
 
 def company(a):
@@ -76,7 +110,7 @@ class Stream:
 
     def __init__(self, name, hub=None, access="public", title=None, reviewed=False, folder=None):
         self.name, self.dir, self.reviewed = name, folder or engine.run_dir(name), reviewed
-        self.hub, self.access, self.title = hub or Hub(key=os.environ.get("AGENT_TOWN_KEY") or settings().get("key")), access, title
+        self.hub, self.access, self.title = hub or Hub(key=key_()), access, title
         self.file, self.end, self.thread = self.dir / "stream.json", threading.Event(), None
         self.refused = False
         try:
@@ -89,6 +123,10 @@ class Stream:
     @property
     def link(self):
         return f"{self.hub.site}{self.page}{self.at['world']}"
+
+    @property
+    def until(self):
+        return "\n" + program.UNTIL if self.at.get("access") == "private" else ""
 
     def begin(self):
         if "world" in self.at:
@@ -104,7 +142,7 @@ class Stream:
         if whole and whole["arms"].get(x["arm"]) == x.get("change"):      # the file as it is now, unless it has become another experiment since
             x = {**x, "plan": {"base": {k: v for k, v in whole["base"].items() if k not in OWN}, "arms": whole["arms"], "against": whole.get("against") or {}}}
         said = self.hub.post("brought", **scrub.clean(dict(title=self.title or (f"{x['name']}: {x['arm']}, run {x['seed']}"[:80] if x else self.name), access=self.access, config={k: v for k, v in cfg.items() if k != "seed"}, system=system, models=[list(x) for x in crowd], reviewed=self.reviewed, stripped=scrub.knows(), experiment={k: v for k, v in x.items() if k in ("name", "arm", "seed", "question", "prediction", "change", "idea", "main", "planned", "repeats", "plan")} if x else None)))
-        self.keep(dict(site=self.hub.site, world=said["name"], have={}, loose={}))
+        self.keep(dict(site=self.hub.site, world=said["name"], access=self.access, have={}, loose={}))
 
     def keep(self, at):
         self.at = at
@@ -142,8 +180,11 @@ class Stream:
             self.keep({**self.at, "have": have, "loose": {**self.at["loose"], **{t: x[-1]["at"] for t, x in part.items() if t in LOOSE}}})
             n += sum(map(len, part.values()))
         if over:
-            self.hub.post(f"{self.base}/{self.at['world']}", over=True)
+            self.hub.post(f"{self.base}/{self.at['world']}", over=True, ended=self.ended())
         return n
+
+    def ended(self):
+        """Why it ended early, for a test whose owner said so."""
 
     def start(self, say=print):
         """Beside a run while it goes on. Whatever goes wrong here never touches the run."""
@@ -154,7 +195,7 @@ class Stream:
                     first = "world" not in self.at
                     self.send(); wait = None
                     if first:
-                        say(f"Live at {self.link}")
+                        say(f"Live at {self.link}{self.until}")
                 except Exception as e:
                     if str(e) != told:
                         told = str(e); say(f"Not shown at Agent Town: {told}. The run goes on.")
@@ -174,9 +215,22 @@ class Stream:
                 first = "world" not in self.at
                 self.send(over)
                 if first:
-                    say(f"To see at {self.link}")
+                    say(f"To see at {self.link}{self.until}")
         except Exception as e:
             say(f"The last part was not sent: {e}. Send it with: python -m world publish {self.name}")
+
+
+def guard(d):
+    """What to do with each row before it leaves. Where the owner's address was in the prompts (a Claude plan without a token), a text that hints at them stays here."""
+    spec = trial.spec_of(d)
+    if all(m["provider"] != "claude-plan" for m in trial.asked(spec)) or one(d, "SELECT value FROM meta WHERE key='address'") == "":
+        return lambda r: r
+    hints = scrub.hinting(json.dumps({k: v for k, v in spec.items() if k != "judge" or trial.judge_of(spec)}, ensure_ascii=False))
+    def held(k, v):
+        if k not in ("text", "reasoning", "sent", "error", "tool") or not hints(v):
+            return v
+        return trial.HELD if k != "tool" else json.dumps(dict(json.loads(v), input=None, output=trial.HELD))
+    return lambda r: {k: held(k, v) for k, v in r.items()}
 
 
 class Answers(Stream):
@@ -187,24 +241,41 @@ class Answers(Stream):
         super().__init__(folder.name, folder=folder, **more)
         self.idea, self.held = idea, held
 
+    def spec(self):
+        d = trial.connect(self.dir / "test.db", readonly=True)
+        try:
+            return trial.spec_of(d)
+        finally:
+            d.close()
+
+    def ended(self):
+        return (self.spec().get("ended") or {}).get("why")
+
     def begin(self):
         if "world" in self.at:
             return
-        d = trial.connect(self.dir / "test.db", readonly=True)
+        spec = self.spec()
+        if e := spec.pop("ended", None):                # as it was planned. The site ends it by the same rule, once all of it is there
+            spec["times"] = e["of"]
+        said = self.hub.post(self.base, **scrub.clean(dict(test={k: v for k, v in spec.items() if k not in ("parent", "seed")}, parent=spec.get("parent"), idea=self.idea, held=self.held, access=self.access, reviewed=self.reviewed, stripped=scrub.knows())))
+        self.keep(dict(site=self.hub.site, world=said["name"], access=self.access, have={}, loose={}))
+
+    def stop(self, over, say=print):
+        super().stop(over, say); d = trial.connect(self.dir / "test.db", readonly=True)
         try:
-            spec = trial.spec_of(d)
+            keep = guard(d); n = sum(trial.HELD in (r.get("text"), r.get("reasoning")) for r in (keep(dict(r)) for r in d.execute("SELECT text, reasoning FROM calls")))
         finally:
             d.close()
-        said = self.hub.post(self.base, **scrub.clean(dict(test={k: v for k, v in spec.items() if k not in ("parent", "seed")}, parent=spec.get("parent"), idea=self.idea, held=self.held, access=self.access, reviewed=self.reviewed, stripped=scrub.knows())))
-        self.keep(dict(site=self.hub.site, world=said["name"], have={}, loose={}))
+        if n:
+            say(f"{n} replies hint at your name or address, so their text stayed on this computer.")
 
     def parts(self):
         d = trial.connect(self.dir / "test.db", readonly=True)
         try:
-            part, n, long = {}, 0, 0
+            part, n, long = {}, 0, 0; keep = guard(d)
             for t in ("calls", "answers"):
                 for r in d.execute(f"SELECT * FROM {t} WHERE id>? ORDER BY id", (self.at["have"].get(t, 0),)):
-                    r = scrub.clean({c: v for c, v in dict(r).items() if v is not None}); size = len(json.dumps(r, ensure_ascii=False))
+                    r = scrub.clean(keep({c: v for c, v in dict(r).items() if v is not None})); size = len(json.dumps(r, ensure_ascii=False))
                     if part and (long + size > PART or n >= ROWS):
                         yield part
                         part, n, long = {}, 0, 0
@@ -218,7 +289,6 @@ class Answers(Stream):
 def try_out(a):
     """python -m world test FILE: ask the models on this computer or through one's own keys, and show it at Agent Town if the person wants that."""
     file = pathlib.Path(a.file); spec = json.loads(file.read_text()); idea, access, held = spec.pop("idea", None), spec.pop("access", None), spec.pop("held", None)
-    private = a.private or access == "private"
     try:
         if isinstance(spec.get("items"), dict):
             spec["items"] = trial.from_file(spec["items"], file.parent)
@@ -226,7 +296,7 @@ def try_out(a):
         who = [(m["provider"], m["model"]) for m in trial.asked(spec)]; why = hush(who, "Look through the answers, then run the same command with --reviewed")
         if a.reviewed and why and ("OpenAI" in why or "say so" in why):
             why = None
-        yes = not a.try_ and wanted(a); live = None; began = time.monotonic()
+        to = "local" if a.try_ else wanted(a); to = "private" if to == "public" and access == "private" else to; yes = to != "local"; live = None; began = time.monotonic()
         try:
             trial.check(spec)
         except trial.Bad as e:
@@ -237,10 +307,10 @@ def try_out(a):
         def begun(d):
             nonlocal live
             if yes and not why:
-                live = Answers(folder, idea, held, access="private" if private else "public", reviewed=a.reviewed).start()
+                live = Answers(folder, idea, held, access=to, reviewed=a.reviewed).start()
         over = False
         try:
-            d = trial.at_home(spec, engine.DATA / "tests", a.at_once, begun=begun, first=a.try_); over = True
+            d = trial.at_home(spec, engine.DATA / "tests", a.at_once, begun=begun, first=a.try_, end_=a.end, usd=a.usd); over = trial.progress(d, trial.spec_of(d))[0] >= trial.progress(d, trial.spec_of(d))[1]
         finally:
             if live:
                 live.stop(over)
@@ -254,14 +324,16 @@ def try_out(a):
 
 
 def program_too(a):
-    """An experiment with any program, with the same site, key and answer to the question about streaming as runs have."""
-    from . import engine, program
-    show = not a.no_stream and not a.table and a.slurm is None and a.job is None and (a.send or wanted(a))      # --send is a yes by itself, like publish
-    key = os.environ.get("AGENT_TOWN_KEY") or settings().get("key")
-    if show and not key and not a.send:
-        print(f"Nothing is sent to Agent Town: that needs a key that may start experiments, from {SITE.rstrip('/')}/account, in AGENT_TOWN_KEY")
-    elif show and not a.send and (a.try_ or a.only_arm is not None or a.only_seed is not None):
-        print("Nothing is sent to Agent Town while you run only a part. The same command with --send sends what is there")
+    """An experiment with any program, with the same site, key and choice of where it goes as runs have."""
+    if a.table or a.slurm is not None or a.job is not None:
+        a.share, a.publish = "local", False
+    else:
+        a.share = shown(a) if a.publish else wanted(a)
+    show, key = a.share != "local", key_()
+    if show and not key and not a.publish:
+        print(f"Nothing is sent to Agent Town: that needs a key that may start experiments, from {SITE.rstrip('/')}/account/security, in AGENT_TOWN_KEY")
+    elif show and not a.publish and (a.try_ or a.only_arm is not None or a.only_seed is not None):
+        print("Nothing is sent to Agent Town while you run only a part. To show what is there, use --publish instead of --try, --only-arm or --only-seed")
     program.main(a, engine.DATA, SITE.rstrip("/"), key if show else None)
 
 

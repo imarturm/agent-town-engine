@@ -1,12 +1,12 @@
 """Run one question as several worlds at once: every arm with every seed. A file holds
 {name, question, prediction, rounds, seeds, base, arms}. An arm changes the base config; all else
 stays the same. Each arm is compared with the first one, or with the arm that `against` names for it. The prediction is required and is saved in every run before its first turn."""
-import hashlib, json, re, statistics, subprocess, sys, time
+import hashlib, importlib.util, json, re, statistics, subprocess, sys, time
 
-from . import engine, goods, honesty, influence, program, sandbox, voice, wealth
+from . import engine, goods, honesty, influence, sandbox, voice, wealth
 from .db import connect, fit, one
 from .engine import merged
-from .program import CLEAR, JOINED, chance, compared, effect, moment, other, weigh      # one rule for all kinds of experiments
+from .program import CLEAR, JOINED, chance, compared, effect, moment, other, weigh  # noqa: F401  one rule for all kinds of experiments, which the site takes from here
 from .whatif import PAUSED, after
 
 
@@ -31,11 +31,11 @@ ARMS = 50                                               # the most variants that
 
 
 def file_of(name, new=None):
-    """The file of an experiment as it was last started on this computer, so that a run can be sent with all that its experiment compares (stream.py). new: keep this one."""
+    """The file of an experiment as it was last started on this computer, so that a run can be sent with all that its experiment compares (stream.py). new: keep this one, and return where."""
     f = engine.DATA / "experiments" / "plans" / (hashlib.sha256(str(name).encode()).hexdigest()[:16] + ".json")
     if new is not None:
         f.parent.mkdir(parents=True, exist_ok=True); f.write_text(json.dumps(new))
-        return new
+        return f
     try:
         return json.loads(f.read_text())
     except (OSError, ValueError):
@@ -64,21 +64,48 @@ def begun(name, cfg):
     old = json.loads(f.read_text()); old.pop("places", None); old["features"].pop("places", None)      # a part that no world used and that is gone
     return within(old, json.loads(json.dumps(merged(cfg))))
 
+
+HALTED = "the whole experiment was stopped"
+
+
+def halt(spec):
+    """Stop the whole experiment: no further run starts, and those under way stop after the calls that are on their way. Returns their names. Starting it again goes on."""
+    file_of(spec["name"], spec).with_suffix(".stop").touch(); return hold(spec)
+
+
+def hold(spec):
+    going = [n for n, r in rounds(spec).items() if r < spec["rounds"] and not (engine.DATA / n / "stop").exists()]
+    for n in going:
+        (engine.DATA / n / "stop").write_text(HALTED)
+    return going
+
+
 def start(spec, at_once=4, more=()):
     """Run them all, at_once at a time. more: words for the command of each run, such as --local. Each is an ordinary run: it survives restarts, has its own off switch, and running this again continues."""
+    folder = engine.DATA / "experiments"; mark = file_of(spec["name"], spec).with_suffix(".stop")
+    with sandbox.alone(mark.with_suffix(".lock"), "this experiment is running already, in another window or program"):
+        mark.unlink(missing_ok=True); play(spec, folder, mark, at_once, more)
+
+
+def play(spec, folder, mark, at_once, more):
     todo, live = list(configs(spec).items()), {}
-    folder = engine.DATA / "experiments"
-    folder.mkdir(parents=True, exist_ok=True); file_of(spec["name"], spec)
+    if any(a.get("provider") == "claude-plan" for _, c in todo for a in c["agents"]) and importlib.util.find_spec("world.claude_plan"):
+        from .claude_plan import runs_ahead
+        print(runs_ahead(dict(todo), engine.DATA), flush=True)
     if len(spec["arms"]) > ARMS:
         print(f"Agent Town shows experiments of up to {ARMS} variants. This one has {len(spec['arms'])}, so it can only stay on this computer.", flush=True)
     while todo or live:
+        if mark.exists():
+            if todo:
+                print(f"{time.strftime('%H:%M:%S')} the experiment was stopped. {len(todo)} runs did not start", flush=True)
+            todo.clear(); hold(spec)                    # also a run that had only just begun
         while todo and len(live) < at_once:
             name, cfg = todo.pop(0)
             f = folder / f"{name}.json"
             f.write_text(json.dumps(cfg, indent=2))
             stop = engine.DATA / name / "stop"
-            if stop.exists() and stop.read_text() == PAUSED:
-                stop.unlink()                       # made by whatif.py, stopped until somebody starts it like this
+            if stop.exists() and stop.read_text() in (PAUSED, HALTED):
+                stop.unlink()                       # made by whatif.py or stopped with all the others, until somebody starts it like this
             live[name] = subprocess.Popen([sys.executable, "-m", "world", "run", name, *([] if begun(name, cfg) else ["--config", str(f)]), "--wait", *more], cwd=sandbox.ROOT, stdout=open(folder / f"{name}.log", "a"), stderr=subprocess.STDOUT)
             print(f"{time.strftime('%H:%M:%S')} started {name}", flush=True)
         for name, p in list(live.items()):
@@ -235,7 +262,7 @@ def table(spec):
     going = [f"{n} ({r} of {spec['rounds']} rounds)" for n, r in rounds(spec).items() if r < spec["rounds"]]
     return "\n".join([f"Question: {spec['question']}", f"Predicted: {spec['prediction']}", "",
         "Each cell: the median run (lowest to highest run), n runs. p: how often a difference this large from the variant it is compared with would come up by chance, " + ("if the futures were dealt to the two sides at random. They all begin at one moment of one run, so they speak about that moment, not about agents in general." if moment(spec) else "from runs that share a seed."),
-        "CLEAR means that luck among all these comparisons does not explain it: p at most .05, shared out among the variants, and for a measure that was not named beforehand also among 50 measures.",
+        "CLEAR means that chance among all these comparisons does not explain it: p at most .05, shared out among the variants, and for a measure that was not named beforehand also among 50 measures.",
         "Compared with: " + ", ".join(f"{a} with {against.get(a, arms[0])}" for a in arms[1:]) + ".", *(["Left out because they are not finished: " + ", ".join(going) + "."] if going else []),
         "", "| | " + " | ".join(arms) + " |", "|---|" + "---|" * len(arms), *rows])
 

@@ -4,7 +4,7 @@ import base64, json, logging, os, re, time, urllib.parse
 import httpx2
 
 from . import models
-from .providers import Down, LimitReached, Provider, Response, Unavailable
+from .providers import Down, LimitReached, Provider, Response
 
 MAX_TOKENS = 16_000      # reasoning and answer together, unless a run or an agent has another number
 MOST_TOKENS = 128_000    # the most a run can set; what a model itself can do is in models.most

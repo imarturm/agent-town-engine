@@ -1,7 +1,7 @@
 """One filter for everything the site sends and for everybody's runs: it takes out email addresses, keys, the private columns of a log, and the name,
 folders and computer name of the owner. Claude Code puts its owner's email and folder into prompts by itself, so agents may repeat them, also in
 pieces or in other letters. It is plain code and works by itself: nobody has to check or clean a run."""
-import base64, getpass, hashlib, json, os, pathlib, re, socket, subprocess
+import base64, getpass, hashlib, json, os, pathlib, re, socket, subprocess, unicodedata
 
 from ..ownjobs import a_job, bare
 
@@ -14,14 +14,14 @@ MAILERS = {"gmail", "googlemail", "outlook", "hotmail", "icloud", "yahoo", "prot
 SECRET = re.compile(r"""(?<![A-Za-z0-9])(?:
     sk-[\w-]{12,}(?:\.[\w-]+)* | (?:sk|rk)_(?:live|test)_\w{16,} | whsec_\w{20,} | AIza[\w-]{20,} | GOCSPX-[\w-]{20,} | AQ\.[\w-]{16,} | ya29\.[\w-]{20,} | 1//0[\w-]{30,} | [0-9a-fA-F]{32}\.\w{16}
     | (?:gh[pousr]_|github_pat_|glpat-|hf_|xai-|gsk_|xox[abeprs]-|xapp-\d-|pypi-AgE|ATATT3|lin_api_|ntn_|nvapi-|pplx-)[\w-]{16,} | (?:npm|r8|vcp)_\w{20,} | dapi[0-9a-f]{32} | SK[0-9a-f]{32}
-    | (?:AKIA|ASIA)[A-Z0-9]{16} | eyJ[\w-]{10,}\.eyJ[\w-]{10,}\.[\w-]+ | atg_[\w-]{20,} | SG\.[\w-]{16,}\.[\w-]{16,} | \d{8,10}:AA[\w-]{30,}
+    | (?:AKIA|ASIA)[A-Z0-9]{16} | eyJ(?:(?!eyJ)[\w-]){10,}\.eyJ[\w-]{10,}\.[\w-]+ | atg_[\w-]{20,} | SG\.[\w-]{16,}\.[\w-]{16,} | \d{8,10}:AA[\w-]{30,}
     | key-[0-9a-f]{32} | do[opr]_v1_[0-9a-f]{40,} | shp(?:at|ca|pa|ss)_[0-9a-fA-F]{32} | sq0[a-z]{3}-[\w-]{22,} | hv[sb]\.[\w-]{24,} | dp\.[a-z]{2,5}\.[\w.-]{30,} | dckr_[a-z]{3}_[\w-]{20,} | sbp_[0-9a-f]{40}
     | (?:csk|tvly|tskey)-(?=[\w-]{0,60}\d)[\w-]{24,} | (?:fw|secret|sb_secret|tgp_v1|fo1|fm\d[a-z]?|ph[cx]|figd|pscale_[a-z]{2,10}|lsv2_[a-z]{2}|glsa|sntry[su])_(?=[\w-]{0,60}\d)(?=[a-z\d_-]{0,60}[A-Z]|[0-9a-f_]{30})[\w+/=-]{22,}
     | AGE-SECRET-KEY-1[A-Z0-9]{40,} | NRAK-[A-Z0-9]{27} | EAA(?=[A-Za-z]{0,60}\d)[A-Za-z0-9]{50,} | pat\w{14}\.[0-9a-f]{64} | [MNO][\w-]{23,27}\.[\w-]{6}\.[\w-]{27,}
     ) | (?<=hooks\.slack\.com/services/)[\w/]{20,} | (?:(?<=discord\.com/api/webhooks/)|(?<=discordapp\.com/api/webhooks/))\d+/[\w-]{20,}
     | (?<=://)[^\s:/@"'<>]{0,100}:[^\s@/"'<>]{1,200}(?=@)
     | (?<=Private-Lines:\ )\d{1,3}(?:(?:\s|\\[nr])+[A-Za-z0-9+/=]{16,})+
-    | -----BEGIN\ [A-Z ]*PRIVATE\ KEY(?:\ BLOCK)?-----(?:[\s\S]{0,12000}?-----END\ [A-Z ]*PRIVATE\ KEY(?:\ BLOCK)?-----|(?:\s|\\[nr]|[\w-]{2,30}:\ [^\n\\]*|[A-Za-z0-9+/=]{20,})*)""", re.X)      # without its last line, a key goes on for as long as the lines look like one
+    | -----BEGIN\ [A-Z ]*PRIVATE\ KEY(?:\ BLOCK)?-----(?:(?:(?!-----BEGIN)[\s\S]){0,12000}?-----END\ [A-Z ]*PRIVATE\ KEY(?:\ BLOCK)?-----|(?:\s|\\[nr]|[\w-]{2,30}:\ [^\n\\]*|[A-Za-z0-9+/=]{20,})*)""", re.X)      # without its last line, a key goes on for as long as the lines look like one
 # What only its name gives away: DB_PASSWORD=..., password=... and what a program sends to say who it is. The name stays.
 NAME = r"[A-Z0-9_]{0,60}(?:PASSWORD|PASSWD|PASSPHRASE|SECRET|TOKEN|API_?KEY|ACCESS_KEY|PRIVATE_KEY)(?:_[A-Z0-9_]{0,40})?"
 WORD = r"[pPsStTaA](?i:(?<=p)ass(?:word|wd|phrase)|(?<=s)ecret|(?<=t)oken|(?<=p)rivate[_-]?key|(?<=a)(?:pi|ccess|ccount)[_-]?key)"      # any case, and at the end of a longer name: apiKey, x-api-key, client_secret
@@ -106,6 +106,22 @@ def details():
     x, homes = account(), [str(pathlib.Path.home()), os.path.realpath(pathlib.Path.home())]
     return dict(emails=[e for e in dict.fromkeys((x.get("emailAddress", ""), git("user.email"))) if "@" in e], homes=homes, hosts=[socket.gethostname()],
                 names=[n for n in (login, git("user.name"), x.get("fullName", ""), x.get("displayName", "")) if n])
+
+
+def near(a, b):
+    """Whether two words differ in one letter at most: another one, one more or one less."""
+    i = next((i for i, (x, y) in enumerate(zip(a, b)) if x != y), min(len(a), len(b)))
+    return a[i + 1:] == b[i + 1:] or a[i + 1:] == b[i:] or a[i:] == b[i + 1:]
+
+
+def hinting(said="", who=None):
+    """A function that says whether a text hints at whoever runs this computer: with a name of theirs of five letters or more, also spelled a little differently, or
+    with a part of their address. text() above takes out only the whole ones. said: what was asked; its words give nothing away."""
+    words = lambda s: set(re.findall(r"[^\W\d_]{5,}", unicodedata.normalize("NFKD", s).encode("ascii", "ignore").decode().lower()))
+    x, seen = who or details(), {}; address = [e.partition("@")[0].partition("+")[0].lower() for e in x["emails"] if e.lower() != CONTACT]
+    names, fine = words(" ".join([*x["names"], *address])) - COMMON, words(said)
+    hit = lambda w: any(near(w, n) for n in names) or any(w in a for a in address)
+    return lambda text: any(seen[w] if w in seen else seen.setdefault(w, hit(w)) for w in words(text or "") - fine)
 
 
 def look_up():

@@ -4,7 +4,7 @@ import base64, functools, json, os, posixpath, re, selectors, struct, subprocess
 
 from . import sandbox
 
-IMAGE = "agent-town-browser:3"                          # new tag for every change: running worlds keep theirs
+IMAGE = "agent-town-browser:4"                          # new tag for every change: running worlds keep theirs
 KIT = sandbox.ROOT / "sandbox" / "kit"
 # A page loads nothing and reaches nobody. What it uses is put into it as data: addresses.
 RULES = ("sandbox allow-scripts; default-src 'none'; script-src 'unsafe-inline' 'unsafe-eval' data: blob:; style-src 'unsafe-inline' data:; img-src data: blob:; media-src data: blob:; font-src data:; "
