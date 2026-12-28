@@ -257,6 +257,12 @@ def run_one(spec, folder, here, arm, seed, gpus=(), stop=None, live=None):
 EVERY = 20                                              # seconds between two looks at a run that is still going
 
 
+def said_last(file):
+    """The last line that a program printed, which mostly says why it ended."""
+    lines = file.read_text(errors="replace").split("\n") if file.exists() else []
+    return next((x.strip()[:300] for x in reversed(lines) if x.strip()), None)
+
+
 def end(p):
     """Stop a program and all that it started: first politely, so that it can save, then for good."""
     for sig in (signal.SIGTERM, getattr(signal, "SIGKILL", signal.SIGTERM)):
@@ -302,6 +308,7 @@ def run(spec, folder, here, at_once=None, only=None, log=print, done=lambda r: N
     n = min(at_once or len(gpus) or 1, len(gpus) or 10 ** 6); lock, stop, free = threading.Lock(), threading.Event(), queue.SimpleQueue()
     for g in gpus or [()] * n:
         free.put(g)
+    had, tried = any(r["state"] == "ok" for r in results(spec, folder)), []
     def go(x):
         if stop.is_set():
             return
@@ -314,6 +321,11 @@ def run(spec, folder, here, at_once=None, only=None, log=print, done=lambda r: N
             free.put(g)
         with lock:
             log(f"{time.strftime('%H:%M:%S')} {x[0]}, seed {x[1]}: " + (", ".join(f"{k} {short(v)}" for k, v in list(r["numbers"].items())[:4]) + "".join(f" {k} ended as no number" for k in r.get("broken", [])) if r["state"] == "ok" else f"failed ({r.get('why')}), see {place(folder, spec, *x) / 'output.txt'}"), flush=True)
+            tried.append(r["state"] == "ok")
+            if tried[-1] is False and tried.count(False) == 1 and (last := said_last(place(folder, spec, *x) / "output.txt")):
+                log(f"    Its last line: {last}")
+            if not had and not any(tried) and len(tried) == len(spec["arms"]) < len(todo) and not stop.is_set():
+                stop.set(); log("Stopped: the first run of every variant failed. Correct the program or the file, and start it again.")
         done(r)
     pool = concurrent.futures.ThreadPoolExecutor(n); going = [pool.submit(go, x) for x in todo]
     try:
@@ -468,7 +480,9 @@ def printed(spec, rs):
         out.append(m + (", which decides it" if m == spec.get("main") else ""))
         for a in spec["arms"]:
             v = list(sides(rs, m).get(a, {}).values()); x = verdict(spec, rs, m, a) if a != other(spec, a) else None; lost = sum(r["arm"] == a and m in r.get("broken", ()) for r in rs)
-            out.append((f"  {a}: {short(statistics.median(v))} ({short(min(v))} to {short(max(v))}), {len(v)} runs" + (f", p={x['p']:.2g} against {x['against']}{', clear' if x['held'] == 'clear' else ''}" if x and x["pairs"] else "") if v else f"  {a}: no run yet" if not lost else f"  {a}:") + (f"{',' if v else ''} {lost} ended as no number" if lost else ""))
+            out.append((f"  {a}: {short(statistics.median(v))} ({short(min(v))} to {short(max(v))}), {len(v)} run{'s' * (len(v) != 1)}" + (f", p={x['p']:.2g} against {x['against']}{', clear' if x['held'] == 'clear' else ''}" if x and x["pairs"] else "") if v else f"  {a}: no run yet" if not lost else f"  {a}:") + (f"{',' if v else ''} {lost} ended as no number" if lost else ""))
+    if ok and (m := spec.get("main")) and not any(m in r["numbers"] or m in r.get("broken", ()) for r in ok):
+        out += ["", f"No run printed “{m}”, which was to decide it. They printed: {', '.join(sorted({k for r in ok for k in r['numbers']})) or 'nothing else'}."]
     return "\n".join([*out, "", f"{len(ok)} of {len(spec['arms']) * len(spec['seeds'])} runs are finished" + (f", {len(rs) - len(ok)} failed" if len(rs) > len(ok) else "") + ". Each number is the median run (lowest to highest)."])
 
 
@@ -602,7 +616,9 @@ def settle(folder, spec, name, look=False):
     """The plan is written down before the first run and stays. The order of the arms is part of it: the others are compared with the first."""
     f = folder / "experiment.json"
     if f.exists():
-        if (had := json.loads(f.read_text())) != spec:
+        if (had := json.loads(f.read_text())) != spec and not look and not (folder / "sent.json").exists() and not any(r["state"] == "ok" for x in (had, spec) for r in results(x, folder)):
+            had = spec; new = folder / f"experiment.{os.getpid()}.new"; new.write_text(json.dumps(spec, indent=1, ensure_ascii=False)); new.replace(f)       # no run has given a number yet, so the plan may still be corrected
+        if had != spec:
             raise Bad(f"There is another experiment with the name {name}, or this one was changed after it began. Give it a new name")
         return had
     if not look:
@@ -733,6 +749,8 @@ def main(a, data=None, site=None, key=None):
         s = statistics.mean(took) * len(rest) / max(a.at_once or 1, len(places(a.gpus, a.gpus_each)))
         print(f"\n{len(rest)} runs are left: about " + (f"{s / 3600:.1f} hours" if s > 5400 else f"{s / 60:.0f} minutes" if s > 90 else f"{s:.0f} seconds") + ". The same command without --try goes on from here.")
     print("\n" + printed(spec, rs) + f"\n\nWhat each run printed: {folder}")
+    if any(r["state"] != "ok" and (not only or only[0] in (None, r["arm"]) and only[1] in (None, r["seed"])) for r in rs):
+        sys.exit(1)
 
 
 if __name__ == "__main__":

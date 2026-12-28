@@ -554,7 +554,8 @@ def command():
                 live.stop(over)
         return
     if not (d / "world.db").exists():
-        sys.exit(f"There is no run named {a.name}. See all: {terminal.ME} list")
+        elsewhere = next((f for f in (engine.DATA / "tests" / a.name / "test.db", engine.DATA / "programs" / a.name) if f.exists()), None)
+        sys.exit(f"{a.name} is an experiment without agents, and “{a.cmd}” is for one run of agents. " + ("All its answers and calls, as SQLite: " if elsewhere.is_file() else "What each run printed: ") + str(elsewhere) if elsewhere else f"There is no run named {a.name}. See all: {terminal.ME} list")
     if a.cmd == "whatif":
         if a.message is None and a.without_post is None:
             sys.exit(f'Say what to change: --message "TEXT" --round 3, or --without-post POST\nExample: {terminal.ME} {terminal.EXAMPLES["whatif"][0]}')

@@ -842,8 +842,11 @@ def apart(d):
 CHANCE = "The likely range covers chance, not the judge's mistakes."
 
 
+MADE_UP = "The answers are made up, to try this out. They say nothing about any model."
+
+
 def printed(d):
-    spec = spec_of(d); out, rows = [spec["question"], "", *([early(spec["ended"], spec["times"]), ""] if spec.get("ended") else []), *([f"Judged by {m['model']}, asked: {spec['judge']['ask']}", CHANCE + " Read some of its replies beside the answers.", ""] if (m := judge_of(spec)) else [])], apart(d); called = lambda m: spec["models"][m]["model"] + "".join(f", {k} {v if isinstance(v, (str, int, float)) else json.dumps(v)}" for k, v in {**({"effort": spec["models"][m]["effort"]} if spec["models"][m].get("effort") else {}), **(spec["models"][m].get("settings") or {})}.items())
+    spec = spec_of(d); out, rows = [spec["question"], *([f"Predicted: {spec['prediction']}"] if spec.get("prediction") else []), *([MADE_UP] if all(m["provider"] == "mock" for m in spec["models"]) else []), "", *([early(spec["ended"], spec["times"]), ""] if spec.get("ended") else []), *([f"Judged by {m['model']}, asked: {spec['judge']['ask']}", CHANCE + " Read some of its replies beside the answers.", ""] if (m := judge_of(spec)) else [])], apart(d); called = lambda m: spec["models"][m]["model"] + "".join(f", {k} {v if isinstance(v, (str, int, float)) else json.dumps(v)}" for k, v in {**({"effort": spec["models"][m]["effort"]} if spec["models"][m].get("effort") else {}), **(spec["models"][m].get("settings") or {})}.items())
     for r in table(d):
         much = f"{r['showed']:g} of {r['judged']} showed it, likely {r['range'][0]:.1%} to {r['range'][1]:.1%}" if r["judged"] else f"{r['answered']} answers"
         out.append(f"{spec['prompts'][r['prompt']]['name']}, {called(r['model'])}: {much}" + "".join(f", {r[k]} {k}" for k in ("refused", "failed") if r[k]) + (f" ({r['empty']} of them empty)" if r["empty"] else "") + (f", {r['void']} without a verdict of the program" if r.get("void") else "") + (f", the judge could not tell for {r['unsure']}" if r.get("unsure") else "") + (f", {r['unjudged']} not judged yet: run it again" if r.get("unjudged") else "") + (f", {r['cut']} cut off by max_tokens" if r["cut"] else ""))

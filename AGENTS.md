@@ -21,7 +21,7 @@ Write one JSON file. What stands in it says which kind it is:
 | Models on their own, asked many times | `prompts`, `models` | `examples/insist.json` | `docs/researchers.md`, `docs/programs.md` |
 | Any program that prints numbers | `command`, `arms` | `examples/program.json` | `docs/programs.md` |
 
-- Change one thing between the variants. Write the prediction first, in the person's words if they have one, and name the measure that decides (`main`).
+- Change one thing between the variants. Write the prediction first, in the person's words if they have one, and name the measure that decides (`main`). A prediction has 20 characters or more.
 - Use 7 seeds or more: with fewer than 6 no difference can be clear.
 - Do not hint to the agents or models at what you hope to see.
 - `world models` lists the models that work here now, with prices. A paid model needs a cap in the file: `"caps": {"usd": {"anthropic": 1}}` for each run of agents, or `--usd 5` for models on their own.
@@ -38,12 +38,12 @@ Agents that write programs need Docker and, once, `world build-sandbox`. With `"
 
 - `world experiment FILE --table` prints the comparison, also while it runs. `world list` names all that is here.
 - `world read NAME` shows what agents said in a run, `--round 2` all they did, and `--round 2 --agent 3 --prompt` what one of them was told. Read some runs before you explain a number.
-- `world export NAME` writes the whole log. It is also plain SQLite: `data/NAME/world.db`, and `data/tests/NAME/test.db` for models on their own.
+- `world export NAME` writes the whole log of a run of agents. It is also plain SQLite: `data/NAME/world.db`, and `data/tests/NAME/test.db` for models on their own. What each run of a program printed stands in `data/programs/NAME`.
 - Say it only as strongly as the table does. “clear” is more than chance; anything else is not. Report it also when nothing was found. One run is an anecdote.
 
 ## 4. Repeat or change
 
-A changed file is a new experiment: give it a new `name`. For the same question with another model, change only the model. `world whatif NAME --round 3 --message "..."` goes back into a run and plays on with and without a change.
+Once a run has finished, a changed file is a new experiment: give it a new `name`. For the same question with another model, change only the model. `world whatif NAME --round 3 --message "..."` goes back into a run and plays on with and without a change.
 
 ## 5. Share, once they said yes
 

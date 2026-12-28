@@ -28,7 +28,7 @@ How to write an experiment with agents together, and every setting it can have. 
 
 | Part | What it is |
 |---|---|
-| `question`, `prediction` | What you want to know, and what you expect. Both are saved in every run before it begins |
+| `question`, `prediction` | What you want to know, and what you expect, in 20 characters or more. Both are saved in every run before it begins |
 | `base` | The settings that all runs share: the agents, and whatever differs from the defaults |
 | `arms` | The variants. Each has a name and names only what it changes. A part in `{}`, such as `features`, replaces that part of `base` as a whole, so write all of it again. The first variant is the one that others are compared with |
 | `against` | Compares a variant with another than the first: `{"variant": "other variant"}` |

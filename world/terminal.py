@@ -84,7 +84,7 @@ def after(*steps):
 def unpack(to="."):
     """The files that the package brings along, for people and for AI agents. What is there already stays as it is."""
     to, new, kept = pathlib.Path(to), 0, []
-    for f in sorted(f for part in ("AGENTS.md", "CLAUDE.md", "docs", "examples") for f in [sandbox.ROOT / part, *(sandbox.ROOT / part).rglob("*")] if f.is_file()):
+    for f in sorted(f for part in ("AGENTS.md", "CLAUDE.md", "docs", "examples") for f in [sandbox.ROOT / part, *(sandbox.ROOT / part).rglob("*")] if f.is_file() and "__pycache__" not in f.parts):       # pip leaves compiled files beside the examples
         at = to / f.relative_to(sandbox.ROOT); s = f.read_text()
         if f.suffix == ".md":
             s = re.sub(r" Without `\.venv`: .*", "", s).replace(".venv/bin/python -m world", ME).replace("python -m world", ME).replace("`data/", f"`{engine.DATA}/")      # true for the way it was started here
@@ -135,6 +135,8 @@ def listed(name=None):
         x = (cfg.get("experiment") or {}).get("name"); groups.setdefault(x, []).append((n, cfg)) if x else alone.append((n, cfg))
     if name is not None:
         if name not in groups:
+            if any((engine.DATA / part / os.path.basename(name)).is_dir() for part in ("tests", "programs")):
+                return print(f"“{name}” has no runs of agents. Its results: {ME} read {quoted(name)}")
             sys.exit(f"There is no experiment “{name}” with runs of agents here. See all: {ME} list")
         for n, cfg in groups[name]:
             print(f"{n}\n    {cfg['experiment']['arm']}, seed {cfg['experiment']['seed']}: {state(n, cfg)[1]}")
@@ -166,7 +168,7 @@ def read(a):
         spec = json.loads(folder.read_text()); return print(program.printed(spec, program.results(spec, folder.parent)) + f"\n\nWhat each run printed: {folder.parent}")
     if spec := experiment.file_of(a.name):
         print(experiment.table(spec, a.all)); return after((f"list {quoted(a.name)}", "the names of its runs"))
-    near = difflib.get_close_matches(a.name, [n for n, _ in runs()], 1); sys.exit(f"There is nothing named {a.name} here." + (f" Did you mean {near[0]}?" if near else "") + f" See all: {ME} list")
+    near = difflib.get_close_matches(a.name, [n for n, _ in runs()] + [f.parent.name for f in [*engine.DATA.glob("tests/*/test.db"), *engine.DATA.glob("programs/*/experiment.json")]] + [c["experiment"]["name"] for _, c in runs() if c.get("experiment")], 1); sys.exit(f"There is nothing named {a.name} here." + (f" Did you mean {near[0]}?" if near else "") + f" See all: {ME} list")
 
 
 def quoted(s):

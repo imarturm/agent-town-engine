@@ -327,6 +327,11 @@ def short(v):
 SHOWN = 5                                               # measures in the table besides the one that decides, unless all are asked for
 
 
+def made_up(spec):
+    who = [a for c in configs(spec).values() for a in c.get("agents") or []]
+    return bool(who) and all(a.get("provider") == "mock" for a in who)
+
+
 def table(spec, every=False):
     """What came out, in words for a terminal: first what decides, then the measures that differ most between the variants. every: all of them."""
     c, arms, against, main = compare(spec), list(spec["arms"]), spec.get("against") or {}, spec.get("main"); rows, same = [], 0
@@ -342,7 +347,8 @@ def table(spec, every=False):
             lines.append((a, *((short(statistics.median(v)), f"{short(min(v))} to {short(max(v))}", f"{len(v)} run" + ("s" if len(v) != 1 else " ")) if v else ("-", "", "")),
                           f"p={x['p']:.2g}" + {"clear": ", clear", "few": ", too few runs", "maybe": ", may be chance"}.get(x["held"], "") + (f", against {against[a]}" if a in against else "") if x["pairs"] else ""))
         rows.append((m != main, 0 if every else least, m, lines))
-    rows.sort(key=lambda r: r[:2]); shown = rows if every else rows[:SHOWN + (bool(rows) and not rows[0][0])]; out = [spec["question"], f"Predicted: {spec['prediction']}"]
+    rows.sort(key=lambda r: r[:2]); shown = rows if every else rows[:SHOWN + (bool(rows) and not rows[0][0])]; shown += [r for r in rows if r[2] in (spec.get("measures") or {}) and r not in shown]       # what the file itself counts is always there
+    out = [spec["question"], f"Predicted: {spec['prediction']}", *(["The agents are made up, to try this out. They say nothing about any model."] if made_up(spec) else [])]
     wide = [max((len(l[i]) for r in shown for l in r[3]), default=0) for i in range(4)]; wide[0] = min(wide[0], 34)
     for other_, _, m, lines in shown:
         out += ["", m + ("" if other_ else ", which decides it")]
