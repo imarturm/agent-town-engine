@@ -9,6 +9,11 @@ KIT = sandbox.ROOT / "sandbox" / "kit"
 # A page loads nothing and reaches nobody. What it uses is put into it as data: addresses.
 RULES = ("sandbox allow-scripts; default-src 'none'; script-src 'unsafe-inline' 'unsafe-eval' data: blob:; style-src 'unsafe-inline' data:; img-src data: blob:; media-src data: blob:; font-src data:; "
          "worker-src data: blob:; connect-src data: blob:; form-action 'none'; base-uri 'none'; webrtc 'block'")
+# Browsers do not know the last of these rules yet, and a direct connection (WebRTC) asks no other. So the page does not get what opens one, and no frame of its own, which would come with a new one.
+SHUT = """<script>(() => { for (const k of ["RTCPeerConnection", "webkitRTCPeerConnection", "mozRTCPeerConnection", "RTCDataChannel", "RTCIceTransport", "WebTransport"]) try { Object.defineProperty(window, k, { value: undefined, writable: false, configurable: false }); } catch { delete window[k]; }
+const FRAMES = "iframe, frame, object, embed, fencedframe", away = n => { if (n.nodeType !== 1 && n.nodeType !== 11) return; if (n.matches && n.matches(FRAMES)) return n.remove(); n.querySelectorAll(FRAMES).forEach(e => e.remove()); for (const e of n.querySelectorAll("*")) if (e.shadowRoot) watch(e.shadowRoot); if (n.shadowRoot) watch(n.shadowRoot); };
+const Watch = MutationObserver, seen = new WeakSet(), see = Watch.prototype.observe, watch = root => { if (seen.has(root)) return; seen.add(root); see.call(new Watch(xs => { for (const x of xs) x.addedNodes.forEach(away); }), root, { childList: true, subtree: true }); away(root); };
+const made = Element.prototype.attachShadow; Element.prototype.attachShadow = function (o) { const root = made.call(this, o); watch(root); return root; }; watch(document); })();</script>"""
 KINDS = dict(js="text/javascript", mjs="text/javascript", css="text/css", json="application/json", svg="image/svg+xml", html="text/html")
 # The libraries, by the name a page uses. The first two are modules (import), the others make a global name.
 MODULES = {"three": "three/three.module.js", "three/core": "three/three.core.js", "cannon-es": "cannon-es.js"}
@@ -77,6 +82,15 @@ def first(html, script):
     """The page with this before any script of its own."""
     at = next((html.find(">", m.end()) + 1 for x in (HEAD, HTML, DOCTYPE) if (m := x.search(html))), 0)
     return html[:at] + script + html[at:]
+
+
+BEGINS = re.compile(r"(?:\s|<!--(?!-?>).*?--!?>)*<!doctype[^>]*>", re.I | re.S)
+
+
+def shut(html):
+    """The page with SHUT before everything in it, so that no script of its own can stand ahead of it."""
+    m = BEGINS.match(html); at = m.end() if m else 0
+    return html[:at] + SHUT + html[at:]
 
 
 def wav(rate, samples):

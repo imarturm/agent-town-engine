@@ -20,6 +20,7 @@ DEFAULTS = dict(
 NEW = ("notebook", "project", "impossible", "pages", "goods", "folder", "web", "play", "checks", "computer")
 CHECKED = ("post", "reply", "message", "transfer", "give", "write_file", "write_chronicle", "place", "remove", "submit_job", "publish_skill", "pledge")
 MOST_CHECKS = 3
+LARGE = 40_000_000                                      # characters of one file in a run with a computer: 30 megabytes, since four of them hold three bytes
 MOST_LOG = 4 * 10 ** 9                                  # bytes. Every version of every file is kept, so a program that rewrites a large one for ever would fill the disk
 
 
@@ -338,7 +339,7 @@ class Work(goods.Goods):
         said, new = [], {}
         for name, text in r["new"].items():
             try:
-                if self.path_of(name) == name and len(text) <= lim["file_chars"] and text != have.get(name):
+                if self.path_of(name) == name and len(text) <= lim["file_chars"] + 200 and text != have.get(name):
                     new[name] = text if text.startswith("data:") else self.clean(text)
             except self.refused:
                 pass

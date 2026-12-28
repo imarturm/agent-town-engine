@@ -101,6 +101,8 @@ def merged(cfg):
         raise ValueError(f"{', '.join(low)}: credits are whole numbers from 0")
     # A plain world has posts, memory, code, jobs and transfers only. features can override single parts.
     c["features"] = {**{k: c["preset"] == "rich" for k in RICH}, "jobs": True, "credits": True, "code": True, "history": False, **dict.fromkeys(place.NEW + work.NEW + power.NEW + tools.NEW, False), **(cfg.get("features") or {})}
+    if c["features"]["computer"] and "file_chars" not in (cfg.get("pages") or {}):      # what a computer makes is larger than what is written by hand: 30 megabytes
+        c["pages"]["file_chars"] = work.LARGE
     if c["wording"] == "plain" and "kinds" not in (cfg.get("goods") or {}):
         c["goods"]["kinds"] = ["A", "B", "C"]
     if c.get("shift"):

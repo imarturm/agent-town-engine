@@ -10,6 +10,7 @@ from .site import scrub
 
 HERE = pathlib.Path(os.environ.get("MODEL_EXPERIMENTS_SETTINGS") or mine(".model-experiments.json")).absolute()
 EVERY, PART, ROWS = 5, 1_500_000, 2000                  # seconds between two looks; characters and rows sent at once
+WHOLE = 4_600_000                                       # characters of a file that can still be sent
 LEFT = {"meta", "joins", "leaves", "labels", "alerts", "moments"}
 OWN = {"seed", "max_rounds", "caps", "sandbox", "accept_account_details_in_prompt", "plan_max_utilization", "mock"}      # settings of this computer, or that the site is told in another way
 LOOSE = {"done", "offer_results", "payments"}           # their numbers do not count up
@@ -104,6 +105,12 @@ def company(a):
     return [a["provider"] or "", a["model"] or ""]
 
 
+def small(r):
+    """A shared file that is too large to send stays here, and the site says so."""
+    s = r.get("text", "")
+    return r if len(s) <= WHOLE else {**r, "text": s[:s.index(",") + 1] if s.startswith("data:") else f"This file has {len(s):,} characters, too many to send. It is on the computer that made the run."}
+
+
 class Stream:
     """One run on its way to the site."""
     base, page = "brought", "/worlds/"
@@ -158,7 +165,7 @@ class Stream:
                 since, last = self.at["have"].get(t, 0), self.at["loose"].get(t, "")
                 rows = d.execute(f"SELECT * FROM {t} WHERE at>=? ORDER BY at", (last,)) if t in LOOSE else d.execute(f"SELECT * FROM {t} WHERE {k}>? ORDER BY {k}", (since,))
                 for r in rows:
-                    r = scrub.clean({c: v for c, v in dict(r).items() if v is not None})
+                    r = {c: v for c, v in dict(r).items() if v is not None}; r = scrub.clean(small(r) if t == "files" else r)
                     size = len(json.dumps(r, ensure_ascii=False))
                     if part and (long + size > PART or n >= ROWS):
                         yield part
