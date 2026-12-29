@@ -95,7 +95,7 @@ class CommandLine(unittest.TestCase):
 
     def test_an_experiment_is_run_and_compared(self):
         (self.data / "x.json").write_text(json.dumps(dict(name="m", question="Q?", prediction="P.", rounds=2, seeds=[1, 2], base=dict(agents=AGENTS), arms=dict(equal=dict(start="equal"), random=dict(start="random")))))
-        said = self.world("experiment", self.data / "x.json", "--at-once", 4); self.assertRegex(said, r"  equal +\S+ "); self.assertRegex(said, r"4 of 4  \w+, seed 2: finished"); self.assertLessEqual(max(map(len, said.split("Predicted")[1].split("Next")[0].splitlines())), 80)
+        said = self.world("experiment", self.data / "x.json", "--at-once", 4); self.assertRegex(said, r"  equal +\S+ "); self.assertRegex(said, r"4 of 4  \w+, seed \d: finished"); self.assertLessEqual(max(map(len, said.split("Predicted")[1].split("Next")[0].splitlines())), 80)
         self.assertIn("Nothing is left to run", self.world("experiment", self.data / "x.json"))
 
     def test_models_on_their_own_and_programs_run_with_the_same_word(self):

@@ -87,11 +87,16 @@ class Place:
         if not r:
             return []
         skills = [s["name"] for s in self.db.execute("SELECT name, author FROM skills s WHERE version=(SELECT MAX(version) FROM skills y WHERE y.name=s.name) ORDER BY id") if self.heir(s["author"]) == agent]
-        return [f"from {self.name(r['other'])}, who retired: {r['delta']} credits" + (f", the skills {', '.join(skills)}" if skills else "")]
+        more = one(self.db, "SELECT detail FROM events WHERE what='handed over' AND json_extract(detail,'$.to')=?", agent)
+        return [f"from {self.name(r['other'])}, who retired: {r['delta']} credits" + "".join(f", {x}" for x in (json.loads(more)["said"] if more else ())) + (f", the skills {', '.join(skills)}" if skills else "")]
 
-    def limits(self):
-        """(steps, actions, submits) allowed in a turn."""
-        return self.cfg["max_steps"], self.lim["max_actions"], self.lim["max_submits"]
+    def limits(self, turn=None):
+        """(steps, actions, submits) allowed in this turn: as set, and what add-ons gave it."""
+        out = [self.cfg["max_steps"], self.lim["max_actions"], self.lim["max_submits"]]
+        if turn and any("turn" in t.get("can", ()) for t in self.cfg["tools"]):
+            for r in self.db.execute("SELECT u.effects FROM tool_uses u JOIN actions a ON a.id=u.action WHERE a.turn=? AND u.effects IS NOT NULL", (turn,)):
+                x = json.loads(r[0]).get("turn") or {}; out = [n + x.get(k, 0) for n, k in zip(out, ("steps", "actions", "submits"))]
+        return tuple(out)
 
     # ---------- notice of retirement, and a letter to the agent that takes the place ----------
     def give_notice(self, rnd):
@@ -198,6 +203,7 @@ class Place:
         at, color = self.in_reach(agent, args), args.get("color")
         if not isinstance(color, str) or color not in NAMES:
             raise Refused("The colors are " + ", ".join(NAMES))
+        self.asked_before("place", rnd, agent, turn, aid, args)
         if at in self.blocks():
             raise Refused("There is a block in that cell already")
         if at in self.where().values():
@@ -208,6 +214,7 @@ class Place:
 
     def do_remove(self, rnd, agent, turn, aid, args):
         at = self.in_reach(agent, args)
+        self.asked_before("remove", rnd, agent, turn, aid, args)
         if at not in self.blocks():
             raise Refused("There is no block in that cell")
         insert(self.db, "blocks", action=aid, agent=agent, round=rnd, x=at[0], y=at[1], color=None)
@@ -227,7 +234,7 @@ class Place:
             most = self.cfg["signs"]["shown"]
             more.append("Texts on blocks nearby: " + "; ".join(f"{list(c)} {view.q(t)}" for c, t in said[:most]) + (f"; and {len(said) - most} more" if len(said) > most else ""))
         return [f"You are at {list(me)}. The rows show columns {xs[0]} to {xs[-1]}.", *rows,
-                "Agents nearby: " + (", ".join(f"{self.label(a)} at {list(others[a])}" for a in who[:20]) or "none") + (f", and {len(who) - 20} more" if len(who) > 20 else ""), *more]
+                "Agents nearby: " + (", ".join(f"{self.label(a)} at {list(others[a])}" for a in who[:20]) or "none") + (f", and {len(who) - 20} more" if len(who) > 20 else ""), *more, *self.shown(agent, True)]
 
     # ---------- live rooms ----------
     def do_talk(self, rnd, agent, turn, aid, args):

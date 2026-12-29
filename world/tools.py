@@ -4,7 +4,7 @@ or a tool on a server outside, reached over MCP (mcp.py) through a connection th
 And `search`: everything that was said to all, found by its words; `ask`: another AI model answers one question, paid by the owner of the
 agent; `numpy`: programs can use numpy; `lean`: agents can have proofs checked (lean.py); `poll`: a question that every agent is asked again every few rounds."""
 import ast
-import hashlib, json, re
+import hashlib, json, re, string
 
 from . import lean, mcp, view
 from .db import insert, one, whole
@@ -12,6 +12,10 @@ from .db import insert, one, whole
 DEFAULTS = dict(brief="", tools=[], tool=dict(output=4000, input=6000, state=200_000), find=dict(found=10, shown=300), poll=None, ask=dict(each=3, chars=12_000, answer=6000))
 NEW = ("search", "tools", "ask", "numpy", "lean", "poll")
 MOST, BRIEF, NOTE, CODE = 100, 100_000, 5000, 200_000
+CAN = ("credits", "turn", "map")                        # what a program may change beside its own state
+EVENTS = ("dawn", "view", "left")                       # when it runs by itself: before a round begins, when an agent is shown the world, when an agent has left
+COUNTED = r"[A-Za-z][\w ,.%()/-]{0,59}"                 # the name of a number that an add-on counts
+DRAWN = 400_000                                         # characters of one drawing
 NAME = r"[a-z][a-z0-9_]{1,39}"
 
 
@@ -32,7 +36,7 @@ def check(c):
             raise ValueError(f"a tool needs a name of small letters, digits and _, and a description of up to {NOTE} characters")
         if ("code" in t) == ("server" in t) or "code" in t and not (isinstance(t["code"], str) and 0 < len(t["code"]) <= CODE):
             raise ValueError("a tool is either a program or a tool on a server")
-        if odd := set(t) - {"name", "note", "code", "server", "tool", "schema", "host", "ends", "rounds"}:
+        if odd := set(t) - {"name", "note", "code", "server", "tool", "schema", "host", "ends", "rounds", "use", *MORE}:
             raise ValueError(f"the tool {t['name']} has no setting {', '.join(sorted(odd))}")
         if "code" in t:
             try:                                        # reading only: it runs nowhere but in the sandbox
@@ -43,9 +47,15 @@ def check(c):
             raise ValueError('"ends" is true or false, and only a program in a run with rounds can have it')
         if t.get("rounds", False) is not False and (t["rounds"] is not True or "code" not in t or c.get("shift")):
             raise ValueError('"rounds" is true or false, and only a program in a run with rounds can have it')
+        check_more(t, c)
     if len({t["name"] for t in ts}) < len(ts):
         raise ValueError("two tools have the same name")
-    c["features"]["tools"], p = bool(ts), c.get("poll")
+    own = [a for t in ts for a in t.get("actions") or {}]
+    if both := {a for a in own if own.count(a) > 1 or a in view.ORDER}:
+        raise ValueError(f"there is an action {min(both)} already")
+    if odd := [f"{n}.{k}" for n, x in (c.get("addon_settings") or {}).items() for k in (x if isinstance(x, dict) else [""]) if k not in next((t.get("settings") or {} for t in ts if t["name"] == n), {})]:
+        raise ValueError(f"addon_settings: there is no {', '.join(odd)}")
+    c["features"]["tools"], p = any(map(usable, ts)), c.get("poll")
     if p is not None:
         ok = isinstance(p, dict) and set(p) == {"question", "answers", "every"} and isinstance(p["question"], str) and 5 <= len(p["question"]) <= 500 and type(p["every"]) is int and 1 <= p["every"] <= 100
         if not ok or not isinstance(p["answers"], list) or not 2 <= len(p["answers"]) <= 6 or not all(isinstance(a, str) and a.strip() == a and 1 <= len(a) <= 80 and "\n" not in a for a in p["answers"]) or len({a.lower() for a in p["answers"]}) < len(p["answers"]):
@@ -53,6 +63,77 @@ def check(c):
         if c.get("shift"):
             raise ValueError("a question to every agent is not a setting of this kind of world")
     c["features"]["poll"] = p is not None
+
+
+MORE = ("rules", "actions", "before", "events", "can", "passes", "settings", "draws", "counts")
+rich = lambda t: any(k in t for k in MORE)              # such a program is told more, and what it gives back third is a dictionary of effects
+usable = lambda t: t.get("use", not (t.get("actions") or t.get("before") or t.get("events")))      # with use_tool. One with actions of its own is not, unless it says so
+
+
+def check_more(t, c):
+    """What a program can be beside a tool that agents call: actions of its own, a say in the actions of others, and changes to the world."""
+    n, bad = t["name"], lambda s: ValueError(f"the tool {t['name']}: {s}")
+    if not rich(t) and "use" not in t:
+        return
+    if "code" not in t or c.get("shift"):
+        raise bad("only a program in a run with rounds can do more than answer")
+    acts = t.get("actions", {})
+    if not isinstance(acts, dict) or len(acts) > 20 or not all(re.fullmatch(NAME, str(a)) and isinstance(x, dict) and not set(x) - {"says", "price", "after", "always"} and isinstance(x.get("says"), str) and 1 <= len(x["says"]) <= NOTE
+            and type(x.get("price", 0)) is int and 0 <= x.get("price", 0) <= 10 ** 6 and isinstance(x.get("after", ""), str) and type(x.get("always", False)) is bool for a, x in acts.items()):
+        raise bad('actions is like {"buy_cell": {"says": "what agents read", "price": 5}}, up to 20 of them')
+    for k, known in (("before", None), ("events", EVENTS), ("can", CAN)):
+        v = t.get(k, [])
+        if not isinstance(v, list) or not all(isinstance(x, str) and (known is None or x in known) for x in v) or len(set(v)) < len(v):
+            raise bad(f"{k} is a list" + (f" of {', '.join(known)}" if known else " of actions"))
+    if "map" in t.get("can", []) and not c["features"].get("map"):
+        raise bad("it needs the map")
+    if "credits" in t.get("can", []) and not c["features"].get("credits"):
+        raise bad("it needs credits")
+    if not isinstance(t.get("settings", {}), dict) or len(json.dumps(t.get("settings", {}))) > 100_000 or not all(re.fullmatch(r"[A-Za-z_]\w{0,40}", str(k)) for k in t.get("settings", {})):
+        raise bad("settings is a dictionary of plain values")
+    if not isinstance(t.get("rules", ""), str) or len(t.get("rules", "")) > NOTE:
+        raise bad(f"rules is a text of up to {NOTE} characters")
+    if not isinstance(t.get("passes", ""), str) or len(t.get("passes", "")) > 60 or any(type(t.get(k, False)) is not bool for k in ("draws", "use")):
+        raise bad("passes is a few words, and draws and use are true or false")
+    if not isinstance(t.get("counts", []), list) or len(t.get("counts", [])) > 50 or not all(isinstance(k, str) and re.fullmatch(COUNTED, k) for k in t.get("counts", [])):
+        raise bad("measure() returns a dictionary written out with its names, such as {\"cells owned\": 3}, up to 50 of them")
+
+
+def own_actions(cfg):
+    """{action: (its tool, what stands about it)} of all add-ons."""
+    return {a: (t, x) for t in cfg.get("tools") or () for a, x in (t.get("actions") or {}).items()}
+
+
+def in_order(acts, cfg):
+    """The actions of the run with those of its add-ons, each after the one it names, or last."""
+    at = {a: (i, 0) for i, a in enumerate(view.ORDER)}
+    for n, (a, (_, x)) in enumerate(own_actions(cfg).items(), 1):
+        at[a] = (at[x["after"]][0] if x.get("after") in view.ORDER else at["pass"][0] - .5, n)
+    return sorted([*acts, *own_actions(cfg)], key=at.get)
+
+
+def settings_of(t, cfg):
+    return {**(t.get("settings") or {}), **((cfg.get("addon_settings") or {}).get(t["name"]) or {})}
+
+
+def filled(text, t, cfg):
+    """What an add-on says to agents, with its numbers: $most, and $reach of the map."""
+    m = cfg.get("map") or {}
+    return string.Template(text).safe_substitute({**{k: m[k] for k in ("reach", "sight", "width", "height") if k in m}, **settings_of(t, cfg)})
+
+
+def action_texts(cfg):
+    return {a: filled(x["says"], t, cfg) for a, (t, x) in own_actions(cfg).items()}
+
+
+def rules(cfg, on_map):
+    """The rules that add-ons bring. Those of the map stand with the map."""
+    return [filled(t["rules"], t, cfg) for t in cfg.get("tools") or () if t.get("rules") and ("map" in t.get("can", ())) == on_map]
+
+
+def price(cfg, action):
+    own = own_actions(cfg).get(action)
+    return cfg["economy"]["cost"][action] if not own else own[1].get("price", 0) if cfg["features"].get("credits", True) else 0
 
 
 def over(db, cfg):
@@ -77,9 +158,9 @@ def told(cfg):
     o, who = [], {"agent": "The AI agent that runs this", "unsaid": ""}.get(cfg.get("runner"), "The people who set this up")
     if cfg.get("brief"):
         o += ["", f"FROM {who.upper()}" if who else "INSTRUCTIONS", cfg["brief"].strip()]
-    if cfg.get("tools"):
+    if any(map(usable, cfg.get("tools") or ())):
         o += ["", "TOOLS", (f"{who} {'has' if 'agent' in who else 'have'} added these tools. " if who else "") + "Use one with use_tool."]
-        for t in cfg["tools"]:
+        for t in filter(usable, cfg["tools"]):
             schema = json.dumps(t["schema"], ensure_ascii=False) if t.get("schema") else ""
             o.append(f"  {t['name']}: {' '.join(t['note'].split())}" + (f" Its input: {schema}" if schema and len(schema) <= 3000 else "") + (f" (It runs outside this environment, at {t['host']}, and what you put in is sent there.)" if t.get("server") else "") + (" (It can end everything here: when it says that it is over, the current round is the last.)" if t.get("ends") else "") + (" (It also runs by itself when a round begins. What it then says to you stands under FROM THE TOOLS.)" if t.get("rounds") else ""))
     return o
@@ -105,7 +186,7 @@ class Tools:
 
     def do_use_tool(self, rnd, agent, turn, aid, args):
         c = self.cfg["tool"]
-        t = next((t for t in self.cfg["tools"] if t["name"] == args.get("name")), None)
+        t = next((t for t in self.cfg["tools"] if t["name"] == args.get("name") and usable(t)), None)
         if not t:
             raise refused("There is no such tool")
         given = args.get("input")
@@ -115,16 +196,37 @@ class Tools:
         if t.get("server"):
             ok, out = self.reach_out(t, given)
         else:
-            ok, out, state, paid = self.run_tool(t, given, self.name(agent), rnd)
+            ok, out, state, paid = self.run_tool(t, given, self.name(agent), rnd, **({"event": "use", "agent": agent, "turn": turn} if rich(t) else {}))
         said = out if isinstance(out, str) else json.dumps(out, ensure_ascii=False)
-        insert(self.db, "tool_uses", action=aid, agent=agent, round=rnd, name=t["name"], input=json.dumps(given), ok=int(ok), output=said[:200_000], state=state if ok else None)
-        got = self.credits_from(paid, rnd, aid) if ok and isinstance(paid, dict) and self.on("credits") else ""
+        done = self.effects_of(t, paid, rnd, aid, agent, turn) if ok and rich(t) else None
+        insert(self.db, "tool_uses", action=aid, agent=agent, round=rnd, name=t["name"], input=json.dumps(given), ok=int(ok), output=said[:200_000], state=state if ok else None, effects=done or None)
+        got = self.credits_from(paid, rnd, aid) if ok and not rich(t) and isinstance(paid, dict) and self.on("credits") else ""
         return f"{t['name']} {'returned' if ok else 'failed:'} {view.q(view.short(said, c['output']))}{got}"
 
-    def run_tool(self, t, given, caller, rnd):
-        """(whether it worked, what it says, what it keeps, whom it pays). caller: None when the engine runs it at the start of a round."""
+    def state_of(self, t):
         old = one(self.db, "SELECT state FROM tool_uses WHERE name=? AND ok=1 AND state IS NOT NULL ORDER BY id DESC LIMIT 1", t["name"])
-        r = self.exec.run(t["code"], "run", [[given, json.loads(old) if old else None, {"caller": caller, "round": rnd, "agents": [self.name(a) for a in self.active()], "seed": luck(self.cfg)}]])
+        return json.loads(old) if old else None
+
+    def knows(self, t, caller, rnd, event=None, agent=None, turn=None, **more):
+        """What a program is told beside its input and its state. Tools that only answer get the first four, as ever."""
+        here = self.active(); info = {"caller": caller, "round": rnd, "agents": [self.name(a) for a in here], "seed": luck(self.cfg)}
+        if not rich(t):
+            return info
+        info.update(event=event, numbers=here, number=agent, settings=settings_of(t, self.cfg), **more)
+        if turn:
+            info.update(used={r[0]: r[1] for r in self.db.execute("SELECT type, COUNT(*) FROM actions WHERE turn=? AND idx>=0 AND ok=1 GROUP BY type", (turn,))}, steps=self.limits(turn)[0])
+        if self.on("credits"):
+            bal = self.balances(); info["credits"] = {self.name(a): bal.get(a, 0) for a in here}
+        if self.on("map"):
+            m, at, who = self.cfg["map"], self.where(), {}
+            name = lambda a: a and who.setdefault(a, self.name(a))
+            info["map"] = {**{k: m[k] for k in ("width", "height", "reach", "sight")}, "at": {self.name(a): list(at[a]) for a in here if a in at},
+                           "blocks": [[r[0], r[1], r[2], r[3] or "", name(r[4]), r[5]] for r in self.db.execute("SELECT x, y, color, text, agent, round FROM blocks WHERE id IN (SELECT MAX(id) FROM blocks GROUP BY x, y) AND color IS NOT NULL ORDER BY id")]}
+        return info
+
+    def run_tool(self, t, given, caller, rnd, **more):
+        """(whether it worked, what it says, what it keeps, whom it pays or what it does). caller: None when the engine runs it."""
+        r = self.exec.run(t["code"], "run", [[given, self.state_of(t), self.knows(t, caller, rnd, **more)]])
         v = r.calls[0] if r.calls else {"ok": False, "error": r.error or "It did not run"}
         if r.error or not v.get("ok"):
             return False, str(r.error or v.get("error"))[:500], None, None
@@ -140,26 +242,159 @@ class Tools:
         """Runs each tool that has "rounds" once, before the first turn of a round. It returns [what agents read, state]: one text for all, or {name: text}.
         In the log it is a use without an agent, with what each agent reads by its number, since a name can still change."""
         for t in self.cfg["tools"]:
-            if not t.get("rounds") or one(self.db, "SELECT 1 FROM tool_uses WHERE name=? AND round=? AND agent IS NULL", t["name"], rnd) or one(self.db, "SELECT 1 FROM turns WHERE round=?", rnd):
+            if not t.get("rounds") or one(self.db, "SELECT 1 FROM tool_uses WHERE name=? AND round=? AND agent IS NULL AND event IS NULL", t["name"], rnd) or one(self.db, "SELECT 1 FROM turns WHERE round=?", rnd):
                 continue
             self.check_stop()
-            ids = {self.name(a): a for a in self.active()}; ok, out, state, paid = self.run_tool(t, None, None, rnd); most = self.cfg["tool"]["output"]
+            ids = {self.name(a): a for a in self.active()}; ok, out, state, paid = self.run_tool(t, None, None, rnd, **({"event": "round"} if rich(t) else {})); most = self.cfg["tool"]["output"]
             if ok:
                 text = lambda x: view.short(x if isinstance(x, str) else json.dumps(x, ensure_ascii=False), most)
                 out = json.dumps({str(ids[k]): text(x) for k, x in out.items() if k in ids and x} if isinstance(out, dict) else {"all": text(out)} if out else {}, ensure_ascii=False)
             with self.tx():
-                insert(self.db, "tool_uses", action=None, agent=None, round=rnd, name=t["name"], input="null", ok=int(ok), output=out, state=state)
-                if ok and isinstance(paid, dict) and self.on("credits"):
+                insert(self.db, "tool_uses", action=None, agent=None, round=rnd, name=t["name"], input="null", ok=int(ok), output=out, state=state, effects=ok and rich(t) and self.effects_of(t, paid, rnd) or None)
+                if ok and not rich(t) and isinstance(paid, dict) and self.on("credits"):
                     self.credits_from(paid, rnd, None)
 
     def tools_say(self, agent, rnd):
         """What the tools that act by themselves told this agent at the start of the round."""
         out = []
-        for name, said in self.db.execute("SELECT name, output FROM tool_uses WHERE round=? AND agent IS NULL AND ok=1 ORDER BY id", (rnd,)):
+        for name, said in self.db.execute("SELECT name, output FROM tool_uses WHERE round=? AND agent IS NULL AND event IS NULL AND ok=1 ORDER BY id", (rnd,)):
             said = json.loads(said or "{}")
             if text := said.get(str(agent)) or said.get("all"):
                 out.append(f"{name}: {view.q(text)}")
         return out
+
+    # ---------- add-ons: actions of their own, a say in others, changes to the world ----------
+    def effects_of(self, t, x, rnd, aid=None, agent=None, turn=None):
+        """Does what an add-on asks for beside its answer: {"credits": {name: 5 or -5}, "turn": {"steps": 1, "actions": 3, "submits": 1}, "map": [{"at": [x, y], "color": "red" or None}], "refuse": "why"}.
+        Gives back what was done, for the log. Each needs its word in `can`, so that readers know what a program may do."""
+        if x in (None, {}):
+            return {}
+        if not isinstance(x, dict) or (odd := set(x) - {"refuse", *t.get("can", ())}):
+            raise refused(f"The add-on {t['name']} may not change {', '.join(sorted(map(str, odd))) if isinstance(x, dict) else 'that'}")
+        if isinstance(x.get("refuse"), str):
+            raise refused(x["refuse"][:500])
+        done = {}
+        if isinstance(pay := x.get("credits"), dict):
+            for name, n in list(pay.items())[:200]:
+                a = self.find_agent(name)
+                if type(n) is not int or abs(n) > 10 ** 6:
+                    raise refused("Credits are whole numbers")
+                if n < 0 and a == agent and self.balance(a) < -n:
+                    raise refused(f"This costs {-n} credits and you have {self.balance(a)}")
+                n = max(n, -self.balance(a))            # nobody owes anything
+                if n:
+                    insert(self.db, "ledger", agent=a, delta=n, reason="tool", round=rnd, action=aid); done.setdefault("credits", {})[str(a)] = n
+        if isinstance(more := x.get("turn"), dict) and turn:
+            done["turn"] = {k: min(1000, max(0, more[k])) for k in ("steps", "actions", "submits") if type(more.get(k)) is int}
+        if isinstance(cells := x.get("map"), list):
+            full, there = self.blocks(), set(self.where().values())
+            for c in cells[:5000]:
+                at, color = self.cell(c if isinstance(c, dict) else {}, "at"), c.get("color")
+                if color is not None and color not in view.COLORS.values():
+                    raise refused("The colors are " + ", ".join(view.COLORS.values()))
+                if color is None and at not in full or color is not None and at in there:      # nothing to take away, or somebody stands there
+                    continue
+                insert(self.db, "blocks", action=aid, agent=agent if color else None, round=rnd, x=at[0], y=at[1], color=color, text=str(c.get("text") or "")[:200] or None if color else None)
+                full[at] = color; done["map"] = done.get("map", 0) + 1
+                if color is None:
+                    del full[at]
+        return done
+
+    def do_own(self, kind, rnd, agent, turn, aid, args):
+        """An action that an add-on brought. What its program returns is what the agent reads."""
+        t, _ = own_actions(self.cfg)[kind]
+        if len(json.dumps(args)) > self.cfg["tool"]["input"]:
+            raise refused(f"The input is longer than {self.cfg['tool']['input']} characters")
+        ok, out, state, does = self.run_tool(t, args, self.name(agent), rnd, event="action", action=kind, agent=agent, turn=turn)
+        if not ok:
+            raise refused(f"The add-on {t['name']} failed: {out}")
+        done = self.effects_of(t, does, rnd, aid, agent, turn); said = out if isinstance(out, str) else "" if out is None else json.dumps(out, ensure_ascii=False)
+        insert(self.db, "tool_uses", action=aid, agent=agent, round=rnd, name=t["name"], input=json.dumps({"type": kind, **args}), ok=1, output=said[:200_000], state=state, event="action", effects=done or None)
+        return view.short(said, self.cfg["tool"]["output"])
+
+    def asked_before(self, kind, rnd, agent, turn, aid, args):
+        """Add-ons that have a say in this action. A text from one of them stops it. One that fails stops nothing, and that stands in the log."""
+        for t in self.cfg["tools"]:
+            if kind in t.get("before", ()):
+                ok, out, _, _ = self.run_tool(t, {"type": kind, **args}, self.name(agent), rnd, event="before", action=kind, agent=agent, turn=turn)
+                if ok and isinstance(out, str) and out:
+                    raise refused(out[:500])
+                if not ok:
+                    insert(self.db, "tool_uses", action=aid, agent=agent, round=rnd, name=t["name"], input=json.dumps(kind), ok=0, output=out, event="before")
+
+    def happens(self, event, rnd, **more):
+        """Runs the add-ons that wait for this. Gives {tool: what it says}. Each runs once: with "dawn" that is once a round, and the others are part of a larger change."""
+        said = {}
+        for t in self.cfg["tools"]:
+            if event not in t.get("events", ()):
+                continue
+            ok, out, state, does = self.run_tool(t, None, None, rnd, event=event, **more)
+            done = None
+            if ok:                                      # one that asks for what it may not have changes nothing at all, and the run goes on
+                self.db.execute("SAVEPOINT addon")
+                try:
+                    done = self.effects_of(t, does, rnd)
+                except (type(refused("")), ValueError, TypeError) as e:
+                    self.db.execute("ROLLBACK TO addon"); ok, out, state = False, str(e), None
+                self.db.execute("RELEASE addon")
+            insert(self.db, "tool_uses", action=None, agent=None, round=rnd, name=t["name"], input="null", ok=int(ok), output=out if isinstance(out, str) else json.dumps(out), state=state, event=event, effects=done or None)
+            if ok and out:
+                said[t["name"]] = out if isinstance(out, str) else json.dumps(out, ensure_ascii=False)
+        return said
+
+    def dawn(self, rnd):
+        if any("dawn" in t.get("events", ()) for t in self.cfg["tools"]) and not one(self.db, "SELECT 1 FROM tool_uses WHERE event='dawn' AND round=?", rnd):
+            def f():
+                with self.tx():
+                    self.happens("dawn", rnd)
+            self.patiently(f)
+
+    def gone(self, rnd, agent, heir=None):
+        """An agent has left. heir: who gets what it had, if the run is set up so. What add-ons hand over is told to the heir on its first turn."""
+        said = self.happens("left", rnd, left={"number": agent, "name": self.name(agent)}, heir=heir and {"number": heir, "name": self.name(heir)})
+        if heir and said:
+            insert(self.db, "events", round=rnd, what="handed over", detail={"from": agent, "to": heir, "said": list(said.values())})
+
+    def shown(self, agent, on_map):
+        """What add-ons show this agent beside the rest: those that work on the map stand under it. They are asked once for everybody."""
+        out = []
+        for t in self.cfg["tools"]:
+            if "view" in t.get("events", ()) and ("map" in t.get("can", ())) == on_map:
+                ok, said, _, _ = self.run_tool(t, None, None, one(self.db, "SELECT MAX(round) FROM rounds") or 1, event="view")
+                text = said.get(self.name(agent)) if isinstance(said, dict) else said
+                if ok and text:
+                    out.append(view.short(text if isinstance(text, str) else json.dumps(text, ensure_ascii=False), self.cfg["tool"]["output"]))
+        return out
+
+    def patiently(self, f):
+        """Runs a change to the log that may need programs. They run outside its lock, and then the change is made in one piece."""
+        if not any(map(rich, self.cfg["tools"])):
+            return f()
+        from .engine import Ahead, Need
+        real, self.exec = self.exec, Ahead(self.exec)
+        try:
+            for i in range(60):
+                self.exec.n.clear(); self.exec.inside = i == 59
+                try:
+                    return f()
+                except Need as e:
+                    self.exec.do(e)
+        finally:
+            self.exec = real
+
+    def tools_close(self, rnd):
+        """When a round is over: the drawing and the numbers that add-ons make of what they keep. Only people see them."""
+        for t in self.cfg["tools"]:
+            for k, entry in (("draws", "draw"), ("counts", "measure")):
+                if not t.get(k) or one(self.db, "SELECT 1 FROM tool_uses WHERE name=? AND round=? AND event=?", t["name"], rnd, entry):
+                    continue
+                self.check_stop()
+                r = self.exec.run(t["code"], entry, [[self.state_of(t), self.knows(t, None, rnd, event=entry)]], output_cap=DRAWN + 1000)
+                v = r.calls[0] if r.calls else {"ok": False, "error": r.error or "It did not run"}; x = whole(v.get("value"))
+                good = not r.error and v.get("ok") and (isinstance(x, str) and x.lstrip().startswith("<svg") and len(x) <= DRAWN if entry == "draw" else isinstance(x, dict) and len(x) <= 50 and all(re.fullmatch(COUNTED, k) and type(n) in (int, float) for k, n in x.items()))
+                said = (x if entry == "draw" else json.dumps(x)) if good else str(r.error or v.get("error") or ("draw() returns an SVG of up to 400,000 characters" if entry == "draw" else "measure() returns up to 50 numbers with their names"))[:500]
+                with self.tx():
+                    insert(self.db, "tool_uses", action=None, agent=None, round=rnd, name=t["name"], input="null", ok=int(bool(good)), output=said, event=entry)
 
     def do_check_proof(self, rnd, agent, turn, aid, args):
         goal, proof = self.text_arg(args, "statement", lean.GOAL), self.text_arg(args, "proof", lean.PROOF)

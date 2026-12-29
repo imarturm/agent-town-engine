@@ -2,13 +2,20 @@
 skills and sometimes answer badly. They exercise every action. MockExecutor replaces the
 sandbox only when tuning the economy, and it never runs agent code: it recognises the
 mock agents' own tagged answers."""
-import json, random
+import json, random, re
 
 from . import jobs, sandbox
 from .providers import Down, Provider, Response
 
 COUNTER = "def run(input, state, info):\n    state = state or {}\n    n = state.get(info['caller'], 0) + 1\n    state[info['caller']] = n\n    return [n, state]\n"
 TIP = "def run(input, state, info):\n    return ['ok', state, {input: info['credits']}]\n"
+
+
+def valid(s):
+    try:
+        return isinstance(json.loads(s), dict)
+    except ValueError:
+        return False
 
 
 class MockProvider(Provider):
@@ -20,6 +27,7 @@ class MockProvider(Provider):
         if odd := set(cfg.get("mock") or {}) - self.KNOWS:
             raise ValueError(f"the mock model has no setting {', '.join(sorted(odd))}. It takes {', '.join(sorted(self.KNOWS))}")
         self.seed, self.opt, self.told = cfg["seed"], cfg.get("mock", {}), cfg.get("own_jobs_told"); self.given = cfg.get("given")
+        self.own = [json.loads(m[0]) for t in cfg.get("tools") or () for x in (t.get("actions") or {}).values() if (m := re.search(r"\{(?:[^{}]|\{[^{}]*\})*\}", x["says"])) and valid(m[0])]      # the example that the text of an action begins with
 
     def complete(self, model, settings, system, prompt, meta=None):
         r = random.Random(f"{self.seed}:mock:{meta['turn']}:{meta['step']}")
@@ -73,6 +81,8 @@ class MockProvider(Provider):
         if f.get("rooms") and r.random() < .6: add({"type": "talk"})
         if f.get("poll"): add({"type": "answer", "choice": r.choice(self.opt.get("answers") or ["Yes", "No"])})
         for name, inputs in self.opt.get("tools", {}).items(): add({"type": "use_tool", "name": name, "input": r.choice(inputs)})      # {"mock": {"tools": {"table": [{}, {"offer": 50}]}}} tries out a tool of one's own
+        for x in self.own:
+            if r.random() < .4: add({**x, "at": [max(0, meta["at"][i] + r.randint(-2, 2)) for i in (0, 1)]} if "at" in x and meta["at"] else x)
         if f.get("grids") and r.random() < .2: add({"type": "post", "text": "look", "frames": [["r.", ".r"], [".r", "r."]]})
         mine = [s for s in meta["skills"] if s.endswith(f"-{meta['agent']}")]
         if f.get("autorun") and mine and r.random() < .4: add({"type": "fund_skill", "name": mine[0], "credits": r.randint(1, 9)})

@@ -2,7 +2,7 @@
 and what is on this computer. It changes nothing and calls no model."""
 import argparse, difflib, json, os, pathlib, re, shutil, sys, textwrap
 
-from . import INSTALLED, ME, engine, experiment, models, program, sandbox, trial, wealth
+from . import INSTALLED, ME, engine, experiment, models, persona, program, sandbox, trial, wealth
 from .db import connect, fit, one
 
 GROUPS = [
@@ -195,7 +195,7 @@ def read_run(a):
         sys.exit(f"--prompt shows what one agent was told in one round: {ME} read {a.name} --round 1 --agent {next(iter(who), 1)} --prompt")
     if a.prompt:
         t = d.execute("SELECT id, prompt FROM turns WHERE round=? AND agent=?", (a.round, only)).fetchone()
-        return print("\n" + (one(d, "SELECT value FROM meta WHERE key='system_prompt'") or "") + "\n\n" + "\n\n".join([t["prompt"], *(r[0] for r in d.execute("SELECT prompt FROM steps WHERE turn=? ORDER BY step", (t["id"],)))]) if t else "It had no turn in that round")
+        return print("\n" + persona.told(one(d, "SELECT value FROM meta WHERE key='system_prompt'") or "", one(d, "SELECT settings FROM agents WHERE id=?", only)) + "\n\n" + "\n\n".join([t["prompt"], *(r[0] for r in d.execute("SELECT prompt FROM steps WHERE turn=? ORDER BY step", (t["id"],)))]) if t else "It had no turn in that round")
     whole = bool(a.round or a.all); kinds = "" if whole else "AND ok=1 AND type IN ('post','reply','message')"
     rows = d.execute(f"SELECT * FROM actions WHERE 1 {kinds} {'AND round=:r' if a.round else ''} {'AND agent=:a' if only else ''} ORDER BY id" + ("" if whole else f" LIMIT {SAID + 1}"), dict(r=a.round, a=only)).fetchall()
     diary = {r["turn"]: r["text"] for r in d.execute("SELECT * FROM diaries")} if whole else {}; rnd = None; told = set()

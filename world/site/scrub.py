@@ -4,6 +4,7 @@ pieces or in other letters. It is plain code and works by itself: nobody has to 
 What a person wrote as themselves (Typed) stays as it is, but for keys."""
 import base64, getpass, hashlib, json, os, pathlib, re, socket, subprocess, unicodedata
 
+from .. import persona
 from ..ownjobs import a_job, bare
 
 CONTACT = "letsbananana@gmail.com"                      # public on purpose
@@ -201,7 +202,8 @@ def settings(v):
     """An agent's settings: only the ones we know."""
     try:
         d = json.loads(v) if isinstance(v, str) else v
-        d = {**{k: d[k] for k in ("effort", "max_tokens") if k in d and re.fullmatch(r"\w{1,12}", str(d[k]))}, **{k: x for k in SAMPLING if k in d and (x := small(d[k])) is not None}}
+        own = {k: text(str(d["own"][k])) for k in persona.PARTS if d["own"].get(k)} if isinstance(d.get("own"), dict) else {}      # what a person gave their agent
+        d = {**({"own": own} if own else {}), **{k: d[k] for k in ("effort", "max_tokens") if k in d and re.fullmatch(r"\w{1,12}", str(d[k]))}, **{k: x for k in SAMPLING if k in d and (x := small(d[k])) is not None}}
     except (ValueError, TypeError, RecursionError):
         d = {}
     return json.dumps(d) if isinstance(v, str) else d

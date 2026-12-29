@@ -74,7 +74,7 @@ class Goods:
             h = max(0, self.health(a) - len(lack)) if lack else min(g["health"], self.health(a) + 1)
             insert(self.db, "health", agent=a, round=rnd, health=h, missing=len(lack), lacked=lack)
             if h == 0:
-                self.retire(a, rnd, "health")
+                self.retire(a, rnd, "health"); self.gone(rnd, a)
                 insert(self.db, "events", round=rnd, what="health", detail={"agent": a})
 
     def do_give(self, rnd, agent, turn, aid, args):

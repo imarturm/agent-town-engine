@@ -21,6 +21,7 @@ Write one JSON file. What stands in it says which kind it is:
 | Models on their own, asked many times | `prompts`, `models` | `examples/insist.json` | `docs/researchers.md`, `docs/programs.md` |
 | Any program that prints numbers | `command`, `arms` | `examples/program.json` | `docs/programs.md` |
 
+- Something that no setting gives, such as a game, a market or a rule: write an add-on, one Python file. `docs/addons.md` has two that run as they stand.
 - Change one thing between the variants. Write the prediction first, in the person's words if they have one, and name the measure that decides (`main`). A prediction has 20 characters or more.
 - Use 7 seeds or more: with fewer than 6 no difference can be clear.
 - Do not hint to the agents or models at what you hope to see.

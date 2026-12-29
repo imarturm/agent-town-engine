@@ -336,7 +336,7 @@ def play_all(a):
     with mistakes(ValueError, TypeError, AttributeError):
         spec = json.load(open(a.file))
         if a.mock and isinstance(spec, dict):
-            spec = stream.made_up(spec); a.share = "local"
+            spec = stream.made_up(addon.into(spec, os.path.dirname(a.file))); a.share = "local"
         if isinstance(spec, dict) and "agents" in spec and "arms" not in spec:
             raise ValueError(f"this file holds the settings of one run, not an experiment. Start it with: {terminal.ME} run NAME --config {a.file}")
         spec = experiment.from_file(spec, os.path.dirname(a.file)); runs = experiment.configs(spec)
@@ -344,7 +344,8 @@ def play_all(a):
     if a.stop:
         return print(experiment.halted(spec))
     if a.table:
-        experiment.file_of(spec["name"], spec); return print(experiment.table(spec, a.all))      # its labels as the file has them now
+        with mistakes(ValueError):
+            experiment.file_of(spec["name"], spec); return print(experiment.table(spec, a.all))      # its labels as the file has them now
     part = {**spec, "seeds": spec["seeds"][:1]} if a.try_ else spec; mine = experiment.configs(part); began = time.monotonic()
     with mistakes(ValueError, sandbox.Busy):
         experiment.changed(spec); checked(runs.values()); before = {n for n, r in experiment.rounds(part).items() if r >= spec["rounds"]}
@@ -352,6 +353,8 @@ def play_all(a):
         most = sum(v for c in mine.values() for k, v in ((c.get("caps") or {}).get("usd") or {}).items() if k in {x["provider"] for x in c["agents"]})
         if most:
             print(f"All of them together can cost up to ${most:,.2f}, by the caps in the file.", flush=True)
+        for v, says in experiment.differs(spec).items():
+            print(f"  {v}: " + ("; ".join(says[:6]) + f" and {len(says) - 6} more" * (len(says) > 6) or "nothing differs"))
         to = sent(a, mine); print(flush=True)
         failed = started(part, a.at_once, to); experiment.file_of(spec["name"], spec)
         print("\n" + experiment.table(part, a.all))

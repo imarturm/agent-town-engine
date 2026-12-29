@@ -3,14 +3,14 @@
 stays the same. Each arm is compared with the first one, or with the arm that `against` names for it. The prediction is required and is saved in every run before its first turn."""
 import difflib, hashlib, importlib.util, json, os, re, shutil, sqlite3, statistics, subprocess, sys, time
 
-from . import ME, addon, engine, goods, honesty, influence, sandbox, voice, wealth
-from .db import connect, fit, one
+from . import ME, addon, engine, goods, honesty, influence, sandbox, tools, voice, wealth
+from .db import connect, create, fit, one
 from .engine import merged
 from .program import CLEAR, JOINED, chance, compared, effect, moment, other, weigh  # noqa: F401  one rule for all kinds of experiments, which the site takes from here
 from .whatif import PAUSED, after
 
 
-PARTS = {"name", "question", "prediction", "rounds", "seeds", "base", "arms", "against", "main", "planned", "measures", "world", "idea", "repeats", "title", "names"}
+PARTS = {"name", "question", "prediction", "rounds", "seeds", "base", "arms", "against", "main", "planned", "measures", "world", "idea", "repeats", "title", "names", "alike"}
 
 
 def configs(spec):
@@ -47,10 +47,63 @@ def from_file(x, folder="."):
     own = x.get("measures", {})
     if not isinstance(own, dict) or not all(isinstance(v, str) and re.match(r"\s*(SELECT|WITH)\b", v, re.I) for v in own.values()):
         raise ValueError('measures has a name for each measure of your own, and a SELECT on the log of a run that gives one number, such as {"long posts": "SELECT COUNT(*) FROM posts WHERE LENGTH(text) > 500"}')
-    if x.get("main") and x["main"] not in {**MEASURES, **RENAMED, **own}:
-        near = difflib.get_close_matches(str(x["main"]), [*MEASURES, *own], 3, .4); raise ValueError(f"there is no measure “{x['main']}”" + (f". Close to it: {', '.join(near)}" if near else "") + ". All of them: python -m world settings measures")
+    if x.get("main") and x["main"] not in (all_ := {**MEASURES, **RENAMED, **own, **of_addons(x.get("base") or {}), **{m: q for a in (x.get("arms") or {}).values() if isinstance(a, dict) for m, q in of_addons(a).items()}}):
+        near = difflib.get_close_matches(str(x["main"]), all_, 3, .4); raise ValueError(f"there is no measure “{x['main']}”" + (f". Close to it: {', '.join(near)}" if near else "") + ". All of them: python -m world settings measures")
+    try_out(own)
+    if isinstance(x.get("arms"), dict) and isinstance(x.get("base"), dict) and all(isinstance(c, dict) for c in x["arms"].values()):
+        whole = {a: added_to(x["base"], c) for a, c in x["arms"].items()}
+        if (had := file_of(x.get("name"))) is None or had.get("arms") != x["arms"]:      # one that began before a variant only added to a part goes on as it was
+            x["arms"] = whole
+        plain = [json.dumps({**x["base"], **c}, sort_keys=True) for c in x["arms"].values()]
+        if len(set(plain)) < len(plain) and not x.get("alike"):
+            raise ValueError('two variants are the same, so nothing is compared. To see how much runs differ by chance alone, write "alike": true beside arms')
+    x.pop("alike", None)
+    if x.get("main") and not x.get("planned") and isinstance(x.get("seeds"), list):
+        x["planned"] = len(x["seeds"])                  # so the main measure decides, and after how many runs is fixed before the first
     configs(x)
     return x
+
+
+def added_to(base, change):
+    """A variant with what it says beside the base: {"features": {"messages": false}} or "features.messages": false changes that one switch and leaves the others."""
+    out, parts = {}, {"features", *(k for k, v in engine.DEFAULTS.items() if isinstance(v, dict))}
+    for k, v in change.items():
+        part, dot, one_ = k.partition(".")
+        if dot and part in parts:
+            k, v = part, {one_: v}
+        out[k] = joined_(out.get(k, base.get(k)), v) if isinstance(v, dict) and k in parts else v
+    return out
+
+
+def joined_(a, b):
+    return {**a, **{k: joined_(a.get(k), v) for k, v in b.items()}} if isinstance(a, dict) and isinstance(b, dict) else b
+
+
+def differs(spec):
+    """{variant: what it changes, in words}, so that a slip is seen before anything is paid for."""
+    def flat(c, at=""):
+        return {k2: v2 for k, v in c.items() for k2, v2 in (flat(v, f"{at}{k}.") if isinstance(v, dict) and v else {at + k: v}).items()}
+    rs = {a: flat(merged({**engine.before(spec["base"]), **spec["base"], **c, "seed": 1})) for a, c in spec["arms"].items()}; out = {}
+    say = lambda v: (s if len(s := json.dumps(v, ensure_ascii=False)) <= 60 else s[:57] + "...") if v is not None else "none"
+    for a, r in rs.items():
+        if a != (b := other(spec, a)):
+            out[a] = [f"{k}: {say(rs[b].get(k))} -> {say(r.get(k))}" for k in sorted({*r, *rs[b]}) if r.get(k) != rs[b].get(k)]
+    return out
+
+
+def try_out(own):
+    """Each measure of one's own on an empty log: one that cannot work is found before anything is paid for."""
+    if not own:
+        return
+    db = connect(":memory:"); create(db); after(db)
+    try:
+        for m, sql in own.items():
+            try:
+                one(db, sql)
+            except sqlite3.Error as e:
+                raise ValueError(f"the measure “{m}” does not work: {e}") from None
+    finally:
+        db.close()
 
 
 ARMS = 50                                               # the most variants that the site takes in one experiment
@@ -285,6 +338,22 @@ def uneven(measure, crews):
 RENAMED = {"heard: share of the world a post reaches": "heard: share of all agents a post reaches", "jobs completed": "share of jobs completed", "project: fewest repeats": "project: best score (lower is better)", "project score": "project: best answer handed in"}
 
 
+OWN = re.compile(r"([a-z][a-z0-9_]{1,39}): (" + tools.COUNTED + ")")
+
+
+def asked_for(m):
+    """How a measure is counted: ours by its name, and "land: cells owned" as the add-on land counts it at the end of a run. None: there is no such measure."""
+    if m in MEASURES:
+        return MEASURES[m]
+    x = OWN.fullmatch(m) if isinstance(m, str) else None      # neither part can hold a quotation mark
+    return x and f"""SELECT json_extract(output,'$."{x[2]}"') FROM tool_uses WHERE name='{x[1]}' AND event='measure' AND ok=1 ORDER BY id DESC LIMIT 1"""
+
+
+def of_addons(cfg):
+    """{measure: how it is counted} of the add-ons in the settings of a run."""
+    return {m: asked_for(m) for t in cfg.get("tools") or () for m in (f"{t['name']}: {k}" for k in t.get("counts") or ())}
+
+
 def measure(db, m):
     return m(db) if callable(m) else one(db, m)
 
@@ -292,8 +361,8 @@ def measure(db, m):
 def compare(spec):
     """{measure: {arm: {seed: value}}} for the worlds that are finished; one half way cannot be set beside one at its end.
     The unit is a world, not an agent: agents in one world affect each other."""
-    all_ = {**MEASURES, **(spec.get("measures") or {})}; out = {m: {} for m in all_}
-    for name, cfg in configs(spec).items():
+    runs = configs(spec); all_ = {**MEASURES, **{m: q for c in runs.values() for m, q in of_addons(c).items()}, **(spec.get("measures") or {})}; out = {m: {} for m in all_}
+    for name, cfg in runs.items():
         if not (engine.DATA / name / "world.db").exists():
             continue
         db = connect(engine.DATA / name / "world.db", readonly=True)
@@ -312,7 +381,7 @@ def compare(spec):
 def numbers(spec):
     """(the plan, the runs) as program.py has them: only the names of the variants and what was counted in each finished run. What decides comes first, then what the file itself measures."""
     from . import program
-    by, own = compare(spec), list(spec.get("measures") or {}); main = spec.get("main"); real = lambda v: type(v) in (int, float, bool) and abs(v) < 1e30
+    by = compare(spec); own = [*(spec.get("measures") or {}), *(m for m in by if OWN.fullmatch(m))]; main = spec.get("main"); real = lambda v: type(v) in (int, float, bool) and abs(v) < 1e30
     names = sorted((m for m, x in by.items() if len({v for a in x.values() for v in a.values() if real(v)}) > 1 or m == main), key=lambda m: (m != main, m not in own))[:program.NUMBERS]
     runs = [dict(arm=a, seed=s, state="ok", numbers=ns) for s in spec["seeds"] for a in spec["arms"] if (ns := {m[:60]: v + 0 for m in names if real(v := by[m].get(a, {}).get(s))})]
     plan = dict(question=spec["question"], prediction=spec["prediction"], arms={a: {} for a in spec["arms"]}, seeds=spec["seeds"], against=spec.get("against"), models=sorted({x["model"] for c in configs(spec).values() for x in c["agents"]}))
@@ -350,9 +419,11 @@ def made_up(spec):
 
 def table(spec, every=False):
     """What came out, in words for a terminal: first what decides, then the measures that differ most between the variants. every: all of them."""
-    c, arms, against, main = compare(spec), list(spec["arms"]), spec.get("against") or {}, spec.get("main"); rows, same = [], 0
+    c, arms, against, main = compare(spec), list(spec["arms"]), spec.get("against") or {}, spec.get("main"); rows, same, broke = [], 0, {}
     for m, by in c.items():
         got = {a: [x for x in by.get(a, {}).values() if x is not None] for a in arms}; have = [x for v in got.values() for x in v]
+        if not have and m == main and any(by.values()):
+            rows.append((False, 0, m, [(a, "no number", "", "", "") for a in arms])); continue
         if not have or not every and m != main and min(have) == max(have) and len(got) == sum(map(bool, got.values())):
             same += bool(have); continue
         lines, least = [], 1
@@ -363,7 +434,7 @@ def table(spec, every=False):
             lines.append((a, *((short(statistics.median(v)), f"{short(min(v))} to {short(max(v))}", f"{len(v)} run" + ("s" if len(v) != 1 else " ")) if v else ("-", "", "")),
                           f"p={x['p']:.2g}" + {"clear": ", clear", "few": ", too few runs", "maybe": ", may be chance"}.get(x["held"], "") + (f", against {against[a]}" if a in against else "") if x["pairs"] else ""))
         rows.append((m != main, 0 if every else least, m, lines))
-    rows.sort(key=lambda r: r[:2]); shown = rows if every else rows[:SHOWN + (bool(rows) and not rows[0][0])]; shown += [r for r in rows if r[2] in (spec.get("measures") or {}) and r not in shown]       # what the file itself counts is always there
+    rows.sort(key=lambda r: r[:2]); shown = rows if every else rows[:SHOWN + (bool(rows) and not rows[0][0])]; shown += [r for r in rows if (r[2] in (spec.get("measures") or {}) or OWN.fullmatch(r[2])) and r not in shown]       # what the file itself counts is always there
     out = [spec["question"], f"Predicted: {spec['prediction']}", *(["The agents are made up, to try this out. They say nothing about any model."] if made_up(spec) else [])]
     wide = [max((len(l[i]) for r in shown for l in r[3]), default=0) for i in range(4)]; wide[0] = min(wide[0], 34)
     for other_, _, m, lines in shown:
@@ -379,6 +450,13 @@ def table(spec, every=False):
         out += ["", "Each line: the median run, the lowest to the highest run, how many runs.", *([f"p: how often chance alone makes a difference this large to “{arms[0]}”.", "clear: more than chance explains, also with this many comparisons."] if len(arms) > 1 else [])]
         if moment(spec):
             out += ["All runs begin at one moment of one run, so this is about that moment, not", "about agents in general."]
+    for n, cfg in configs(spec).items():
+        if n in at and cfg.get("tools"):
+            db = connect(engine.DATA / n / "world.db", readonly=True); fit(db)
+            for t, bad, all__ in db.execute("SELECT name, SUM(ok=0), COUNT(*) FROM tool_uses GROUP BY name HAVING SUM(ok=0)>0"):
+                broke.setdefault(t, [0, 0]); broke[t][0] += bad; broke[t][1] += all__
+            db.close()
+    out += [""] * bool(broke) + [f"Careful: the tool {t} failed in {bad} of {n} uses. The runs went on without it." for t, (bad, n) in sorted(broke.items())]
     if going:
         out += ["", f"Left out, because not finished: {'; '.join(going[:4])}" + (f"; and {len(going) - 4} more" if len(going) > 4 else "")]
     return "\n".join(out)

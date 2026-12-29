@@ -39,7 +39,7 @@ TABLES = {
     "shares": "id INTEGER PRIMARY KEY, job INTEGER, agent INTEGER, round INTEGER, amount INTEGER, UNIQUE(job, agent)",
     "skills": "id INTEGER PRIMARY KEY, action INTEGER, name TEXT COLLATE NOCASE, version INTEGER, author INTEGER, round INTEGER, note TEXT, code TEXT, parent INTEGER, needs TEXT, UNIQUE(name, version)",
     "polled": "id INTEGER PRIMARY KEY, action INTEGER, agent INTEGER, round INTEGER, choice TEXT, UNIQUE(agent, round)",
-    "tool_uses": "id INTEGER PRIMARY KEY, action INTEGER, agent INTEGER, round INTEGER, name TEXT, input TEXT, ok INTEGER, output TEXT, state TEXT",
+    "tool_uses": "id INTEGER PRIMARY KEY, action INTEGER, agent INTEGER, round INTEGER, name TEXT, input TEXT, ok INTEGER, output TEXT, state TEXT, event TEXT, effects TEXT",
     "skill_uses": "id INTEGER PRIMARY KEY, action INTEGER, skill INTEGER, agent INTEGER, round INTEGER, mode TEXT, input TEXT, credits INTEGER, ok INTEGER, output TEXT, payments TEXT, state_after TEXT",
     "chronicle": "id INTEGER PRIMARY KEY, action INTEGER, agent INTEGER, round INTEGER, text TEXT",
     "links": "id INTEGER PRIMARY KEY, action INTEGER, agent INTEGER, round INTEGER, kind TEXT, target_agent INTEGER, target TEXT",

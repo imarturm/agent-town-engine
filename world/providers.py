@@ -1,6 +1,8 @@
 """One small interface to every model. A provider takes (model, settings, system, prompt)
 and returns a Response. It has no other power."""
 import re
+
+from . import persona
 from dataclasses import dataclass, field
 
 
@@ -76,6 +78,8 @@ def check(cfg):
         if odd := set(a) - {"provider", "model", "count", "settings", "badge", "posts"}:
             raise ValueError(f"agents have no setting {', '.join(sorted(odd))}. How a model is asked stands in \"settings\", such as {{\"effort\": \"high\"}}")
         x = a.get("settings") or {}
+        if isinstance(x, dict) and "own" in x:
+            persona.checked(x["own"])
         if not isinstance(x, dict) or type(x.get("max_tokens", 1)) is not int or not 1 <= x.get("max_tokens", 1) <= MOST_TOKENS:
             raise ValueError(f"the settings of {a['model']}: max_tokens is a whole number from 1 to {MOST_TOKENS}")
     usd = cfg["caps"]["usd"]
@@ -91,7 +95,7 @@ def payable(cfg, them):
     for a in [*cfg["agents"], *filter(None, [cfg.get("auditor")])]:
         if p := them.get(a["provider"]):
             x = a.get("settings") or {}
-            if odd := set(x) - p.takes:
+            if odd := set(x) - p.takes - {"own"}:
                 raise ValueError(f"{a['provider']} has no setting {', '.join(sorted(odd))} for its models. It takes {', '.join(sorted(p.takes))}")
             if "effort" in x and a["provider"] != "local" and x["effort"] not in EFFORTS:
                 raise ValueError(f"effort must be one of {', '.join(EFFORTS)}")

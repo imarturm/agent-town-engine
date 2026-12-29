@@ -3,13 +3,24 @@ experiment file ("addons": ["island.py"]) or load it into a form of the site, an
 
 The file is a tool (tools.py): what stands first in it, in quotes, is what agents read about it, and `run(input, state, info)` is its program. Constants with a plain
 value say the rest: NAME, BRIEF (instructions for every agent), ROUNDS (it also runs when each round begins), ENDS (it can end the run), POLL, MEASURES.
+More power: RULES (what agents are told holds), ACTIONS (actions of its own, with a price), BEFORE (actions of agents that it can refuse), EVENTS (dawn, view, left), CAN (credits, turn, map: what it may
+change), SETTINGS (numbers that an experiment can vary), PASSES (what an heir gets), and two more functions: draw(state, info) gives an SVG when a round is over, and
+measure(state, info) gives numbers that the site and the engine compare. world/addons has three that come along.
 A file is only read here, never run: its program runs in the sandbox like any other tool. With no `run` it brings only instructions, a question or measures."""
-import ast, pathlib, re
+import ast, copy, pathlib, re
 
 from . import tools
 
-SAYS = ("NAME", "BRIEF", "ROUNDS", "ENDS", "POLL", "MEASURES")
+MORE = dict(RULES=("rules", str, "a text"), ACTIONS=("actions", dict, "a dictionary"), BEFORE=("before", list, "a list of actions"), EVENTS=("events", list, "a list"), CAN=("can", list, "a list"), SETTINGS=("settings", dict, "a dictionary"), PASSES=("passes", str, "a text"), USE=("use", bool, "True or False"))
+SAYS = ("NAME", "BRIEF", "ROUNDS", "ENDS", "POLL", "MEASURES", *MORE)
+HERE = pathlib.Path(__file__).parent / "addons"         # those that come along. A file names one by its name alone: "addons": ["land"]
 PARTS = ("brief", "tools", "poll", "measures")
+
+
+def counted(tree):
+    """The names of the numbers that measure() gives, as they stand in the dictionaries it returns. So a form can offer them before anything ran."""
+    f = next(x for x in tree.body if isinstance(x, ast.FunctionDef) and x.name == "measure")
+    return list(dict.fromkeys(k.value for r in ast.walk(f) if isinstance(r, ast.Return) for d in ast.walk(r) if isinstance(d, ast.Dict) for k in d.keys if isinstance(k, ast.Constant) and isinstance(k.value, str)))
 
 
 def read(text, name=None):
@@ -27,19 +38,21 @@ def read(text, name=None):
                 has[x.targets[0].id] = ast.literal_eval(x.value)
             except (ValueError, TypeError, SyntaxError, MemoryError, RecursionError):
                 raise ValueError(f"{x.targets[0].id} in an add-on is a plain value, not something that is worked out") from None
-    for k, kind, says in (("NAME", str, "a text"), ("BRIEF", str, "a text"), ("ROUNDS", bool, "True or False"), ("ENDS", bool, "True or False"), ("POLL", dict, "a question with its answers"), ("MEASURES", dict, "a SELECT for each name")):
+    for k, kind, says in (("NAME", str, "a text"), ("BRIEF", str, "a text"), ("ROUNDS", bool, "True or False"), ("ENDS", bool, "True or False"), ("POLL", dict, "a question with its answers"), ("MEASURES", dict, "a SELECT for each name"), *((k, x[1], x[2]) for k, x in MORE.items())):
         if k in has and type(has[k]) is not kind:
             raise ValueError(f"{k} in an add-on is {says}")
     called = has.get("NAME") or re.sub(r"[^a-z0-9_]+", "_", (name or "").lower()).strip("_")
     out = {"name": called, **({"brief": has["BRIEF"].strip()} if has.get("BRIEF", "").strip() else {}), **({"poll": has["POLL"]} if has.get("POLL") else {}), **({"measures": has["MEASURES"]} if has.get("MEASURES") else {})}
-    if any(isinstance(x, ast.FunctionDef) and x.name == "run" for x in tree.body):
+    has_ = {x.name for x in tree.body if isinstance(x, ast.FunctionDef)}
+    if "run" in has_:
         note = " ".join((ast.get_docstring(tree) or "").split())
         if not note:
             raise ValueError("an add-on with a program begins with what agents are told about it, in three quotes")
-        out["tools"] = [dict(name=called, note=note, code=text, **({"rounds": True} if has.get("ROUNDS") else {}), **({"ends": True} if has.get("ENDS") else {}))]
+        out["tools"] = [dict(name=called, note=note, code=text, **({"rounds": True} if has.get("ROUNDS") else {}), **({"ends": True} if has.get("ENDS") else {}), **{x[0]: has[k] for k, x in MORE.items() if k in has},
+                             **({"draws": True} if "draw" in has_ else {}), **({"counts": counted(tree)} if "measure" in has_ else {}))]
     if not set(out) - {"name"}:
         raise ValueError("this file adds nothing: an add-on has a function run(input, state, info), or BRIEF, POLL or MEASURES")
-    tools.check(dict(brief=out.get("brief", ""), tools=out.get("tools", []), poll=out.get("poll"), features={}))
+    tools.check(dict(brief=out.get("brief", ""), tools=copy.deepcopy(out.get("tools", [])), poll=out.get("poll"), features={"map": True, "credits": True}))
     return out
 
 
@@ -64,21 +77,21 @@ def text(tool, brief="", poll=None):
     """A tool of a run as a file that others can load. One that came from such a file is that file."""
     code = tool["code"]
     try:
-        if read(code, tool["name"]).get("tools") == [{k: tool[k] for k in ("name", "note", "code", "rounds", "ends") if k in tool}]:
+        if read(code, tool["name"]).get("tools") == [{k: tool[k] for k in ("name", "note", "code", "rounds", "ends", "use", *tools.MORE) if k in tool}]:
             return code
     except ValueError:
         pass
     note = tool["note"].replace("\\", "\\\\").replace('"""', '\\"\\"\\"').strip(); note += " " * note.endswith('"')
-    return "\n".join([f'"""{note}"""', f"NAME = {tool['name']!r}", *["ROUNDS = True"] * bool(tool.get("rounds")), *["ENDS = True"] * bool(tool.get("ends")), *([f"BRIEF = {brief!r}"] if brief else []), *([f"POLL = {poll!r}"] if poll else []), "", code])
+    return "\n".join([f'"""{note}"""', f"NAME = {tool['name']!r}", *["ROUNDS = True"] * bool(tool.get("rounds")), *["ENDS = True"] * bool(tool.get("ends")), *[f"{k} = {tool[x[0]]!r}" for k, x in MORE.items() if x[0] in tool], *([f"BRIEF = {brief!r}"] if brief else []), *([f"POLL = {poll!r}"] if poll else []), "", code])
 
 
 def opened(names, folder):
     """The add-ons that a file names. Their addresses count from the folder of the file."""
-    if not isinstance(names, list) or not all(isinstance(n, str) and n.endswith(".py") for n in names):
-        raise ValueError('addons is a list of Python files, such as ["island.py"]')
+    if not isinstance(names, list) or not all(isinstance(n, str) for n in names):
+        raise ValueError('addons is a list of Python files, such as ["island.py"], or of names of those that come along: ' + ", ".join(sorted(x.stem for x in HERE.glob("*.py"))))
     xs = []
     for n in names:
-        f = pathlib.Path(folder) / n
+        f = pathlib.Path(folder) / n if n.endswith(".py") else HERE / f"{pathlib.Path(n).name}.py"
         try:
             xs.append(read(f.read_text(), f.stem))
         except (OSError, UnicodeDecodeError):
@@ -90,6 +103,8 @@ def opened(names, folder):
 
 def into(spec, folder="."):
     """An experiment file, or the settings of one run, with its add-ons put in, so that what is run, sent and repeated holds all of it."""
+    if isinstance(spec, dict) and isinstance(b := spec.get("base"), dict) and "addons" in b and "addons" not in spec:       # beside the other settings of the runs, or at the top: both mean the same
+        spec = {**spec, "base": {k: v for k, v in b.items() if k != "addons"}, "addons": b["addons"]}
     if not isinstance(spec, dict) or spec.get("addons") is None:
         return spec
     xs, out = opened(spec["addons"], folder), {k: v for k, v in spec.items() if k != "addons"}
@@ -107,3 +122,24 @@ def into(spec, folder="."):
     if own:
         out["measures"] = {**own, **(out.get("measures") or {})}
     return out
+
+
+GONE = dict(land=("land", "buy_cell", ("most",)), steps=("extra_steps", "buy_step", ("most", "actions", "submits")), fade=("fading_blocks", None, ("rounds",)))
+
+
+def revived(c):
+    """The settings of a run from before 29 December 2026 that had land, extra steps or fading blocks, with the add-ons that do the same now. Its log stays as it is."""
+    f = c.get("features") if isinstance(c, dict) and isinstance(c.get("features"), dict) else {}
+    had = [k for k in GONE if f.get(k) is True]
+    if not had:
+        return c
+    c = copy.deepcopy(c); cost = (c.get("economy") or {}).get("cost") or {}
+    for k in had:
+        file, action, numbers = GONE[k]; t = read((HERE / f"{file}.py").read_text(), file)["tools"][0]
+        t["settings"] = {**t["settings"], **{x: v for x, v in (c.get(k) or {}).items() if x in numbers}}
+        if action in cost:
+            t["actions"][action]["price"] = cost[action]
+        c["tools"] = [*(c.get("tools") or []), t]
+    for k in GONE:
+        c["features"].pop(k, None); c.pop(k, None); cost.pop(GONE[k][1], None)
+    return c

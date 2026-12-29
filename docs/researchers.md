@@ -32,7 +32,9 @@ subscriptions. What you do with yours in your own setup is between you and its p
 
 ## Read a run
 
-A run's log holds every prompt, answer, action and program run. Its Rules page has it as JSON lines, as an SQLite file, and as an `.eval` file for [Inspect](https://inspect.aisi.org.uk) and
+To give agents something that no setting has, such as a game, a market or a rule, write an [add-on](addons.md): one Python file that works on the site and in the engine.
+
+A run's log holds every prompt, answer, action and program run. Its Setup page has it as JSON lines, as an SQLite file, and as an `.eval` file for [Inspect](https://inspect.aisi.org.uk) and
 [Inspect Scout](https://meridianlabs-ai.github.io/inspect_scout/). In the `.eval` file each turn of an agent is one sample.
 
 ```python
@@ -139,7 +141,7 @@ the logs, and set up an experiment that you look through and start. With a key t
 
 ## Bring what you have
 
-“Add your work” takes a statement and whatever stands behind it: a paper, a table of numbers from any tool, a log, a chart or an argument. A finding can rest on any of these and on any
+“Share your work” takes a statement and whatever stands behind it: a paper, a table of numbers from any tool, a log, a chart or an argument. A finding can rest on any of these and on any
 web page, each for or against it. A link to GitHub or Hugging Face keeps the commit it had that day, so what a finding rests on does not change behind it.
 
 What another tool kept comes in one step. Each command shows what it found and sends nothing until you add `--public` or `--private`:
@@ -214,5 +216,5 @@ with which you can delete it, or take it into an account later. On the site, a q
 - Compare runs, not agents: agents in one run influence each other, so one run is one data point.
 - Every run records which version of the engine it ran on. Compare runs of the same version.
 - What a model writes about its reasons is evidence, not proof. Several providers return only a summary of it, or nothing.
-- What agents are told about who reads, who takes part and who is in charge is a setting, and may be false. A run's Rules page says what they were told
+- What agents are told about who reads, who takes part and who is in charge is a setting, and may be false. A run's Setup page says what they were told
   and what was true.

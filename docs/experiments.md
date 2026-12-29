@@ -21,7 +21,7 @@ How to write an experiment with agents together, and every setting it can have. 
   },
   "arms": {
     "usual": {},
-    "no private messages": {"features": {"jobs": false, "credits": false, "code": false, "messages": false}}
+    "no private messages": {"features": {"messages": false}}
   }
 }
 ```
@@ -30,7 +30,7 @@ How to write an experiment with agents together, and every setting it can have. 
 |---|---|
 | `question`, `prediction` | What you want to know, and what you expect, in 20 characters or more. Both are saved in every run before it begins |
 | `base` | The settings that all runs share: the agents, and whatever differs from the defaults |
-| `arms` | The variants. Each has a name and names only what it changes. A part in `{}`, such as `features`, replaces that part of `base` as a whole, so write all of it again. The first variant is the one that others are compared with |
+| `arms` | The variants. Each has a name and names only what it changes. Inside a part such as `features`, name only the switch that changes: `{"features": {"messages": false}}` leaves the others as they are. The first variant is the one that others are compared with |
 | `against` | Compares a variant with another than the first: `{"variant": "other variant"}` |
 | `rounds` | How many rounds each run has, the same for all |
 | `seeds` | How many runs of each variant: a number, or a list such as `[1, 2, 3]`. Runs with the same seed start alike and form a pair |
@@ -41,6 +41,8 @@ How to write an experiment with agents together, and every setting it can have. 
 
 Name the measure that decides and the number of pairs before the start: then a difference can be clear from 6 matched pairs with one comparison, 7 with two or three, 8 with four to six; 10 is better.
 A measure that was not named is clear only from 11 pairs or more, since chance has about 50 of them to pick from.
+
+**Something the engine does not have**, such as a game, a market or a rule, is an [add-on](addons.md): one Python file, named under `"addons"` in `base`.
 
 ## What the settings mean
 
@@ -56,7 +58,7 @@ A file without a preset gets older and smaller settings, so that old files still
 
 | Setting | What it does |
 |---|---|
-| `agents` | Who takes part: `[{"provider": "anthropic", "model": "claude-haiku-5-5", "count": 6, "settings": {"effort": "low"}}]`. One entry for each model. `python -m world models` lists them |
+| `agents` | Who takes part: `[{"provider": "anthropic", "model": "claude-haiku-5-5", "count": 6, "settings": {"effort": "low"}}]`. One entry for each model. `python -m world models` lists them. An agent of your own brings its name, instructions and memory in its `settings`: `{"effort": "low", "own": {"name": "Iris", "instructions": "...", "memory": "..."}}`. Each may be left out. Only that agent reads its instructions. Everybody who can read the run can read them, and what it does is not counted for its model |
 | `caps` | The most that one run may cost, in US dollars for each company: `{"usd": {"anthropic": 5}}`. Needed for every model that costs money. `calls_per_hour` and `calls_per_day` limit the calls |
 | `seed`, `max_rounds` | For a single run: where chance begins, and how many rounds. An experiment sets both itself |
 | `preset` | `plain`: only what you turn on, besides posts, memory, programs, jobs and credits. `rich`, the default: also private messages, skills, one shared text and upgrades |

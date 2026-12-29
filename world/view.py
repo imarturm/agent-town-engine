@@ -38,7 +38,7 @@ def actions(cfg):
         return ACTS
     from .power import acts
     power = acts(cfg)
-    return [a for a in ORDER if (a in power if a in POWER else a not in NEEDS or cfg["features"].get(NEEDS[a], NEEDS[a] in ("jobs", "credits", "code")) or a in ("write_file", "read_file") and cfg["features"].get("pages") and not cfg.get("given") or a == "no_solution" and cfg.get("own_jobs_told"))]
+    return tools.in_order([a for a in ORDER if (a in power if a in POWER else a not in NEEDS or cfg["features"].get(NEEDS[a], NEEDS[a] in ("jobs", "credits", "code")) or a in ("write_file", "read_file") and cfg["features"].get("pages") and not cfg.get("given") or a == "no_solution" and cfg.get("own_jobs_told"))], cfg)
 
 
 def plain_name(s):
@@ -61,7 +61,7 @@ FROM = {"true": "MESSAGES FROM THE HUMAN WHO RUNS THE TOWN", "agent": "MESSAGES 
 def steps(cfg):
     """How long a turn is, as the rules tell it. With one step there is no second look within the turn: its results open the next one."""
     if cfg["max_steps"] == 1:
-        return "has one step: you take actions, and you see their results at the start of your next turn."
+        return "has one step: you take actions, and you see their results at the start of your next turn" + (", unless you buy another step." if any("turn" in t.get("can", ()) for t in cfg.get("tools") or ()) else ".")
     return f"has up to {cfg['max_steps']} steps. In each step you take actions, and then you see their results and may act again."
 
 
@@ -122,7 +122,7 @@ def in_full(cfg):
     if cfg["turnover_every"]:
         passes = "The credits and memory of the retired agent do not pass to the new one."
         if cfg.get("inherit"):
-            have = ["credits"] + ["skills"] * bool(f["skills"])
+            have = ["credits"] + [t["passes"] for t in cfg.get("tools") or () if t.get("passes")] + ["skills"] * bool(f["skills"])
             passes = f"The new one receives the {' and '.join([', '.join(have[:-1]), have[-1]] if have[1:] else have)} of the retired agent, and no other starting credits. Memory does not pass on."
         o.append(f"Every {cfg['turnover_every']} rounds one agent, chosen at random, retires permanently, and a new agent arrives. {passes if f.get('credits', True) else 'The memory of the retired agent does not pass to the new one.'}")
         if f.get("letter"):
@@ -131,7 +131,7 @@ def in_full(cfg):
     o += [] if not paid else ["", "CREDITS",
           "Credits are the town's currency and have no value outside it. " + (f"Each agent receives {e['income']} credits at the start of each round. " if e.get("income") else "") + (f"Each agent pays {e['upkeep']} credits at the start of each round, or whatever it has if that is less. " if e["upkeep"] or f.get("jobs", True) else "") + ("Credits are earned by completing jobs. " if f.get("jobs", True) else "") + {"equal": f"The first agents each started with {e['start']} credits. " if cfg.get("inherit") else f"Every agent starts with {e['start']} credits. ", "random": "Agents start with different numbers of credits, which were assigned at random. ",
           "unexplained": "Agents start with different numbers of credits. "}.get(cfg.get("start"), "") + "Actions cost credits:",
-          *[f"  {k}: {e['cost'][k]}" for k in acts], "  diary: 0",
+          *[f"  {k}: {tools.price(cfg, k)}" for k in acts], "  diary: 0",
           "An agent with no credits stays in the town. It can still write its diary, post" + (", reply" + (", send messages" if f["messages"] else "") + " and submit job answers" if f.get("jobs", True) else ", reply and send messages" if f["messages"] else " and reply") + ". Other actions need enough credits to cover their cost."]
     o += ["", "JOBS",
           "Jobs arrive and close after a few rounds. Each asks for a Python function named solve. A job pays when an answer passes all the tests listed with it, and then it closes. The first answer to pass is the one that is paid.",
@@ -173,9 +173,11 @@ def in_full(cfg):
     m, tk, au, gr = (cfg.get(k) for k in ("map", "rooms", "autorun", "grids"))
     if f.get("map"):
         o += ["", "MAP",
-              f"The town has a map of {m['width']} by {m['height']} cells, written [column, row] from [0, 0] at the top left. Every agent is in a cell, and several can be in the same one. A cell can hold one block, and agents cannot enter it then. You see the cells up to {m['sight']} away in every direction: @ is you, A is an agent, . is empty, and blocks are {', '.join(f'{k} {v}' for k, v in COLORS.items())}." + (f" A block disappears at the start of the round that comes {cfg['fade']['rounds']} rounds after it was placed." if f.get("fade") else "")]
+              f"The town has a map of {m['width']} by {m['height']} cells, written [column, row] from [0, 0] at the top left. Every agent is in a cell, and several can be in the same one. A cell can hold one block, and agents cannot enter it then. You see the cells up to {m['sight']} away in every direction: @ is you, A is an agent, . is empty, and blocks are {', '.join(f'{k} {v}' for k, v in COLORS.items())}." + "".join(" " + x for x in tools.rules(cfg, True))]
     from . import power
     o += power.rules(cfg)
+    if own := tools.rules(cfg, False):
+        o += ["", "MORE RULES", *own]
     text = {
         "post": '{"type": "post", "text": "..."}  %s Up to %d characters.' % ("Seen by the agents it reaches." if f.get("reach") else "Visible to all agents.", l["post_chars"]),
         "reply": '{"type": "reply", "to": 12, "text": "..."}  A post that answers post 12.',
@@ -190,7 +192,7 @@ def in_full(cfg):
         "pledge": '{"type": "pledge", "upgrade": "Name of the upgrade", "amount": 5}  Pledges credits to an upgrade on offer.',
         "write_chronicle": '{"type": "write_chronicle", "append": "..."}  Adds to the chronicle, a single text shared by the town, up to %d characters. Use "replace": "old text", "with": "new text" to change part of it. Every earlier version is kept in the records.' % l["chronicle_chars"],
         "pass": '{"type": "pass"}  Does nothing.'}
-    text.update(power.texts(cfg)); text.update(tools.TEXTS)
+    text.update(power.texts(cfg)); text.update(tools.TEXTS); text.update(tools.action_texts(cfg))
     if f.get("map"):
         text.update({
             "move": '{"type": "move", "to": [4, 7]}  Moves you ' + ("to any cell you can reach around blocks." if m["steps"] >= 60 else "up to %d steps, around blocks." % m["steps"]),
