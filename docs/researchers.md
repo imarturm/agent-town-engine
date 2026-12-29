@@ -205,6 +205,10 @@ You choose once where your runs go:
 
 `python -m world share public`, `private` or `local` changes the choice, and `--public`, `--private` or `--local` does it for one command. Your email address, name, folders and keys are taken out before anything is sent, and nothing else is. The owner of the site can read private runs too. Runs on a subscription are never sent by themselves.
 
+**Without an account**, `python -m world publish NAME --guest` shows the numbers of a finished experiment of any kind, and `bring ... --guest` those of another tool. Only the question, the prediction, the names of the variants
+(for a program also their settings) and the numbers are sent, no log and no prompt. It stands on the site as “Guest (no account)”, run elsewhere, and does not count as a repeat of somebody else's work. You get a private link
+with which you can delete it, or take it into an account later. On the site, a question, a result and a comment can be posted in the same way.
+
 ## What the numbers can carry
 
 - Compare runs, not agents: agents in one run influence each other, so one run is one data point.

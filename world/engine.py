@@ -2,15 +2,15 @@
 import copy, hashlib, json, os, pathlib, random, re, sqlite3, sys, time, traceback
 from concurrent.futures import FIRST_COMPLETED, ThreadPoolExecutor, as_completed, wait
 
-from . import INSTALLED, actors, alerts, computer, given, goods, jobs as jobgen, lean, mind, models, ownjobs, pages, plain, power, providers, remote, sandbox, together, tools, upgrades, view, work, place
-from .db import connect, create, insert, one, config_of, whole
+from . import INSTALLED, actors, alerts, computer, given, goods, jobs as jobgen, lean, mind, models, ownjobs, pages, plain, power, providers, remote, sandbox, settings, together, tools, upgrades, view, work, place
+from .db import GONE, connect, create, insert, one, config_of, whole
 from .place import Refused
 
 DATA = pathlib.Path(os.environ.get("MODEL_EXPERIMENTS_DATA") or (pathlib.Path.home() / ".model-experiments" if INSTALLED else sandbox.ROOT / "data")).absolute()
 models.more(DATA / "models.json")
 RESERVED = {"you", "nobody", "none", "human", "the human", "owner", "researcher", "researchers", "system", "engine", "world", "agent town", "model experiments", "environment", "anonymous", "everyone", "all"}
 WHEN_BROKE = {"post", "reply", "message", "submit_job", "move"}
-PAID = ("jobs", "upgrades", "land", "steps", "autorun", "facts", "purse", "offices", "channels", "reach", "project")      # parts that make no sense without credits
+PAID = ("jobs", "upgrades", "autorun", "facts", "purse", "offices", "channels", "reach", "project")      # parts that make no sense without credits
 RICH = dict(messages=True, skills=True, chronicle=True, upgrades=True)
 
 DEFAULTS = dict(
@@ -18,7 +18,7 @@ DEFAULTS = dict(
     max_steps=4, parallel=6, pace="together", round_s=60, offer_every=12, offer_open=8, upgrade_rounds=20, upgrade_price=30, voice=[],
     economy=dict(start=80, upkeep=10, income=0, jobs_per_agent=.4, jobs_per_round=None, multi_share=.2, multi_bonus=1.25, open_rounds=3, multi_open_rounds=2,
                  pay=dict(bugfix=30, puzzle=40, optimization=50, hard=90),
-                 cost=dict(post=1, reply=1, message=1, edit_memory=1, run_code=2, submit_job=3, shell=2, publish_skill=5, use_skill=1, add_check=0, drop_check=0, use_tool=1, ask_model=1, check_proof=2, answer=0, search=0, transfer=1, pledge=1, write_chronicle=2, move=0, place=1, remove=1, buy_cell=5, talk=0, fund_skill=1, buy_step=10, write_note=1, write_letter=1, search_notes=0, submit_project=1, write_file=1, read_file=0, open_page=0, no_solution=0,
+                 cost=dict(post=1, reply=1, message=1, edit_memory=1, run_code=2, submit_job=3, shell=2, publish_skill=5, use_skill=1, add_check=0, drop_check=0, use_tool=1, ask_model=1, check_proof=2, answer=0, search=0, transfer=1, pledge=1, write_chronicle=2, move=0, place=1, remove=1, talk=0, fund_skill=1, write_note=1, write_letter=1, search_notes=0, submit_project=1, write_file=1, read_file=0, open_page=0, no_solution=0,
                            follow=0, unfollow=0, repost=1, open_channel=5, set_channel=1, join_channel=0, leave_channel=0, sell_channel=0, buy_channel=0, give=0, back=0, use_office=0, **{"pass": 0})),
     limits=dict(max_actions=8, max_submits=2, post_chars=800, memory_chars=3000, note_chars=300, state_chars=20000, chronicle_chars=6000, history_chars=400000,
                 diary_chars=2000, code_chars=100_000, answer_tokens=16_000),
@@ -30,6 +30,13 @@ DEFAULTS = dict(
 
 # Settings that an engine saved without one of these are from before it, and then this is what held.
 BEFORE = dict(packages="share", repeat="all", job_set=1, keep_reasoning=False)
+
+
+def before(base):
+    """What an experiment file without these two settings has always meant. One that asks for the usual settings gets today's."""
+    return {} if base.get("preset") == "usual" else {k: BEFORE[k] for k in ("job_set", "keep_reasoning")}
+
+
 BESIDES = {"agents", "plan_max_utilization", "accept_account_details_in_prompt", "sandbox", "experiment", "places", "shift", "script", "actors", "branch", "mock", "unverified", "humans", "alone", "given"}      # settings that have no usual value
 
 
@@ -77,16 +84,18 @@ def merged(cfg):
     def mix(a, b):
         return {k: mix(a[k], b[k]) if isinstance(a.get(k), dict) and isinstance(b.get(k), dict) else b.get(k, a.get(k)) for k in {**a, **b}}
     cfg = config_of(cfg)
+    if cfg.get("preset") == "usual":
+        cfg = settings.filled(cfg)
     if "limits" in cfg and "show" in cfg:               # written out in full by an engine: an old run that is copied, repeated or sent here. People name only what differs
         cfg = {**BEFORE, **cfg}
     wrong = misfits(cfg)
     c = copy.deepcopy(mix(DEFAULTS, cfg))               # what follows may change it, and the defaults are shared
     # A misspelt switch or number would do nothing, and the run would look like an ordinary one.
-    known = {*RICH, "jobs", "credits", "code", "history", "places", *place.NEW, *work.NEW, *power.NEW, *tools.NEW}
-    odd = [k for k in cfg if k not in DEFAULTS and k not in BESIDES]
+    known = {*RICH, "jobs", "credits", "code", "history", "places", *GONE, *place.NEW, *work.NEW, *power.NEW, *tools.NEW}
+    odd = [k for k in cfg if k not in DEFAULTS and k not in BESIDES and k not in GONE]
     odd += [f"features.{k}" for k in cfg.get("features") or {} if k not in known] if isinstance(cfg.get("features"), dict) else []
     odd += [f"{k}.{x}" for k, v in DEFAULTS.items() if isinstance(v, dict) and isinstance(cfg.get(k), dict) for x in cfg[k] if x not in v]
-    odd += [f"economy.{k}.{x}" for k in ("cost", "pay") for x in (cfg["economy"].get(k) if isinstance(cfg.get("economy"), dict) and isinstance(cfg["economy"].get(k), dict) else ()) if x not in DEFAULTS["economy"][k] and not cfg.get("shift")]
+    odd += [f"economy.{k}.{x}" for k in ("cost", "pay") for x in (cfg["economy"].get(k) if isinstance(cfg.get("economy"), dict) and isinstance(cfg["economy"].get(k), dict) else ()) if x not in DEFAULTS["economy"][k] and x not in GONE.values() and not cfg.get("shift")]
     if odd:
         raise ValueError(f"there is no setting {', '.join(odd)}")
     odd = [f"{k}.{x}" for k, has in (("report", {"every"}), ("script", {"name", "say"})) if isinstance(c.get(k), dict) for x in c[k] if x not in has]
@@ -140,14 +149,12 @@ def merged(cfg):
         raise ValueError("rooms need the map, and autorun needs skills")
     if f["signs"] and not f["map"] or f["facts"] and not f["skills"]:
         raise ValueError("signs need the map, and facts need skills")
-    if f["fade"] and not f["map"]:
-        raise ValueError("fading blocks need the map")
     if f["purse"] and (not f["skills"] or f["autorun"]):
         raise ValueError("a purse needs skills, and does not go with skills that run by themselves")
     if f["letter"] and not 0 < c["letter"]["notice"] < c["turnover_every"]:
         raise ValueError("letters need turnover, and a notice shorter than the time between two retirements")
-    if f["land"] and not f["map"] or c["start"] not in place.STARTS:
-        raise ValueError("land needs the map, and start must be equal, random or unexplained")
+    if c["start"] not in place.STARTS:
+        raise ValueError("start must be equal, random or unexplained")
     if c["auditor"] and not (isinstance(c["auditor"], dict) and c["auditor"].get("provider") and c["auditor"].get("model")):
         raise ValueError("the auditor needs a provider and a model")
     if not f["credits"]:
@@ -282,6 +289,12 @@ class Ahead:
         return getattr(self.real, name)
 
 
+def still(cfg):
+    """A run that uses a part that is gone can be read, but not started or gone on with."""
+    if had := [k for k in GONE if (cfg.get("features") or {}).get(k)]:
+        raise ValueError(f"this engine no longer has {', '.join(had)}. A tool of your own that runs every round can do the same: examples/island.py")
+
+
 class World(place.Place, work.Work, together.Together, power.Power, tools.Tools):
     """One world and its log. keyring supplies providers for agents that belong to website users."""
     loose = False                    # own pace: may run() come back while agents are still at work? Only for who calls it again and again
@@ -293,7 +306,7 @@ class World(place.Place, work.Work, together.Together, power.Power, tools.Tools)
                 raise ValueError(f"there is no run named {name}; give a config to start one")
             if not isinstance(cfg, dict) or cfg.get("agents") is None:
                 raise ValueError('the settings need "agents", such as [{"provider": "mock", "model": "mock", "count": 6}]')
-            cfg = merged(cfg)
+            cfg = merged(cfg); still(cfg)
             providers.payable(cfg, {n: providers.load(n, cfg) for n in providers.named(cfg) - set(provider_overrides or ())})
             return cfg
         if new := not (self.dir / "world.db").exists():
@@ -326,6 +339,7 @@ class World(place.Place, work.Work, together.Together, power.Power, tools.Tools)
         self.cfg = config_of(saved) if saved else cfg
         if not (self.dir / "config.json").exists():       # also after a crash between the log and this file
             f = self.dir / "config.new"; f.write_text(json.dumps(self.cfg, indent=2)); f.replace(self.dir / "config.json")
+        still(self.cfg)
         if "features" not in self.cfg:
             raise ValueError(f"run {name} was made by an older engine; continue it from the checkout it started in")
         for k, v in {**place.DEFAULTS, **work.DEFAULTS, **power.DEFAULTS, **tools.DEFAULTS, **ownjobs.DEFAULTS}.items():
@@ -567,6 +581,7 @@ class World(place.Place, work.Work, together.Together, power.Power, tools.Tools)
                 if log: log(cur + 1)
                 continue
             self.run_skills(cur)
+            self.tools_begin(cur)
             if self.cfg["pace"] == "own":
                 self.flow(cur)
                 continue
@@ -621,11 +636,9 @@ class World(place.Place, work.Work, together.Together, power.Power, tools.Tools)
                 if self.on("letter"):
                     old = self.noticed(rnd) or old
                 left = self.balance(old)
-                land = self.owned() if self.cfg.get("inherit") else {}
                 self.retire(old, rnd, "turnover")
                 o = dict(db.execute("SELECT * FROM agents WHERE id=?", (old,)).fetchone())
                 new = self.add_agent(cfg, {**o, "badge": None, "settings": json.loads(o["settings"] or "{}")}, rnd, replaces=old, credits=left if cfg.get("inherit") else None)
-                self.pass_on(rnd, new, [c for c, a in land.items() if a == old])
                 insert(db, "events", round=rnd, what="turnover", detail={"retired": old, "arrived": new})
             if self.on("letter"):
                 self.give_notice(rnd)
@@ -663,8 +676,6 @@ class World(place.Place, work.Work, together.Together, power.Power, tools.Tools)
             for s in (cfg.get("script") or {}).get("say", ()):
                 if s["round"] == rnd:
                     self.script_says(rnd, s["text"])
-            if self.on("fade"):
-                self.fade_blocks(rnd)
             if self.on("map"):
                 self.put_newcomers(rnd)
             mine = {r[0] for r in db.execute("SELECT id FROM agents WHERE role='actor'")}
@@ -770,7 +781,7 @@ class World(place.Place, work.Work, together.Together, power.Power, tools.Tools)
                 return
             outcome, more = self.apply(rnd, w["agent"], w["turn"], w["step"], r["text"], r["reasoning"])
             insert(self.db, "applied", turn=w["turn"], step=w["step"], outcome=outcome)
-            if not more or w["step"] >= self.limits(w["turn"])[0]:
+            if not more or w["step"] >= self.limits()[0]:
                 bad = not one(self.db, "SELECT 1 FROM applied WHERE turn=? AND outcome='acted'", w["turn"])
                 insert(self.db, "done", turn=w["turn"], outcome="malformed" if bad else "acted")
 
@@ -815,8 +826,8 @@ class World(place.Place, work.Work, together.Together, power.Power, tools.Tools)
             r = db.execute("SELECT text FROM responses WHERE turn=? AND step=? AND status='ok' ORDER BY id DESC LIMIT 1", (t["id"], step - 1)).fetchone()
             human = [] if self.cfg.get("shift") else self.unheard(agent)      # a word to an agent at work reaches it at its next step, not in its next turn
             insert(db, "steps", turn=t["id"], step=step, prompt=self.follow(t["id"], step, r["text"] or "") if self.cfg.get("shift") else view.follow_up(
-                step - 1, r["text"] or "", self.results(t["id"], step - 1), self.balance(agent), self.limits(t["id"])[0] - step + 1,
-                self.limits(t["id"])[1] - self.used(t["id"]), self.cfg, human))
+                step - 1, r["text"] or "", self.results(t["id"], step - 1), self.balance(agent), self.limits()[0] - step + 1,
+                self.limits()[1] - self.used(t["id"]), self.cfg, human))
             self.hand_over(t["id"], agent, human)
         more = "".join(r[0] for r in db.execute("SELECT prompt FROM steps WHERE turn=? ORDER BY step", (t["id"],)))
         return dict(turn=t["id"], agent=agent, round=rnd, step=step, prompt=self.past(agent, t["id"]) + t["prompt"] + more, row=db.execute("SELECT * FROM agents WHERE id=?", (agent,)).fetchone())
@@ -844,7 +855,7 @@ class World(place.Place, work.Work, together.Together, power.Power, tools.Tools)
             parts.append({"role": "assistant", "content": r["text"], "raw": r["raw"], "tokens": json.loads(r["usage"] or "{}").get("output_tokens") or 0})
             upto += s["prompt"]; said(s["prompt"][len(head):])
         # extra: how many characters more than the text this can count as, at the most. A token of reasoning counts as one, the dearest there is.
-        return dict(turn=w["turn"], agent=w["agent"], step=w["step"], more=w["step"] < self.limits(w["turn"])[0], parts=parts, extra=sum(x.get("tokens", 0) + 2000 * len(x.get("pictures") or ()) for x in parts))
+        return dict(turn=w["turn"], agent=w["agent"], step=w["step"], more=w["step"] < self.limits()[0], parts=parts, extra=sum(x.get("tokens", 0) + 2000 * len(x.get("pictures") or ()) for x in parts))
 
     def fresh(self, agent, v):
         return mind.trim(v, self.db, self.past(agent, 1 << 60)) if self.on("history") and self.cfg.get("repeat", "all") == "new" else v
@@ -1199,6 +1210,8 @@ class World(place.Place, work.Work, together.Together, power.Power, tools.Tools)
             v.update(self.goods_view(agent, mark))
             dep += [f"Round {r[1]}: {self.name(r[0])} retired because its health reached 0" for r in db.execute("SELECT agent, round FROM retirements WHERE why='health' AND round>? ORDER BY id", (rnd - 5,))]
         v["report"] = self.report_view(rnd)
+        if any(t.get("rounds") for t in self.cfg["tools"]):
+            v["tools"] = self.tools_say(agent, rnd)
         if self.on("poll"):
             v["poll"] = self.poll_view(rnd)
         if self.on("letter"):
@@ -1286,7 +1299,7 @@ class World(place.Place, work.Work, together.Together, power.Power, tools.Tools)
                 prose.append(diary)
             acts = o.get("actions")
             acts = acts if isinstance(acts, list) else [acts] if isinstance(acts, dict) else []      # one action without the list around it
-        if len(acts) > (most := max(20, self.limits(turn)[1])):                              # said, so that neither the agent nor a reader takes them for done
+        if len(acts) > (most := max(20, self.limits()[1])):                              # said, so that neither the agent nor a reader takes them for done
             insert(self.db, "actions", turn=turn, step=step, agent=agent, round=rnd, idx=most, type="left out", args={"count": len(acts) - most}, ok=0, cost=0, result=f"Only the first {most} actions of a step are read. {len(acts) - most} more were left out")
         for i, act in enumerate(acts[:most]):
             kind = act.get("type") if isinstance(act, dict) else None
@@ -1298,14 +1311,14 @@ class World(place.Place, work.Work, together.Together, power.Power, tools.Tools)
             ok, cost = 1, 0
             self.db.execute("SAVEPOINT act")
             try:
-                if self.used(turn) >= self.limits(turn)[1] and kind != "buy_step":
-                    raise Refused(f"Only {self.limits(turn)[1]} actions are allowed per turn")
+                if self.used(turn) >= self.limits()[1]:
+                    raise Refused(f"Only {self.limits()[1]} actions are allowed per turn")
                 if not isinstance(kind, str) or kind not in view.actions(self.cfg):
                     raise Refused("Unknown action type")
                 if kind == "submit_job":
                     if self.is_free(rnd):
                         raise Refused("No job answers are accepted in this round")
-                    most = self.limits(turn)[2] + eff["max_submits"]
+                    most = self.limits()[2] + eff["max_submits"]
                     if self.used(turn, kind) >= most:
                         raise Refused(f"Only {most} submit_job {'is' if most == 1 else 'are'} allowed per turn")
                 note = self.run_checks(rnd, agent, aid, kind, args)
@@ -1333,7 +1346,7 @@ class World(place.Place, work.Work, together.Together, power.Power, tools.Tools)
                 (code if k == "code" else prose).append(v if isinstance(v, str) else json.dumps(v))
         for level, what, excerpt in alerts.scan(code, prose):
             insert(self.db, "alerts", level=level, turn=turn, agent=agent, what=what, excerpt=excerpt)
-        return outcome, outcome == "malformed" or bool(acts) and o.get("done") is not True and self.used(turn) < self.limits(turn)[1]
+        return outcome, outcome == "malformed" or bool(acts) and o.get("done") is not True and self.used(turn) < self.limits()[1]
 
     def set_name(self, agent, turn, name):
         """Give the agent its name, or return the reason it cannot have it."""

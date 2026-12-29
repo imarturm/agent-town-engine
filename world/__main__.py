@@ -1,7 +1,7 @@
 """python -m world <command>: agent runs on your own computer. This is the whole command line of the open engine."""
 import argparse, contextlib, hashlib, json, os, re, shutil, signal, sys, time, urllib.parse
 
-from . import INSTALLED, ME, engine, hub, models, program, providers, remote, sandbox, stream, terminal, trial, wealth
+from . import INSTALLED, ME, addon, engine, hub, models, program, providers, remote, sandbox, stream, terminal, trial, wealth
 from .db import adopt, connect, export, insert
 from . import connect as connect_
 from .engine import Stopped, open_world, run_dir
@@ -339,7 +339,7 @@ def play_all(a):
             spec = stream.made_up(spec); a.share = "local"
         if isinstance(spec, dict) and "agents" in spec and "arms" not in spec:
             raise ValueError(f"this file holds the settings of one run, not an experiment. Start it with: {terminal.ME} run NAME --config {a.file}")
-        spec = experiment.from_file(spec); runs = experiment.configs(spec)
+        spec = experiment.from_file(spec, os.path.dirname(a.file)); runs = experiment.configs(spec)
     name = terminal.quoted(spec["name"]); again = f"experiment {a.file}" + " --mock" * a.mock
     if a.stop:
         return print(experiment.halted(spec))
@@ -372,6 +372,42 @@ def cost(name):
 
 class Deaf(Exception):
     """No model has ever answered in this run."""
+
+
+def as_guest(name):
+    """python -m world publish NAME --guest: the numbers of an experiment of any kind, and no log."""
+    from . import experiment
+    site, kept = os.environ.get("MODEL_EXPERIMENTS_SITE", "").rstrip("/"), engine.DATA / "guest-links.json"; links = json.loads(kept.read_text()) if kept.exists() else {}
+    if not site:
+        sys.exit("Say where to show it: set MODEL_EXPERIMENTS_SITE to the address of Model Experiments")
+    if link := links.get(name):
+        sys.exit(f"It was sent already. Your private link, to delete it or to take it into an account:\n{link}")
+    folder, test = engine.DATA / "programs" / os.path.basename(name), engine.DATA / "tests" / os.path.basename(name) / "test.db"
+    with mistakes(ValueError, RuntimeError, OSError):
+        if (folder / "experiment.json").exists():
+            spec = json.loads((folder / "experiment.json").read_text()); spec, runs = {k: v for k, v in spec.items() if k != "command"}, program.results(spec, folder)      # the command can name folders of this computer
+            spec.update(arms={a: {k: v for k, v in x.items() if "/" not in str(v)} for a, x in spec["arms"].items()})
+        elif test.exists():
+            d = trial.connect(test, readonly=True)
+            try:
+                if any(m["provider"] == "mock" for m in trial.spec_of(d)["models"]):
+                    raise ValueError("Its answers are made up, so there is nothing to show")
+                spec, runs = trial.numbers(d)
+            finally:
+                d.close()
+        elif plan := experiment.file_of(name):
+            if experiment.made_up(plan):
+                raise ValueError("Its agents are made up, so there is nothing to show")
+            spec, runs = experiment.numbers(plan)
+        else:
+            raise ValueError(f"There is no experiment called {name}. Without an account only the numbers of an experiment can be sent, not one run with its log")
+        if not runs:
+            raise ValueError("No run of it is finished yet")
+        def log(s, **_):
+            print(s, flush=True)
+            if (at := s.rpartition("\n")[2]).startswith(site + "/claim#"):
+                links[name] = at; kept.write_text(json.dumps(links, indent=1)); kept.chmod(0o600)
+        print(f"Sending the question, the prediction and the numbers of {terminal.many(len(runs), 'run')}. No log and no prompt is sent."); program.as_guest(site, spec, runs, log)
 
 
 def parser():
@@ -412,7 +448,7 @@ Models on their own and programs take more options:
     p = add("servers", "your own model servers, such as vLLM: a model on one is called MODEL@NAME"); p.add_argument("do", choices=("add", "remove", "list"), nargs="?", default="list"); p.add_argument("name", nargs="?", metavar="NAME"); p.add_argument("url", nargs="?", metavar="ADDRESS")
     p.add_argument("--key-env", metavar="VARIABLE", help="the environment variable that holds its key"); p.add_argument("--settings", metavar="JSON", help="sent with every call to it, unless a run says otherwise")
     stream.options(add("share", stream.ABOUT)); connect_.options(add("connect", connect_.ABOUT))
-    p = add("publish", "show a run at Model Experiments after its end, to everyone unless you chose private"); p.add_argument("name", metavar="NAME"); p.add_argument("--title"); program.choice(p, ("public", "private"))
+    p = add("publish", "show a run at Model Experiments after its end, to everyone unless you chose private"); p.add_argument("name", metavar="NAME"); p.add_argument("--title"); program.choice(p, ("public", "private")).add_argument("--guest", dest="share", action="store_const", const="guest", help=program.GUEST)
     from . import bring
     bring.options(add("bring", "runs that Trackio, Weights & Biases, MLflow or a file kept, as one experiment"))
     hub.options(add("hub", "what Model Experiments can do, from here: ask a question, propose an experiment, add a finding, search, read"))
@@ -495,7 +531,7 @@ def command():
         d = run_dir(a.name)
     if a.cmd == "run":
         with mistakes(ValueError):
-            cfg = json.load(open(a.config)) if a.config else None
+            cfg = addon.into(json.load(open(a.config)), os.path.dirname(a.config)) if a.config else None
             if kind(a.config or "") != "experiment" or isinstance(cfg, dict) and "arms" in cfg:
                 raise ValueError(f"this file is an experiment, not the settings of one run. Start it with: {terminal.ME} experiment {a.config}")
             had = (d / "config.json").exists()
@@ -553,6 +589,8 @@ def command():
             if live:
                 live.stop(over)
         return
+    if a.cmd == "publish" and a.share == "guest":
+        return as_guest(a.name)
     if not (d / "world.db").exists():
         elsewhere = next((f for f in (engine.DATA / "tests" / a.name / "test.db", engine.DATA / "programs" / a.name) if f.exists()), None)
         sys.exit(f"{a.name} is an experiment without agents, and “{a.cmd}” is for one run of agents. " + ("All its answers and calls, as SQLite: " if elsewhere.is_file() else "What each run printed: ") + str(elsewhere) if elsewhere else f"There is no run named {a.name}. See all: {terminal.ME} list")

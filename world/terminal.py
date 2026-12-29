@@ -16,7 +16,7 @@ GROUPS = [
      "settings credits"),
     ("Set up", [*([("examples", "put examples, documents and AGENTS.md into this folder")] if INSTALLED else []), ("build-sandbox", "the sealed box for agents' programs (needs Docker)"), ("servers", "model servers of your own")],
      "servers add big http://10.0.0.4:8000/v1"),
-    ("Share, if you want to", [("share", "where your runs go: public, private or local"), ("publish NAME", "show one finished run on the website"), ("connect ADDRESS", "start experiments here from the website, with one press"), ("bring", "bring the results of another tool"), ("hub", "ask, propose, search and add findings on the website")],
+    ("Share, if you want to", [("share", "where your runs go: public, private or local"), ("publish NAME", "show a finished run; --guest: numbers, no account"), ("connect ADDRESS", "start experiments here from the website, with one press"), ("bring", "bring the results of another tool"), ("hub", "ask, propose, search and add findings on the website")],
      "share local")]
 EXAMPLES = {
     "experiment": ["experiment examples/first.json", "experiment examples/insist.json --try", "experiment FILE --mock"], "run": ["run demo --config examples/try.json", "run demo --rounds 5"],
@@ -231,7 +231,7 @@ def settings(word=None):
     if word == "measures":
         print(wrapped("What is counted in every run of agents. The one that decides stands in “main” of the file. Measures of your own: “measures”, in docs/experiments.md.") + "\n")
         return print("\n".join(f"  {m}" for m in experiment.MEASURES))
-    usual, hit = {**engine.DEFAULTS, "features": engine.merged({"preset": "plain"})["features"]}, 0
+    usual, hit = engine.merged({"preset": "usual"}), 0
     for line in (sandbox.ROOT / "docs/experiments.md").read_text().split("## Only on the website")[0].splitlines():
         if not line.startswith("| `"):
             continue
@@ -243,13 +243,13 @@ def settings(word=None):
         hit += 1; print(bold(", ".join(names)) + "\n" + wrapped(says.replace("`", ""), "  "))
         for k in names:
             if k in usual["features"]:
-                print(dim(f"    default: features.{k} is {'true' if usual['features'][k] else 'false'}"))
+                print(dim(f"    usual: features.{k} is {'true' if usual['features'][k] else 'false'}"))
             if k in engine.DEFAULTS and usual[k] not in (None, [], ""):
-                print(dim(wrapped(f"default: {k} is {json.dumps(usual[k])}", "    ", "      ")))
+                print(dim(wrapped(f"usual: {k} is {json.dumps(usual[k])}", "    ", "      ")))
         print()
     if word and not hit:
         sys.exit(f"No setting has “{word}” in its name or description. See all: {ME} settings")
-    print("" if word else f"\nMore about one: {ME} settings WORD. What is counted: {ME} settings measures\nA whole file, with where each part stands: docs/experiments.md")
+    print("" if word else f"\nMore about one: {ME} settings WORD. What is counted: {ME} settings measures\n“usual” is what a file with \"preset\": \"usual\" gets, the same as a new run on the website. A file without a preset gets older, smaller settings.\nA whole file, with where each part stands: docs/experiments.md")
 
 
 def known(word, all_, ready):

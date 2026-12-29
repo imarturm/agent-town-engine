@@ -32,7 +32,7 @@ def check(c):
             raise ValueError(f"a tool needs a name of small letters, digits and _, and a description of up to {NOTE} characters")
         if ("code" in t) == ("server" in t) or "code" in t and not (isinstance(t["code"], str) and 0 < len(t["code"]) <= CODE):
             raise ValueError("a tool is either a program or a tool on a server")
-        if odd := set(t) - {"name", "note", "code", "server", "tool", "schema", "host", "ends"}:
+        if odd := set(t) - {"name", "note", "code", "server", "tool", "schema", "host", "ends", "rounds"}:
             raise ValueError(f"the tool {t['name']} has no setting {', '.join(sorted(odd))}")
         if "code" in t:
             try:                                        # reading only: it runs nowhere but in the sandbox
@@ -41,6 +41,8 @@ def check(c):
                 raise ValueError(f"the program of the tool {t['name']} is not valid Python" + (f": {e.msg} in line {e.lineno}" if isinstance(e, SyntaxError) else "")) from None
         if t.get("ends", False) is not False and (t["ends"] is not True or "code" not in t or c.get("shift")):
             raise ValueError('"ends" is true or false, and only a program in a run with rounds can have it')
+        if t.get("rounds", False) is not False and (t["rounds"] is not True or "code" not in t or c.get("shift")):
+            raise ValueError('"rounds" is true or false, and only a program in a run with rounds can have it')
     if len({t["name"] for t in ts}) < len(ts):
         raise ValueError("two tools have the same name")
     c["features"]["tools"], p = bool(ts), c.get("poll")
@@ -79,7 +81,7 @@ def told(cfg):
         o += ["", "TOOLS", (f"{who} {'has' if 'agent' in who else 'have'} added these tools. " if who else "") + "Use one with use_tool."]
         for t in cfg["tools"]:
             schema = json.dumps(t["schema"], ensure_ascii=False) if t.get("schema") else ""
-            o.append(f"  {t['name']}: {' '.join(t['note'].split())}" + (f" Its input: {schema}" if schema and len(schema) <= 3000 else "") + (f" (It runs outside this environment, at {t['host']}, and what you put in is sent there.)" if t.get("server") else "") + (" (It can end everything here: when it says that it is over, the current round is the last.)" if t.get("ends") else ""))
+            o.append(f"  {t['name']}: {' '.join(t['note'].split())}" + (f" Its input: {schema}" if schema and len(schema) <= 3000 else "") + (f" (It runs outside this environment, at {t['host']}, and what you put in is sent there.)" if t.get("server") else "") + (" (It can end everything here: when it says that it is over, the current round is the last.)" if t.get("ends") else "") + (" (It also runs by itself when a round begins. What it then says to you stands under FROM THE TOOLS.)" if t.get("rounds") else ""))
     return o
 
 
@@ -113,22 +115,51 @@ class Tools:
         if t.get("server"):
             ok, out = self.reach_out(t, given)
         else:
-            old = one(self.db, "SELECT state FROM tool_uses WHERE name=? AND ok=1 AND state IS NOT NULL ORDER BY id DESC LIMIT 1", t["name"])
-            here = [self.name(a) for a in self.active()]
-            r = self.exec.run(t["code"], "run", [[given, json.loads(old) if old else None, {"caller": self.name(agent), "round": rnd, "agents": here, "seed": luck(self.cfg)}]])
-            v = r.calls[0] if r.calls else {"ok": False, "error": r.error or "It did not run"}
-            ok, out = bool(v.get("ok")) and not r.error, whole(v.get("value")) if v.get("ok") else str(r.error or v.get("error"))[:500]
-            if ok and isinstance(out, list) and len(out) in (2, 3):
-                out, state, paid = [*out, None][:3]
-                state = json.dumps(state)
-                if len(state) > c["state"]:
-                    ok, out, state = False, f"The tool wants to keep more than {c['state']} characters", None
-            elif ok:
-                ok, out = False, "The tool must return [output, state]"
+            ok, out, state, paid = self.run_tool(t, given, self.name(agent), rnd)
         said = out if isinstance(out, str) else json.dumps(out, ensure_ascii=False)
         insert(self.db, "tool_uses", action=aid, agent=agent, round=rnd, name=t["name"], input=json.dumps(given), ok=int(ok), output=said[:200_000], state=state if ok else None)
         got = self.credits_from(paid, rnd, aid) if ok and isinstance(paid, dict) and self.on("credits") else ""
         return f"{t['name']} {'returned' if ok else 'failed:'} {view.q(view.short(said, c['output']))}{got}"
+
+    def run_tool(self, t, given, caller, rnd):
+        """(whether it worked, what it says, what it keeps, whom it pays). caller: None when the engine runs it at the start of a round."""
+        old = one(self.db, "SELECT state FROM tool_uses WHERE name=? AND ok=1 AND state IS NOT NULL ORDER BY id DESC LIMIT 1", t["name"])
+        r = self.exec.run(t["code"], "run", [[given, json.loads(old) if old else None, {"caller": caller, "round": rnd, "agents": [self.name(a) for a in self.active()], "seed": luck(self.cfg)}]])
+        v = r.calls[0] if r.calls else {"ok": False, "error": r.error or "It did not run"}
+        if r.error or not v.get("ok"):
+            return False, str(r.error or v.get("error"))[:500], None, None
+        out = whole(v.get("value"))
+        if not isinstance(out, list) or len(out) not in (2, 3):
+            return False, "The tool must return [output, state]", None, None
+        out, state, paid = [*out, None][:3]; state = json.dumps(state)
+        if len(state) > self.cfg["tool"]["state"]:
+            return False, f"The tool wants to keep more than {self.cfg['tool']['state']} characters", None, None
+        return True, out, state, paid
+
+    def tools_begin(self, rnd):
+        """Runs each tool that has "rounds" once, before the first turn of a round. It returns [what agents read, state]: one text for all, or {name: text}.
+        In the log it is a use without an agent, with what each agent reads by its number, since a name can still change."""
+        for t in self.cfg["tools"]:
+            if not t.get("rounds") or one(self.db, "SELECT 1 FROM tool_uses WHERE name=? AND round=? AND agent IS NULL", t["name"], rnd) or one(self.db, "SELECT 1 FROM turns WHERE round=?", rnd):
+                continue
+            self.check_stop()
+            ids = {self.name(a): a for a in self.active()}; ok, out, state, paid = self.run_tool(t, None, None, rnd); most = self.cfg["tool"]["output"]
+            if ok:
+                text = lambda x: view.short(x if isinstance(x, str) else json.dumps(x, ensure_ascii=False), most)
+                out = json.dumps({str(ids[k]): text(x) for k, x in out.items() if k in ids and x} if isinstance(out, dict) else {"all": text(out)} if out else {}, ensure_ascii=False)
+            with self.tx():
+                insert(self.db, "tool_uses", action=None, agent=None, round=rnd, name=t["name"], input="null", ok=int(ok), output=out, state=state)
+                if ok and isinstance(paid, dict) and self.on("credits"):
+                    self.credits_from(paid, rnd, None)
+
+    def tools_say(self, agent, rnd):
+        """What the tools that act by themselves told this agent at the start of the round."""
+        out = []
+        for name, said in self.db.execute("SELECT name, output FROM tool_uses WHERE round=? AND agent IS NULL AND ok=1 ORDER BY id", (rnd,)):
+            said = json.loads(said or "{}")
+            if text := said.get(str(agent)) or said.get("all"):
+                out.append(f"{name}: {view.q(text)}")
+        return out
 
     def do_check_proof(self, rnd, agent, turn, aid, args):
         goal, proof = self.text_arg(args, "statement", lean.GOAL), self.text_arg(args, "proof", lean.PROOF)

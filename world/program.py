@@ -549,7 +549,7 @@ class Sender:
                 self.told = True; log(f"Not shown at Model Experiments: {e}. The runs go on, and the same command sends them later.", flush=True)
 
 
-def poster(site, key):
+def poster(site, key=None):
     """post(path, **body) for this file on its own, without the rest of the engine."""
     import urllib.error, urllib.request
     if not site.startswith(("https://", "http://127.0.0.1:", "http://localhost:")):
@@ -558,7 +558,7 @@ def poster(site, key):
         def redirect_request(self, *a):
             return None
     def post(path, **body):
-        r = urllib.request.Request(f"{site}/api/{path}", json.dumps({k: v for k, v in body.items() if v is not None}).encode(), {"Content-Type": "application/json", "Authorization": "Bearer " + key}, method="POST")
+        r = urllib.request.Request(f"{site}/api/{path}", json.dumps({k: v for k, v in body.items() if v is not None}).encode(), {"Content-Type": "application/json", **({"Authorization": "Bearer " + key} if key else {})}, method="POST")
         try:
             with urllib.request.build_opener(Stay).open(r, timeout=60) as x:
                 return json.load(x)
@@ -569,6 +569,18 @@ def poster(site, key):
                 said = f"the site answered {e.code}"
             raise RuntimeError(said) from None
     return post
+
+
+GUEST = "Without an account, as “Guest (no account)”. Only the numbers go, everyone can see them, and you get a private link to delete them or take them into an account."
+
+
+def as_guest(site, spec, rs, log=print):
+    """Show an experiment's numbers without an account. The private link that comes back is the only way to change anything about them, so it is what this returns."""
+    post = poster(site); at = post("guest", kind="numbers", program=spec); link = site + at["claim"]; secret = at["claim"].partition("#")[2]
+    log(f"To see at {site}{at['href']}\nYour private link, to delete it or to take it into an account:\n{link}", flush=True)      # before the rest, so that it is not lost when the rest fails
+    for i in range(0, len(rs), 10):
+        post("guest", kind="numbers", token=secret, runs=rs[i:i + 10], over=i + 10 >= len(rs))
+    return link
 
 
 def fault(e):
@@ -583,6 +595,7 @@ def choice(p, words=tuple(SHARE)):
     g = p.add_mutually_exclusive_group()
     for w in words:
         g.add_argument("--" + w, dest="share", action="store_const", const=w, help=SHARE[w])
+    return g
 
 
 def options(p):

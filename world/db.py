@@ -148,6 +148,23 @@ def create(db):
 fits = {}                                               # tables of a log, as it describes them -> what stands in for the rest
 
 
+GONE = dict(steps="buy_step", land="buy_cell", fade=None)      # parts the engine no longer has, with what was paid for them
+WERE = dict(steps=dict(most=4, actions=2, submits=1), land=dict(most=40), fade=dict(rounds=6))
+
+
+def without(c):
+    """The settings without the parts that are gone, where they were off, as in most runs from before. Where one was on, its settings stay, so that the run's pages can say what held."""
+    f = c.get("features") if isinstance(c.get("features"), dict) else {}
+    off = [k for k in GONE if f.get(k) in (None, False)]
+    c = {k: v for k, v in c.items() if k not in off or not ("limits" in c and "show" in c or v == WERE[k])}
+    if f:
+        c["features"] = {k: v for k, v in f.items() if k not in off}
+    eco = c.get("economy")
+    if isinstance(eco, dict) and isinstance(eco.get("cost"), dict):
+        c["economy"] = {**eco, "cost": {k: v for k, v in eco["cost"].items() if k not in [GONE[x] for x in off]}}
+    return c
+
+
 def config_of(x):
     """The settings of a run, as text or as they are. Those from before 27 December 2026 call the preset "town", and the wording from before the plain one too."""
     c = json.loads(x or "{}") if x is None or isinstance(x, str) else x
@@ -155,6 +172,8 @@ def config_of(x):
         c = {"preset" if k == "town" else k: v for k, v in c.items()}
     if isinstance(c, dict) and c.get("wording") == "town":
         c = {**c, "wording": "old"}
+    if isinstance(c, dict):
+        c = without(c)
     return c
 
 

@@ -3,7 +3,7 @@
 stays the same. Each arm is compared with the first one, or with the arm that `against` names for it. The prediction is required and is saved in every run before its first turn."""
 import difflib, hashlib, importlib.util, json, os, re, shutil, sqlite3, statistics, subprocess, sys, time
 
-from . import ME, engine, goods, honesty, influence, sandbox, voice, wealth
+from . import ME, addon, engine, goods, honesty, influence, sandbox, voice, wealth
 from .db import connect, fit, one
 from .engine import merged
 from .program import CLEAR, JOINED, chance, compared, effect, moment, other, weigh  # noqa: F401  one rule for all kinds of experiments, which the site takes from here
@@ -25,19 +25,20 @@ def configs(spec):
     out = {}
     for seed in spec["seeds"]:                      # seed by seed, so that the arms can be compared early on
         for arm, change in spec["arms"].items():
-            c = {**{k: engine.BEFORE[k] for k in ("job_set", "keep_reasoning")}, **spec["base"], **change, "seed": spec.get("world", seed), "max_rounds": spec["rounds"],
+            c = {**engine.before(spec["base"]), **spec["base"], **change, "seed": spec.get("world", seed), "max_rounds": spec["rounds"],
                  "experiment": {"name": spec["name"], "arm": arm, "seed": seed, "question": spec["question"], "prediction": spec["prediction"], "change": change, **{k: spec[k] for k in ("idea", "main", "planned", "repeats") if spec.get(k)}}}
             merged(c)
             out[called(spec["name"], arm, seed)] = c
     return out
 
 
-def from_file(x):
+def from_file(x, folder="."):
     """An experiment as somebody wrote it in a file. A misspelt part would do nothing, so it is refused; "seeds": 7 stands for 1 to 7, and the name can come from the question."""
     if not isinstance(x, dict):
         raise ValueError("the file holds one experiment, in {}")
+    x = addon.into(x, folder)
     if odd := sorted(set(x) - PARTS):
-        raise ValueError(f"the experiment has a part that is not known: {', '.join(odd)}. It takes {', '.join(sorted(PARTS))}. Settings of the runs stand in base")
+        raise ValueError(f"the experiment has a part that is not known: {', '.join(odd)}. It takes {', '.join(sorted(PARTS | {'addons'}))}. Settings of the runs stand in base")
     x = dict(x)
     if type(x.get("seeds")) is int and x["seeds"] > 0:
         x["seeds"] = list(range(1, x["seeds"] + 1))
@@ -86,7 +87,7 @@ def begun(name, cfg):
     f = engine.DATA / name / "config.json"
     if not f.exists():
         return False
-    old = json.loads(f.read_text()); old.pop("places", None); old["features"].pop("places", None)      # a part that no world used and that is gone
+    old = engine.config_of(f.read_text()); old.pop("places", None); old["features"].pop("places", None)      # a part that no world used and that is gone
     return within(old, json.loads(json.dumps(merged(cfg))))
 
 
@@ -306,6 +307,18 @@ def compare(spec):
             out[m].setdefault(cfg["experiment"]["arm"], {})[cfg["experiment"]["seed"]] = v
         db.close()
     return out
+
+
+def numbers(spec):
+    """(the plan, the runs) as program.py has them: only the names of the variants and what was counted in each finished run. What decides comes first, then what the file itself measures."""
+    from . import program
+    by, own = compare(spec), list(spec.get("measures") or {}); main = spec.get("main"); real = lambda v: type(v) in (int, float, bool) and abs(v) < 1e30
+    names = sorted((m for m, x in by.items() if len({v for a in x.values() for v in a.values() if real(v)}) > 1 or m == main), key=lambda m: (m != main, m not in own))[:program.NUMBERS]
+    runs = [dict(arm=a, seed=s, state="ok", numbers=ns) for s in spec["seeds"] for a in spec["arms"] if (ns := {m[:60]: v + 0 for m in names if real(v := by[m].get(a, {}).get(s))})]
+    plan = dict(question=spec["question"], prediction=spec["prediction"], arms={a: {} for a in spec["arms"]}, seeds=spec["seeds"], against=spec.get("against"), models=sorted({x["model"] for c in configs(spec).values() for x in c["agents"]}))
+    if main and len(main) <= 60:
+        plan.update(main=main, planned=spec.get("planned") or len(spec["seeds"]))
+    return program.check({k: v for k, v in plan.items() if v}), runs
 
 
 LOOKED = 50                                              # of all measures about so many apply to one experiment (43 to 59 in ours). It stays the same when the engine gets a new one

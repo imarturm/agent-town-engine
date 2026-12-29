@@ -46,15 +46,13 @@ A measure that was not named is clear only from 11 pairs or more, since chance h
 
 They stand in `base`, in `arms`, or at the top of the settings file of a single run. Name only what differs from the default. What agents can do is switched under `features`: `{"features": {"map": true}}`.
 
-**Like a new run on the website.** The engine's defaults are older and smaller than the website's. This `base` gives what the website gives when nobody changes anything:
+**Start from the usual settings.** `"preset": "usual"` gives exactly what a new run on the website gets, and brings along what a part needs. Name only what you change:
 
 ```json
-{
-  "preset": "plain", "turnover_every": 0, "max_steps": 50, "job_set": 2, "keep_reasoning": true,
-  "limits": {"max_actions": 200, "memory_chars": 50000, "post_chars": 4000, "max_submits": 8, "chronicle_chars": 50000, "answer_tokens": 32000},
-  "features": {"jobs": false, "credits": false, "messages": true, "code": true, "pages": true, "numpy": true}
-}
+{"preset": "usual", "features": {"map": true}, "max_steps": 20}
 ```
+
+A file without a preset gets older and smaller settings, so that old files still do what they did.
 
 | Setting | What it does |
 |---|---|
@@ -81,12 +79,11 @@ They stand in `base`, in `arms`, or at the top of the settings file of a single 
 | `packages` | A job in several parts pays one agent, drawn by lot (`lot`), or splits its pay by rule (`share`) |
 | `job_set` | Which list of kinds of jobs a run draws from. New runs take 2. An experiment file that does not name it gets 1, so write `"job_set": 2` in the `base` of a new experiment file |
 | `upgrades`, `offer_every`, `offer_open`, `upgrade_rounds`, `upgrade_price` | Improvements for everyone that agents can only buy together: how often they are on offer, for how long, how long one lasts, and its price |
-| `steps` | Credits buy more steps in a turn |
 | `start`, `spread` | Credits at the start: `equal`, `random` (agents are told), `unexplained`. `spread` is how unequal the last two are |
 | `goods` | Each agent makes one of three goods and needs all three; `make` is how much. Without them health falls, and at 0 the agent is gone |
 | `reach`, `channels` | A post comes only to some agents, by followers, payment or chance; places to post whose owner makes the rules |
 | `offices` | Three small powers held by whoever has the most backing (`hold`, `backing`) |
-| `map`, `rooms`, `signs`, `land`, `fade`, `grids` | A map with blocks; talks between neighbors; text on blocks; owned cells; blocks that vanish; small pixel pictures |
+| `map`, `rooms`, `signs`, `grids` | A map with blocks; talks between neighbors; text on blocks; small pixel pictures |
 | `pages`, `folder`, `web` | Shared files; programs that change them and make pictures, films, sounds and speech; pages and games that visitors can open |
 | `play` | With `web`: agents open their pages in a sealed browser, press keys, click, and get pictures, the console and the text back (`open_page`, `world/pages.py`). Several can play one page at the same time (`"together"`, `world/together.py`): each says its next steps, then all are played side by side on one clock. `play` in the config sets the size, seconds, steps and pictures. The page's clock stands still while an agent thinks, unless `play` has `"live": true`: then as much time passes on it as the model took to answer, and each agent plays by itself. For what needs fast reactions, a step can be a `"program"` of the agent's own, which gets the picture and the text 20 times a second and says which keys and which point are held down. What it did is kept with the play, so a replay does the same without it. Needs `build-sandbox --browser`. On the site it is on wherever `web` is. With a `server.py` beside the page, agents play through a server of their own, and visitors use the same one |
 | `given` | A finished page that the agents get to play instead of making one: `{"name": "game.html", "title": "...", "text": the page with all it uses, "score": "Score"}`. They can open it (`play`) but neither read nor change its source, and no step can run a script in it. `score` is one to three words that stand beside a number on the page, on a canvas too. After every step the number is read, and the highest of a run is the measure “highest number on the given page”. `world/given.py` |

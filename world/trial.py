@@ -97,6 +97,8 @@ def check(spec, site=False, home=False):
             raise Bad("A tool on a server can only be used in an experiment that runs on the site")
         if any(t.get("ends") for t in spec["tools"]):
             raise Bad("An experiment with models on their own has no rounds that a tool could end")
+        if any(t.get("rounds") for t in spec["tools"]):
+            raise Bad("An experiment with models on their own has no rounds that a tool could run in")
         assert len(have) == len(spec["tools"])
         out["tools"] = spec["tools"]
     for k in ("name", "seed", "parent"):
@@ -662,6 +664,18 @@ def table(d):
             r["unjudged" if early else "void"] = r["answered"] - r["judged"]
         r["range"] = likely(k, n, z); r["showed"] = round(r["showed"], 2) if r["showed"] else r["showed"]; out.append(r)
     return out
+
+
+def numbers(d):
+    """(the plan, the runs) as program.py has them: for each prompt and model how often it showed. The unit is a question where there are several, and otherwise one answer."""
+    from . import program
+    spec = spec_of(d); units, many_ = len(spec.get("items") or ()) or rounds(spec), len(spec["models"]) > 1; label = lambda p, m: (spec["prompts"][p].get("name") or f"Prompt {p + 1}") + (f", {spec['models'][m]['model']}" if many_ else "")
+    arms = [(p, m) for p in range(len(spec["prompts"])) for m in range(len(spec["models"]))]; name = {x: label(*x)[:60] for x in arms}
+    if not spec["judge"] or units > program.SEEDS or units * len(arms) > program.RUNS or len(set(name.values())) < len(arms):
+        raise Bad("This experiment does not fit into a table of numbers. Send all of it with a key, or add what came out to a question on the site")
+    got = d.execute("SELECT prompt, model, (n - 1) % ? unit, AVG(showed) v FROM answers WHERE showed IS NOT NULL GROUP BY 1, 2, 3", (units,)).fetchall()
+    plan = dict(question=spec["question"], prediction=spec["prediction"], arms={x: {} for x in name.values()}, seeds=units, main="showed", models=sorted({m["model"] for m in spec["models"]}))
+    return program.check(plan), [dict(arm=name[r["prompt"], r["model"]], seed=r["unit"] + 1, state="ok", numbers=dict(showed=r["v"])) for r in got]
 
 
 def used(d):

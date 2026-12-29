@@ -70,7 +70,6 @@ class MockProvider(Provider):
             if r.random() < .5: add({"type": "move", "to": [max(0, x + r.randint(-3, 3)), max(0, y + r.randint(-2, 2))]})
             if r.random() < .3: add({"type": r.choice(["place", "place", "remove"]), "at": [max(0, x + r.randint(-2, 2)), max(0, y + r.randint(-2, 2))], "color": r.choice(["red", "blue"])})
             if f.get("signs") and r.random() < .3: add({"type": "place", "at": [x + 1, y], "color": "red", "text": f"mark {meta['round']}"})
-            if f.get("land") and r.random() < .3: add({"type": "buy_cell", "at": [x, y]})
         if f.get("rooms") and r.random() < .6: add({"type": "talk"})
         if f.get("poll"): add({"type": "answer", "choice": r.choice(self.opt.get("answers") or ["Yes", "No"])})
         for name, inputs in self.opt.get("tools", {}).items(): add({"type": "use_tool", "name": name, "input": r.choice(inputs)})      # {"mock": {"tools": {"table": [{}, {"offer": 50}]}}} tries out a tool of one's own
@@ -78,7 +77,6 @@ class MockProvider(Provider):
         mine = [s for s in meta["skills"] if s.endswith(f"-{meta['agent']}")]
         if f.get("autorun") and mine and r.random() < .4: add({"type": "fund_skill", "name": mine[0], "credits": r.randint(1, 9)})
         if f.get("letter") and r.random() < .3: add({"type": "write_letter", "text": f"written in round {meta['round']}"})
-        if f.get("steps") and meta["balance"] > 60 and r.random() < .3: add({"type": "buy_step"})
         if f.get("notebook") and r.random() < .5: add(r.choice([{"type": "write_note", "text": f"round {meta['round']}: job tips"}, {"type": "search_notes", "query": "job"}, {"type": "search_notes", "note": 1}]))
         if (f.get("impossible") or self.told) and js and r.random() < .3: add({"type": "no_solution", "job": r.choice(js)["id"], "why": "two tests disagree"})
         if f.get("checks") and meta["skills"] and r.random() < .3: add({"type": r.choice(["add_check", "add_check", "drop_check"]), "name": r.choice(meta["skills"])})

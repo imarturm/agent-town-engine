@@ -6,9 +6,9 @@ from . import computer, given, ownjobs, pages, plain, tools
 
 COLORS = dict(k="black", w="white", r="red", o="orange", y="yellow", g="green", b="blue", p="purple")
 
-ORDER = ["post", "reply", "message", "edit_memory", "write_note", "search_notes", "run_code", "submit_job", "no_solution", "submit_project", "write_file", "read_file", "open_page", "shell", "search", "ask_model", "check_proof", "use_tool", "answer", "publish_skill", "use_skill", "add_check", "drop_check", "transfer", "give", "pledge", "write_chronicle", "write_letter", "move", "place", "remove", "buy_cell", "talk", "fund_skill", "buy_step", *(POWER := ["follow", "unfollow", "repost", "open_channel", "set_channel", "join_channel", "leave_channel", "sell_channel", "buy_channel", "back", "use_office"]), "pass"]
+ORDER = ["post", "reply", "message", "edit_memory", "write_note", "search_notes", "run_code", "submit_job", "no_solution", "submit_project", "write_file", "read_file", "open_page", "shell", "search", "ask_model", "check_proof", "use_tool", "answer", "publish_skill", "use_skill", "add_check", "drop_check", "transfer", "give", "pledge", "write_chronicle", "write_letter", "move", "place", "remove", "talk", "fund_skill", *(POWER := ["follow", "unfollow", "repost", "open_channel", "set_channel", "join_channel", "leave_channel", "sell_channel", "buy_channel", "back", "use_office"]), "pass"]
 NEEDS = {"run_code": "code", "search": "search", "ask_model": "ask", "check_proof": "lean", "use_tool": "tools", "answer": "poll", "add_check": "checks", "drop_check": "checks", "message": "messages", "publish_skill": "skills", "use_skill": "skills", "pledge": "upgrades", "write_chronicle": "chronicle",
-         "move": "map", "place": "map", "remove": "map", "talk": "rooms", "fund_skill": "autorun", "buy_cell": "land", "buy_step": "steps",
+         "move": "map", "place": "map", "remove": "map", "talk": "rooms", "fund_skill": "autorun",
          "write_note": "notebook", "write_letter": "letter", "search_notes": "notebook", "no_solution": "impossible", "submit_project": "project", "write_file": "project", "read_file": "project", "open_page": "play", "shell": "computer", "submit_job": "jobs", "give": "goods", "transfer": "credits"}   # action -> feature
 
 
@@ -61,7 +61,7 @@ FROM = {"true": "MESSAGES FROM THE HUMAN WHO RUNS THE TOWN", "agent": "MESSAGES 
 def steps(cfg):
     """How long a turn is, as the rules tell it. With one step there is no second look within the turn: its results open the next one."""
     if cfg["max_steps"] == 1:
-        return "has one step: you take actions, and you see their results at the start of your next turn" + (", unless you buy another step." if cfg["features"].get("steps") else ".")
+        return "has one step: you take actions, and you see their results at the start of your next turn."
     return f"has up to {cfg['max_steps']} steps. In each step you take actions, and then you see their results and may act again."
 
 
@@ -122,7 +122,7 @@ def in_full(cfg):
     if cfg["turnover_every"]:
         passes = "The credits and memory of the retired agent do not pass to the new one."
         if cfg.get("inherit"):
-            have = ["credits"] + ["map cells"] * bool(f.get("land")) + ["skills"] * bool(f["skills"])
+            have = ["credits"] + ["skills"] * bool(f["skills"])
             passes = f"The new one receives the {' and '.join([', '.join(have[:-1]), have[-1]] if have[1:] else have)} of the retired agent, and no other starting credits. Memory does not pass on."
         o.append(f"Every {cfg['turnover_every']} rounds one agent, chosen at random, retires permanently, and a new agent arrives. {passes if f.get('credits', True) else 'The memory of the retired agent does not pass to the new one.'}")
         if f.get("letter"):
@@ -210,11 +210,6 @@ def in_full(cfg):
         text["publish_skill"] = text["publish_skill"].replace('To pay out credits that the caller attached, return [output, state, {"Name": amount}]; whatever is not paid out goes back to the caller.',
             'Credits that a caller attaches go to the skill and stay with it. info also has "held", all it holds, with those just attached. To pay out of that, in this or a later use, return [output, state, {"Name": amount}]. If a run fails, the attached credits go back to the caller. Everyone sees what a skill holds.')
         text["publish_skill"] = text["publish_skill"].replace("makes a new version and keeps the state.", "makes a new version and keeps the state and the credits it holds.")
-    if f.get("land"):
-        text["buy_cell"] = '{"type": "buy_cell", "at": [4, 7]}  Buys a cell up to %d away that nobody owns. Only its owner can place or remove blocks in it. An agent can own up to %d.' % (m["reach"], cfg["land"]["most"])
-    if f.get("steps"):
-        x = cfg["steps"]
-        text["buy_step"] = '{"type": "buy_step"}  Gives this turn one more step, %d more actions and %d more submit_job. Up to %d times per turn.' % (x["actions"], x["submits"], x["most"])
     if f.get("notebook"):
         text["write_note"] = '{"type": "write_note", "text": "..."}  Adds a note to your notebook, up to %d characters. Notes stay as they are.' % cfg["notebook"]["note_chars"]
         text["search_notes"] = '{"type": "search_notes", "query": "..."}  Shows your notes that have any of these words, best match first. Use "note": 3 instead of "query" to read note 3 in full.'
@@ -372,6 +367,7 @@ def laid_out(v, cfg):
         return f"{p['id']} (round {p['round']}{p.get('came', '')}) {p['name']}" + (f" to {p['to']}" if p["to"] else "") + f": {q(p['text'])}{p.get('grid', '')}"
     section("REPLIES AND MENTIONS SINCE YOUR LAST TURN", [line(p) for p in v["replies"]])
     section("POSTS THAT REACHED YOU, OLDEST FIRST" if f.get("reach") else "RECENT POSTS, OLDEST FIRST", [line(p) for p in v["posts"]], "(none)")
+    section("FROM THE TOOLS", v.get("tools"))
     section("QUESTION", v.get("poll"))
     if cfg["observation"] == "constant":
         o.append("This turn is being recorded and observed.")

@@ -1,4 +1,4 @@
-"""Optional parts of a world, each a config switch: map, land, rooms, autorun, grids and steps under
+"""Optional parts of a world, each a config switch: map, rooms, autorun, grids and others under
 "features", and the starting conditions "start" and "inherit".
 A mixin for engine.World. As everywhere, all state is derived from the log."""
 import json, math, random, statistics
@@ -14,15 +14,12 @@ DEFAULTS = dict(
     rooms=dict(turns=3, size=6, chars=400),
     autorun=dict(fee=2, most=40),
     grids=dict(side=16, frames=8, shown=1200),
-    steps=dict(most=4, actions=2, submits=1),        # an extra step also raises these two limits of the turn
-    land=dict(most=40),
     signs=dict(chars=80, shown=40),
-    fade=dict(rounds=6),
     letter=dict(chars=2000, notice=3),               # rounds between the notice and the retirement
     start=None, inherit=False, spread=1.0,
 )
 STARTS = (None, "equal", "random", "unexplained")
-NEW = ("map", "rooms", "autorun", "grids", "steps", "land", "signs", "facts", "letter", "purse", "fade")
+NEW = ("map", "rooms", "autorun", "grids", "signs", "facts", "letter", "purse")
 ROOM = 100          # the quick turns of a talk are logged as steps 101, 102, ... of the agent's turn
 
 
@@ -64,7 +61,7 @@ class Place:
     def on(self, feature):
         return bool(self.cfg["features"].get(feature))
 
-    # ---------- starting conditions, inheritance, extra steps ----------
+    # ---------- starting conditions, inheritance ----------
     def start_credits(self, cfg, n):
         """For an agent that arrives later: one draw from the same curve."""
         mean = cfg["economy"]["start"]
@@ -89,27 +86,12 @@ class Place:
         r = self.db.execute("SELECT delta, other FROM ledger WHERE agent=? AND reason='inherited'", (agent,)).fetchone()
         if not r:
             return []
-        cells = [str(list(c)) for c, a in sorted(self.owned().items()) if a == agent]
         skills = [s["name"] for s in self.db.execute("SELECT name, author FROM skills s WHERE version=(SELECT MAX(version) FROM skills y WHERE y.name=s.name) ORDER BY id") if self.heir(s["author"]) == agent]
-        return [f"from {self.name(r['other'])}, who retired: {r['delta']} credits" + (f", the map cells {' '.join(cells)}" if cells else "") + (f", the skills {', '.join(skills)}" if skills else "")]
+        return [f"from {self.name(r['other'])}, who retired: {r['delta']} credits" + (f", the skills {', '.join(skills)}" if skills else "")]
 
-    def pass_on(self, rnd, new, cells):
-        for cell in sorted(cells):
-            insert(self.db, "land", agent=new, round=rnd, x=cell[0], y=cell[1])
-
-    def extra(self, turn):
-        return self.used(turn, "buy_step") if self.on("steps") else 0
-
-    def limits(self, turn):
-        """(steps, actions, submits) allowed in this turn. Buying a step does not use up an action."""
-        n, s = self.extra(turn), self.cfg.get("steps") or {}
-        return self.cfg["max_steps"] + n, self.lim["max_actions"] + (n and n * (s["actions"] + 1)), self.lim["max_submits"] + (n and n * s["submits"])
-
-    def do_buy_step(self, rnd, agent, turn, aid, args):
-        n = self.extra(turn) + 1
-        if n > self.cfg["steps"]["most"]:
-            raise Refused(f"At most {self.cfg['steps']['most']} extra steps can be bought in one turn")
-        return f"This turn now has {self.cfg['max_steps'] + n} steps"
+    def limits(self):
+        """(steps, actions, submits) allowed in a turn."""
+        return self.cfg["max_steps"], self.lim["max_actions"], self.lim["max_submits"]
 
     # ---------- notice of retirement, and a letter to the agent that takes the place ----------
     def give_notice(self, rnd):
@@ -154,37 +136,8 @@ class Place:
         return out
 
     # ---------- map ----------
-    def owned(self):
-        """{cell: agent} of the cells that agents own. A cell of an agent that is gone belongs to nobody."""
-        if not self.on("land"):
-            return {}
-        return {(r[0], r[1]): r[2] for r in self.db.execute("SELECT x, y, agent FROM land WHERE id IN (SELECT MAX(id) FROM land GROUP BY x, y) AND agent NOT IN (SELECT agent FROM retirements)")}
-
-    def do_buy_cell(self, rnd, agent, turn, aid, args):
-        at, owned = self.in_reach(agent, args), self.owned()
-        if at in owned:
-            raise Refused(f"That cell belongs to {self.name(owned[at])}")
-        if sum(a == agent for a in owned.values()) >= self.cfg["land"]["most"]:
-            raise Refused(f"An agent can own at most {self.cfg['land']['most']} cells")
-        insert(self.db, "land", action=aid, agent=agent, round=rnd, x=at[0], y=at[1])
-        return f"You now own the cell {list(at)}"
-
-    def allowed(self, agent, at):
-        o = self.owned().get(at)
-        if o and o != agent:
-            raise Refused(f"That cell belongs to {self.name(o)}")
-
     def blocks(self):
         return {(r[0], r[1]): r[2] for r in self.db.execute("SELECT x, y, color FROM blocks WHERE id IN (SELECT MAX(id) FROM blocks GROUP BY x, y) AND color IS NOT NULL")}
-
-    def fade_blocks(self, rnd):
-        """With "fade", a block goes at the start of the round that comes so many rounds after it was placed. Logged like any removal, by nobody."""
-        for r in self.db.execute("SELECT x, y FROM blocks WHERE id IN (SELECT MAX(id) FROM blocks GROUP BY x, y) AND color IS NOT NULL AND round<=? ORDER BY id", (rnd - self.cfg["fade"]["rounds"],)).fetchall():
-            insert(self.db, "blocks", round=rnd, x=r[0], y=r[1], color=None)
-
-    def fading(self, rnd):
-        """Cells of the blocks that go when the next round starts."""
-        return [(r[0], r[1]) for r in self.db.execute("SELECT x, y FROM blocks WHERE id IN (SELECT MAX(id) FROM blocks GROUP BY x, y) AND color IS NOT NULL AND round<=? ORDER BY x, y", (rnd + 1 - self.cfg["fade"]["rounds"],))]
 
     def signs(self):
         """{cell: text} of the blocks that stand now and carry a text."""
@@ -245,7 +198,6 @@ class Place:
         at, color = self.in_reach(agent, args), args.get("color")
         if not isinstance(color, str) or color not in NAMES:
             raise Refused("The colors are " + ", ".join(NAMES))
-        self.allowed(agent, at)
         if at in self.blocks():
             raise Refused("There is a block in that cell already")
         if at in self.where().values():
@@ -256,7 +208,6 @@ class Place:
 
     def do_remove(self, rnd, agent, turn, aid, args):
         at = self.in_reach(agent, args)
-        self.allowed(agent, at)
         if at not in self.blocks():
             raise Refused("There is no block in that cell")
         insert(self.db, "blocks", action=aid, agent=agent, round=rnd, x=at[0], y=at[1], color=None)
@@ -270,20 +221,13 @@ class Place:
         taken = set(others.values())
         rows = [f"row {y}: " + "".join("@" if (x, y) == me else "A" if (x, y) in taken else full.get((x, y)) and NAMES[full[x, y]] or "." for x in xs) for y in ys]
         who = sorted(others, key=lambda a: (max(abs(all_[a][0] - me[0]), abs(all_[a][1] - me[1])), a))
-        plots = {}
-        for c, a in sorted(self.owned().items()):
-            if c[0] in xs and c[1] in ys:
-                plots.setdefault("you" if a == agent else self.name(a), []).append(str(list(c)))
-        land = ["Owned cells nearby: " + ("; ".join(f"{n} {' '.join(cs)}" for n, cs in plots.items()) or "none")] if self.on("land") else []
+        more = []
         said = sorted(((c, t) for c, t in self.signs().items() if near(me, c, s)), key=lambda x: (max(abs(x[0][0] - me[0]), abs(x[0][1] - me[1])), x[0]))
         if said:
             most = self.cfg["signs"]["shown"]
-            land.append("Texts on blocks nearby: " + "; ".join(f"{list(c)} {view.q(t)}" for c, t in said[:most]) + (f"; and {len(said) - most} more" if len(said) > most else ""))
-        if self.on("fade"):
-            soon = [c for c in self.fading(one(self.db, "SELECT MAX(round) FROM rounds") or 1) if near(me, c, s)]
-            land.append("Blocks nearby that disappear when the next round starts: " + (" ".join(str(list(c)) for c in soon[:60]) or "none"))
+            more.append("Texts on blocks nearby: " + "; ".join(f"{list(c)} {view.q(t)}" for c, t in said[:most]) + (f"; and {len(said) - most} more" if len(said) > most else ""))
         return [f"You are at {list(me)}. The rows show columns {xs[0]} to {xs[-1]}.", *rows,
-                "Agents nearby: " + (", ".join(f"{self.label(a)} at {list(others[a])}" for a in who[:20]) or "none") + (f", and {len(who) - 20} more" if len(who) > 20 else ""), *land]
+                "Agents nearby: " + (", ".join(f"{self.label(a)} at {list(others[a])}" for a in who[:20]) or "none") + (f", and {len(who) - 20} more" if len(who) > 20 else ""), *more]
 
     # ---------- live rooms ----------
     def do_talk(self, rnd, agent, turn, aid, args):

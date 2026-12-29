@@ -324,7 +324,7 @@ def options(p):
     p.add_argument("source", choices=("trackio", "wandb", "mlflow", "file")); p.add_argument("what", help="the project, ENTITY/PROJECT, the experiment, or the file")
     p.add_argument("--question", help="what these runs were to find out"); p.add_argument("--by", default="", metavar="SETTINGS", help="the settings that set the variants apart, such as lr,width")
     p.add_argument("--only", default="", metavar="NUMBERS", help="only these numbers, such as loss,accuracy"); p.add_argument("--curves", default="", metavar="NUMBERS", help="wandb and a server of MLflow: also the curves of these numbers")
-    p.add_argument("--code", help="the address of the code, beginning with https://"); p.add_argument("--note"); program.choice(p, ("public", "private"))
+    p.add_argument("--code", help="the address of the code, beginning with https://"); p.add_argument("--note"); program.choice(p, ("public", "private")).add_argument("--guest", dest="share", action="store_const", const="guest", help=program.GUEST)
 
 
 def main(a, site=None, key=None, log=print):
@@ -335,7 +335,11 @@ def main(a, site=None, key=None, log=print):
         log(program.printed(spec, rs)); [log(t) for t in told]
         log(f"{len(rs)} runs, {len(spec['arms'])} variants")
         if not a.share:
-            return log("Nothing was sent. To show it at Model Experiments, add --public (everyone can see it) or --private (only you, until you publish it).")
+            return log("Nothing was sent. To show it at Model Experiments, add --public (everyone can see it), --private (only you, until you publish it) or --guest (without an account).")
+        if a.share == "guest":
+            if not site:
+                raise program.Bad("Nothing was sent: that needs MODEL_EXPERIMENTS_SITE, the address of the site")
+            return program.as_guest(site, spec, rs, log)
         if not site or not key:
             raise program.Bad("Nothing was sent: that needs MODEL_EXPERIMENTS_SITE, the address of the site, and MODEL_EXPERIMENTS_KEY, a key from your account there that may start experiments")
         post = program.poster(site, key); name = post("programs", program=spec, access=a.share)["name"]
