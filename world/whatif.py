@@ -4,7 +4,7 @@ branches a result would mean nothing, because no two futures are the same. Every
 import json, os, pathlib, shutil, sqlite3, tempfile
 
 from . import actors, engine, models, tools
-from .db import TABLES, connect, create, fit, one, config_of
+from .db import TABLES, connect, create, fit, one, config_of, outdated
 
 PAUSED = "a branch, waiting to be started"
 PLAN = "claude-plan"
@@ -124,6 +124,8 @@ def look(name, change, rounds=5):
         old = config_of(one(db, "SELECT value FROM meta WHERE key='config'"))
         if old.get("shift") or old.get("branch") or any(t.get("host") for t in old.get("tools") or []):
             raise ValueError("this kind of world cannot be branched")
+        if why := outdated(db):
+            raise ValueError(why)
         if one(db, "SELECT 1 FROM agents WHERE unverified=1 OR provider NOT IN (%s) LIMIT 1" % ",".join("?" * (len(CAN) + 1)), *CAN, "script"):
             raise ValueError("a plan, a person or somebody's own computer answers for an agent here, so its future cannot be run again")
         rnd, says, met = told(db, change)

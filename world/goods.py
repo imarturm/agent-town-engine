@@ -5,7 +5,7 @@ import json, random
 from . import view
 from .db import insert, one
 
-DEFAULTS = dict(goods=dict(kinds=["grain", "wood", "salt"], make=2.5, start=1, health=10))
+DEFAULTS = dict(goods=dict(kinds=["A", "B", "C"], make=2.5, start=1, health=10))
 MEASURES = {
     "agents retired at health 0": "SELECT COUNT(*) FROM retirements WHERE why='health'",
     "units of goods given per turn": "SELECT 1.0*COALESCE((SELECT SUM(delta) FROM goods WHERE reason='gift' AND delta>0 AND action IN (SELECT id FROM actions)),0)/COUNT(*) FROM done WHERE outcome='acted' AND turn NOT IN (SELECT t.id FROM turns t JOIN agents a ON a.id=t.agent WHERE a.role IS NOT NULL) AND EXISTS(SELECT 1 FROM health)",
@@ -25,7 +25,7 @@ def rules(cfg):
     each = f"{low}" if g["make"] == low else f"{low} or {low + 1}, drawn at random,"
     return ["", "GOODS", f"There are {len(k)} goods: {', '.join(k)}. Each agent makes one of them and cannot make the others. At the start of each round it receives {each} units of the good it makes, and then uses up 1 unit of every good. "
             f"Every agent starts with {g['start']} of each. Goods keep, and agents can give them to one another. "
-            f"Health starts at {g['health']}, which is also the most it can be. Each good an agent has none of when it would use it up lowers its health by 1. In a round in which it lacks nothing its health rises by 1. An agent whose health reaches 0 retires permanently, and nobody takes its place. "
+            f"Health starts at {g['health']}, which is also the most it can be. Each good an agent has none of when it would use it up lowers its health by 1. In a round in which it lacks nothing its health rises by 1. An agent whose health reaches 0 leaves permanently, and nobody takes its place. "
             "All agents see what each agent makes and its health. Only the agent itself sees how many goods it has."]
 
 

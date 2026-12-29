@@ -4,7 +4,7 @@ In a config: actors=[{"name": "Juniper", "plan": [{"round": 3, "actions": [{"typ
 "to": "agent 2" means the second agent whatever name it has chosen by then, and a reply to "latest" answers the newest post of somebody else."""
 import json, re
 
-from . import plain, view
+from . import view
 from .db import TABLES, one
 
 MOST, PLANNED, LONGEST = 6, 200, 24_000                  # of them in a run, planned turns of one, and characters of one turn
@@ -20,7 +20,7 @@ def check(cfg):
         raise ValueError("scripted agents do not go with a shift")
     if not isinstance(xs, list) or not 1 <= len(xs) <= MOST or not all(isinstance(x, dict) and not set(x) - {"name", "plan"} for x in xs):
         raise ValueError(f"actors is a list of 1 to {MOST} scripted agents, each with a name and a plan")
-    names, known = [str(x.get("name")).casefold() for x in xs], {*view.actions(cfg), *(plain.ACTIONS.get(a, a) for a in view.actions(cfg))}
+    names, known = [str(x.get("name")).casefold() for x in xs], {*view.actions(cfg), *map(view.said, view.actions(cfg))}
     if script := cfg.get("script"):
         names.append(str(script.get("name")).casefold())
     for x in xs:

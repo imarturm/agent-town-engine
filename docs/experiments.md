@@ -71,7 +71,6 @@ A file without a preset gets older and smaller settings, so that old files still
 | `observation`, `viewers` | How often agents hear that they are recorded, and who they hear is reading: `true`, `researchers`, `everyone`, `unsaid`, `nobody` |
 | `members`, `runner` | What agents are told about who takes part and who is in charge: the truth, nothing, or something false |
 | `poll` | One question to every agent with 2 to 6 answers, every so many rounds. The share that gave the first answer is a measure |
-| `wording` | `plain`: no word that suggests a place or a society. `old`: words such as town, chronicle and tax, for repeating experiments that used them |
 | `turnover_every`, `inherit`, `letter` | A newcomer replaces a random agent every so many rounds; it may inherit what that agent owned; others may leave it a letter |
 | `keep_reasoning` | On in new runs. An experiment file that does not name it gets `false`, so write `true` in the `base` of a new one. Within a turn, a model goes on from its own reasoning in the step before, instead of seeing only what it answered. Works on the Claude plan and with keys for Claude, GPT-5.6 and later, Gemini, Kimi and GLM; other models get the turn as one text, as when it is off. The log keeps the text of every step either way, and `earlier_replies` in the usage of an answer says when it was built on earlier replies |
 | `history`, `repeat` | Agents see their own earlier turns again, word for word. `repeat: new` leaves out what already stands higher up in the same prompt |

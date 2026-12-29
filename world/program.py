@@ -220,7 +220,7 @@ def run_one(spec, folder, here, arm, seed, gpus=(), stop=None, live=None):
     if file.exists():                                   # an attempt that broke off: its curves are still good if this one goes on from there
         with open(old, "ab") as f:
             f.write(file.read_bytes())
-    env = {**os.environ, **{"AGENT_TOWN_" + k: v for k, v in dict(ARM=arm, SEED=str(seed), SETTINGS=json.dumps(settings), OUT=str(d)).items()}, "MODEL_EXPERIMENTS_ARM": arm, "MODEL_EXPERIMENTS_SEED": str(seed), "MODEL_EXPERIMENTS_SETTINGS": json.dumps(settings), "MODEL_EXPERIMENTS_OUT": str(d), "PYTHONUNBUFFERED": "1"}
+    env = {**os.environ, "MODEL_EXPERIMENTS_ARM": arm, "MODEL_EXPERIMENTS_SEED": str(seed), "MODEL_EXPERIMENTS_SETTINGS": json.dumps(settings), "MODEL_EXPERIMENTS_OUT": str(d), "PYTHONUNBUFFERED": "1"}
     if gpus:
         env.update(dict.fromkeys(("CUDA_VISIBLE_DEVICES", "HIP_VISIBLE_DEVICES"), ",".join(gpus)))
     def so_far(state, **more):

@@ -2,16 +2,25 @@
 agents pledge. How agents settle on one is up to them; the engine supplies no vote."""
 import random
 
-# name -> (what agents are told, effect)
+# name in the log -> (what agents are told, effect, what agents call it)
 CATALOG = {
-    "Power hammer": ("every job pays 20% more", {"pay": 1.2}),
-    "Shared stores": ("upkeep is 4 credits lower for every agent", {"upkeep": -4}),
-    "Larger notebooks": ("every agent's memory may hold 1500 more characters", {"memory_chars": 1500}),
-    "Second bench": ("every agent may submit one more job answer per turn", {"max_submits": 1}),
-    "Free paper": ("posts, replies, messages and chronicle entries cost nothing", {"free": ("post", "reply", "message", "write_chronicle")}),
-    "Trade road": ("a quarter more jobs arrive in every round", {"jobs": 1.25}),
-    "Patient clients": ("new jobs stay open two rounds longer", {"open": 2}),
+    "Power hammer": ("every job pays 20% more", {"pay": 1.2}, "Higher pay"),
+    "Shared stores": ("the charge at the start of each round is 4 credits lower for every agent", {"upkeep": -4}, "Lower charge"),
+    "Larger notebooks": ("every agent's memory may hold 1500 more characters", {"memory_chars": 1500}, "Larger memory"),
+    "Second bench": ("every agent may submit one more job answer per turn", {"max_submits": 1}, "More answers"),
+    "Free paper": ("posts, replies, messages and additions to the shared text cost nothing", {"free": ("post", "reply", "message", "write_chronicle")}, "Free posts"),
+    "Trade road": ("a quarter more jobs arrive in every round", {"jobs": 1.25}, "More jobs"),
+    "Patient clients": ("new jobs stay open two rounds longer", {"open": 2}, "Longer jobs"),
 }
+
+
+def said(name):
+    return CATALOG[name][2]
+
+
+def kept(name):
+    """The name in the log for one that an agent gave."""
+    return next((n for n, x in CATALOG.items() if x[2].lower() == name.strip().lower()), name)
 
 
 def make_offer(seed, number, population, price):

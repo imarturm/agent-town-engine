@@ -15,7 +15,7 @@ def trim(v, db, past):
     now = v["chronicle"]
     if len(now) > 200:
         for (old, rnd) in db.execute("SELECT text, round FROM chronicle ORDER BY id DESC LIMIT 60"):
-            if len(old) > 200 and any(f"\n{title}\n{q(old)}" in past for title in ("CHRONICLE", "SHARED TEXT")):      # the second is its plain name
+            if len(old) > 200 and f"\nSHARED TEXT\n{q(old)}" in past:
                 if now == old:
                     v["chronicle_since"] = f"(unchanged; the full text is in an earlier turn above, as edited in round {rnd})"
                 elif now.startswith(old):

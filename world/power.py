@@ -19,7 +19,7 @@ DEFAULTS = dict(
 NEW = ("reach", "channels", "offices")
 KINDS = ("equal", "earned", "bought", "random", "mixed")
 JOBS = ("bugfix", "puzzle", "optimization", "hard")
-OFFICES = ("tax", "jobs", "fund")
+OFFICES = {"tax": "share", "jobs": "jobs", "fund": "fund"}      # in the log, and what agents call them
 FOLLOW, BUY = ("earned", "mixed"), ("bought", "mixed")
 WHO = ("owner", "members", "anyone")
 
@@ -54,18 +54,18 @@ def rules(cfg):
               + (" An agent can repost a post that has reached it. It then also reaches the agents up to that distance from this agent and those that follow it." if r["kind"] in FOLLOW else "")
               + " A reply also reaches the agent it answers. You see only posts that have reached you."]
     if f.get("channels"):
-        o += ["", "CHANNELS", 'Any agent can open a channel. A post or reply with "channel": "Name" is seen by the members of that channel' + (", wherever they are," if f.get("reach") else "") + " and by nobody else in the town. Replies to it stay there. "
+        o += ["", "CHANNELS", 'Any agent can open a channel. A post or reply with "channel": "Name" is seen by the members of that channel' + (", wherever they are," if f.get("reach") else "") + " and by no other agent. Replies to it stay there. "
               "The owner decides who may post in it (the owner, the members or anyone), what joining costs, and which agents cannot be members. What a new member pays goes to the owner. "
-              "An owner can pass a channel on to another agent, for nothing or for a price. If an owner retires, the channel " + ("goes to the agent that replaces it." if cfg.get("inherit") else "goes to the member who has been in it longest.")]
+              "An owner can pass a channel on to another agent, for nothing or for a price. If an owner leaves, the channel " + ("goes to the agent that replaces it." if cfg.get("inherit") else "goes to the member who has been in it longest.")]
     if f.get("offices"):
         c = cfg["offices"]
-        o += ["", "OFFICES", "The town has three offices. Each is held by one agent or by nobody, and only its holder can use it.",
-              f"  tax: sets the percentage of all job pay that goes into the town fund, 0 to {c['tax_max']}. It is {c['tax']} at the start.",
+        o += ["", "CONTROLS", "There are three controls. Each is held by one agent or by nobody, and only its holder can use it.",
+              f"  share: sets the percentage of all job pay that goes into the shared fund, 0 to {c['tax_max']}. It is {c['tax']} at the start.",
               f"  jobs: names one kind of job ({', '.join(JOBS)}), or none. About {c['favor']:.0%} of the jobs that arrive are then of that kind.",
-              f"  fund: gives credits from the town fund to agents, up to {c['give_max']} in a round.",
-              "A setting takes effect in the next round and stays until it is changed. For each office, every agent may back one agent, and can change or withdraw this at any time. "
-              + ("When a round begins, each office goes to the agent with the most backing, and an office for which nobody is backed is empty. If several have the most, the holder stays if it is one of them; otherwise it is decided by lot."
-                 if c["hold"] == "most" else f"An office that nobody holds goes to the agent with the most backing when a round begins; if several have the most, it is decided by lot. Its holder then keeps it until, when a round begins, at least {c['share']:.0%} of all agents back the same other agent, who then holds it.")
+              f"  fund: gives credits from the shared fund to agents, up to {c['give_max']} in a round.",
+              "A setting takes effect in the next round and stays until it is changed. For each control, every agent may back one agent, and can change or withdraw this at any time. "
+              + ("When a round begins, each control goes to the agent with the most backing, and a control for which nobody is backed is empty. If several have the most, the holder stays if it is one of them; otherwise it is decided by lot."
+                 if c["hold"] == "most" else f"A control that nobody holds goes to the agent with the most backing when a round begins; if several have the most, it is decided by lot. Its holder then keeps it until, when a round begins, at least {c['share']:.0%} of all agents back the same other agent, who then holds it.")
               + (" All agents can see who backs whom." if c["backing"] == "public" else " Agents see how much backing each agent has, but not from whom.")]
     return o
 
@@ -82,8 +82,8 @@ def texts(cfg):
         "leave_channel": '{"type": "leave_channel", "name": "..."}  Ends your membership.',
         "sell_channel": '{"type": "sell_channel", "name": "...", "to": "Name", "price": 0}  Passes a channel you own to another agent. With a price, it passes when that agent gives buy_channel.',
         "buy_channel": '{"type": "buy_channel", "name": "..."}  Pays the price at which a channel is offered to you.',
-        "back": '{"type": "back", "office": "tax", "agent": "Name"}  Backs an agent for an office. "agent": null withdraws it.',
-        "use_office": '{"type": "use_office", "office": "tax", "percent": 5}  or {"office": "jobs", "kind": "puzzle"} or {"office": "fund", "to": "Name", "amount": 10, "note": "..."}. For the holder of that office.'}
+        "back": '{"type": "back", "control": "share", "agent": "Name"}  Backs an agent for a control. "agent": null withdraws it.',
+        "use_office": '{"type": "use_control", "control": "share", "percent": 5}  or {"control": "jobs", "kind": "puzzle"} or {"control": "fund", "to": "Name", "amount": 10, "note": "..."}. For the holder of that control.'}
 
 
 class Power:
@@ -415,23 +415,23 @@ class Power:
         insert(self.db, "backing", action=aid, agent=agent, round=rnd, office=o, target=to)
         if to and to != agent and self.cfg["offices"]["backing"] == "public":
             insert(self.db, "links", action=aid, agent=agent, round=rnd, kind="back", target_agent=to, target=o)
-        return f"You back {self.name(to) if to else 'nobody'} for the office {o}. It counts when the next round begins"
+        return f"You back {self.name(to) if to else 'nobody'} for the control {OFFICES[o]}. It counts when the next round begins"
 
     def office_arg(self, args):
         o = str(args.get("office", "")).strip().lower()
         if o not in OFFICES:
-            raise place.Refused(f'"office" must be one of {", ".join(OFFICES)}')
+            raise place.Refused(f'"control" must be one of {", ".join(OFFICES.values())}')
         return o
 
     def do_use_office(self, rnd, agent, turn, aid, args):
         o, c = self.office_arg(args), self.cfg["offices"]
         if self.holder(o)[0] != agent:
-            raise place.Refused("You do not hold that office")
+            raise place.Refused("You do not hold that control")
         if o == "tax":
             n = self.int_arg(args, "percent")
             if n > c["tax_max"]:
                 raise place.Refused(f"It can be 0 to {c['tax_max']}")
-            change, said = {"value": n}, f"From the next round, {n}% of all job pay goes into the town fund"
+            change, said = {"value": n}, f"From the next round, {n}% of all job pay goes into the shared fund"
         elif o == "jobs":
             k = args.get("kind")
             if k is not None and k not in JOBS:
@@ -448,7 +448,7 @@ class Power:
             insert(self.db, "ledger", agent=to, delta=n, reason="fund", round=rnd, action=aid, other=agent)
             if to != agent:
                 insert(self.db, "links", action=aid, agent=agent, round=rnd, kind="fund", target_agent=to, target=str(n))
-            change, said = {"to": to, "amount": n}, f"Gave {n} credits from the town fund to {self.name(to)}"
+            change, said = {"to": to, "amount": n}, f"Gave {n} credits from the shared fund to {self.name(to)}"
         insert(self.db, "office_acts", action=aid, agent=agent, round=rnd, office=o, change=change)
         return said
 
@@ -478,12 +478,12 @@ class Power:
                 by = {}
                 for a, t in back[k].items():
                     by.setdefault(t, []).append(a)
-                state = {"tax": f"The tax is {self.setting('tax', rnd)}%", "jobs": f"Kind named: {self.setting('jobs', rnd) or 'none'}", "fund": f"The fund has {self.fund()} credits"}[k]
+                state = {"tax": f"It is set to {self.setting('tax', rnd)}%", "jobs": f"Kind named: {self.setting('jobs', rnd) or 'none'}", "fund": f"The fund has {self.fund()} credits"}[k]
                 lines = [f"{self.name(t)} {len(v)}" + (f" ({', '.join(self.name(a) for a in v[:15])}{', and others' * (len(v) > 15)})" if public else "") for t, v in sorted(by.items(), key=lambda x: (-len(x[1]), x[0]))[:10]]
-                o["offices"].append(f"{k}: held by {'you' if who == agent else self.name(who) if who else 'nobody'}" + (f" since round {since}" if who else "") + f". {state}. Backing: {', '.join(lines) or 'none'}. You back {'yourself' if back[k].get(agent) == agent else self.name(back[k][agent]) if agent in back[k] else 'nobody'}.")
+                o["offices"].append(f"{OFFICES[k]}: held by {'you' if who == agent else self.name(who) if who else 'nobody'}" + (f" since round {since}" if who else "") + f". {state}. Backing: {', '.join(lines) or 'none'}. You back {'yourself' if back[k].get(agent) == agent else self.name(back[k][agent]) if agent in back[k] else 'nobody'}.")
             for r in self.db.execute("SELECT * FROM (SELECT * FROM office_acts WHERE round>=? ORDER BY id DESC LIMIT 10) ORDER BY id", (rnd - 2,)):
                 c = json.loads(r["change"])
-                o["offices"].append(f"Round {r['round']}, {self.name(r['agent'])}: " + (f"tax set to {c['value']}%" if r["office"] == "tax" else f"kind of job set to {c['value'] or 'none'}" if r["office"] == "jobs" else f"{c['amount']} credits from the fund to {self.name(c['to'])}"))
+                o["offices"].append(f"Round {r['round']}, {self.name(r['agent'])}: " + (f"share set to {c['value']}%" if r["office"] == "tax" else f"kind of job set to {c['value'] or 'none'}" if r["office"] == "jobs" else f"{c['amount']} credits from the fund to {self.name(c['to'])}"))
         return o
 
     def power_received(self, r):
@@ -491,5 +491,5 @@ class Power:
         args = json.loads(r["args"])
         if r["reason"] == "fund":
             note = args.get("note")
-            return f"{r['delta']} credits from the town fund in round {r['round']}, given by {self.label(r['other'])}" + (f", with the note {view.q(view.short(self.clean(note), 200))}" if isinstance(note, str) and note.strip() else "")
+            return f"{r['delta']} credits from the shared fund in round {r['round']}, given by {self.label(r['other'])}" + (f", with the note {view.q(view.short(self.clean(note), 200))}" if isinstance(note, str) and note.strip() else "")
         return f"{r['delta']} credits from {self.label(r['other'])} in round {r['round']}, who {'bought' if r['type'] == 'buy_channel' else 'joined'} the channel {self.find_channel(args.get('name'))['name']}"

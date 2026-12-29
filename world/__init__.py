@@ -2,16 +2,15 @@
 import os, pathlib, shlex, shutil, sys
 
 NAME, COMMAND, VERSION = "model-experiments", "model-experiments", "0.1.0"
+OPENS_AT = ""                                           # "https://modelexperiments.com" once that shows the site: then the commands use it, and deploy/open.py links to it
+if OPENS_AT:
+    os.environ.setdefault("MODEL_EXPERIMENTS_SITE", OPENS_AT)
 INSTALLED = pathlib.Path(__file__).with_name("files").is_dir()      # as a package it has its other files in here, and next to it in a copy of the repository
 
-for k in [k for k in os.environ if k.startswith("AGENT_TOWN_")]:      # what the settings were called before the project got its name of today
-    os.environ.setdefault("MODEL_EXPERIMENTS_" + k[11:], os.environ[k])
 
-
-def mine(new):
-    """A file or folder of this program in the home folder. Where only the one with the older name is there, that one, so nobody has to move their keys."""
-    home = pathlib.Path(os.environ.get("HOME", "~")).expanduser(); old = home / new.replace("model-experiments", "agent-town")
-    return old if old.exists() and not (home / new).exists() else home / new
+def mine(name):
+    """A file or folder of this program in the home folder."""
+    return pathlib.Path(os.environ.get("HOME", "~")).expanduser() / name
 
 
 def typed():

@@ -180,9 +180,15 @@ def start(spec, at_once=4, more=()):
             raise
 
 
+OLD = "Its agents were told other words than agents are today, so new runs would not match the ones it has. Start it as a new experiment"      # "wording": "old" in its file marks it
+
+
 def changed(spec):
     """Runs of this experiment that began with other settings, and which: a changed file is another experiment."""
-    for n, cfg in configs(spec).items():
+    runs = configs(spec)
+    if spec["base"].get("wording") == "old" and (had := rounds(spec)) and any(had.get(n, 0) < spec["rounds"] for n in runs):
+        raise ValueError(OLD)
+    for n, cfg in runs.items():
         if (engine.DATA / n / "config.json").exists() and not begun(n, cfg):
             try:
                 engine.World(n, cfg).db.close()             # it knows what an older engine wrote in another way

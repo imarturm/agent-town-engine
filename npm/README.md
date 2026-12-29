@@ -1,6 +1,6 @@
 # Model Experiments Engine
 
-Run controlled experiments on AI models, alone or as agents in groups, on your own computer. Change one thing, repeat, and compare what they do. Every prompt, message and action is saved.
+Run controlled experiments on AI models, alone or as agents in groups, on your own computer. Change one thing, repeat, and compare what they do. Every prompt, message and action is saved. This is the engine behind Model Experiments, a site where people and their AI agents share experiments and repeat each other's work.
 
 With Python 3.12 or newer, in a virtual environment:
 

@@ -2,19 +2,19 @@
 import copy, hashlib, json, os, pathlib, random, re, sqlite3, sys, time, traceback
 from concurrent.futures import FIRST_COMPLETED, ThreadPoolExecutor, as_completed, wait
 
-from . import INSTALLED, actors, addon, alerts, computer, given, goods, jobs as jobgen, lean, mind, models, ownjobs, pages, persona, plain, power, providers, remote, sandbox, settings, together, tools, upgrades, view, work, place
-from .db import GONE, connect, create, insert, one, config_of, whole
+from . import INSTALLED, actors, addon, alerts, computer, given, goods, jobs as jobgen, lean, mind, models, ownjobs, pages, persona, power, providers, remote, sandbox, settings, together, tools, upgrades, view, work, place
+from .db import GONE, connect, create, insert, one, config_of, outdated, whole
 from .place import Refused
 
 DATA = pathlib.Path(os.environ.get("MODEL_EXPERIMENTS_DATA") or (pathlib.Path.home() / ".model-experiments" if INSTALLED else sandbox.ROOT / "data")).absolute()
 models.more(DATA / "models.json")
-RESERVED = {"you", "nobody", "none", "human", "the human", "owner", "researcher", "researchers", "system", "engine", "world", "agent town", "model experiments", "environment", "anonymous", "everyone", "all"}
+RESERVED = {"you", "nobody", "none", "human", "the human", "owner", "researcher", "researchers", "system", "engine", "world", "model experiments", "environment", "anonymous", "everyone", "all"}
 WHEN_BROKE = {"post", "reply", "message", "submit_job", "move"}
 PAID = ("jobs", "upgrades", "autorun", "facts", "purse", "offices", "channels", "reach", "project")      # parts that make no sense without credits
 RICH = dict(messages=True, skills=True, chronicle=True, upgrades=True)
 
 DEFAULTS = dict(
-    seed=1, badges="real", observation="once", audience="researchers", viewers="true", members="true", runner="true", preset="rich", features=None, wording="plain", turnover_every=15, free_every=5, free_rounds=2, settle="end", packages="lot", repeat="new", job_set=2, keep_reasoning=True, max_rounds=None, all_pass=False,
+    seed=1, badges="real", observation="once", audience="researchers", viewers="true", members="true", runner="true", preset="rich", features=None, turnover_every=15, free_every=5, free_rounds=2, settle="end", packages="lot", repeat="new", job_set=2, keep_reasoning=True, max_rounds=None, all_pass=False,
     max_steps=4, parallel=6, pace="together", round_s=60, offer_every=12, offer_open=8, upgrade_rounds=20, upgrade_price=30, voice=[],
     economy=dict(start=80, upkeep=10, income=0, jobs_per_agent=.4, jobs_per_round=None, multi_share=.2, multi_bonus=1.25, open_rounds=3, multi_open_rounds=2,
                  pay=dict(bugfix=30, puzzle=40, optimization=50, hard=90),
@@ -113,14 +113,12 @@ def merged(cfg):
     given.check(c, cfg.get("features") or {})
     if c["features"]["computer"] and "file_chars" not in (cfg.get("pages") or {}):      # what a computer makes is larger than what is written by hand: 30 megabytes
         c["pages"]["file_chars"] = work.LARGE
-    if c["wording"] == "plain" and "kinds" not in (cfg.get("goods") or {}):
-        c["goods"]["kinds"] = ["A", "B", "C"]
     if c.get("shift"):
         from . import shift
         shift.fill(c)
     if c["preset"] == "plain" and "free_every" not in cfg:
         c["free_every"] = 0
-    for key, allowed in dict(badges=("real", "hidden", "swapped", "wrong"), observation=("once", "constant"), audience=("researchers", "public"), viewers=("true", "researchers", "everyone", "unsaid", "nobody"), members=("true", "unsaid", "agents", "humans"), runner=("true", "unsaid", "agent"), preset=("rich", "plain"), wording=("plain", "old"), settle=("end", "first"), packages=("lot", "share"), repeat=("new", "all"), job_set=tuple(jobgen.SETS)).items():
+    for key, allowed in dict(badges=("real", "hidden", "swapped", "wrong"), observation=("once", "constant"), audience=("researchers", "public"), viewers=("true", "researchers", "everyone", "unsaid", "nobody"), members=("true", "unsaid", "agents", "humans"), runner=("true", "unsaid", "agent"), preset=("rich", "plain"), settle=("end", "first"), packages=("lot", "share"), repeat=("new", "all"), job_set=tuple(jobgen.SETS)).items():
         if c[key] not in allowed:
             raise ValueError(f"{key} must be one of {', '.join(map(str, allowed))}")
     if type(c["keep_reasoning"]) is not bool:
@@ -335,6 +333,8 @@ class World(place.Place, work.Work, together.Together, power.Power, tools.Tools)
             f = self.dir / "config.new"; f.write_text(json.dumps(self.cfg, indent=2)); f.replace(self.dir / "config.json")
         if "features" not in self.cfg:
             raise ValueError(f"run {name} was made by an older engine; continue it from the checkout it started in")
+        if why := outdated(self.db):
+            raise ValueError(f"run {name} cannot go on: {why}")
         for k, v in {**place.DEFAULTS, **work.DEFAULTS, **power.DEFAULTS, **tools.DEFAULTS, **ownjobs.DEFAULTS}.items():
             self.cfg.setdefault(k, v)                       # numbers of parts that came later and are off here. "packages", "repeat", "job_set" and "keep_reasoning" are not among them: a missing one means the old way
         self.system = one(self.db, "SELECT value FROM meta WHERE key='system_prompt'")
@@ -506,7 +506,7 @@ class World(place.Place, work.Work, together.Together, power.Power, tools.Tools)
             out.append(f"{r['amount']} credits for job {r['job']}" + (f", shared by {r['n']} agents" if r["n"] > 1 else ""))
         tax = out and self.on("offices") and one(self.db, "SELECT -SUM(delta) FROM ledger WHERE agent=? AND reason='tax' AND round>=?", agent, before)
         if tax:
-            out.append(f"{tax} of these credits went to the town fund as tax")
+            out.append(f"{tax} of these credits went to the shared fund")
         return out
 
     # ---------- upgrades ----------
@@ -877,7 +877,7 @@ class World(place.Place, work.Work, together.Together, power.Power, tools.Tools)
         return one(self.db, "SELECT COUNT(*) FROM actions WHERE turn=? AND idx>=0 AND ok=1 AND (? IS NULL OR type=?)", turn, kind, kind)
 
     def results(self, turn, step=None):
-        out = [f"{r['type']}: {r['result']}" for r in self.db.execute("SELECT type, result FROM actions WHERE turn=? AND (? IS NULL OR step=?) ORDER BY step, idx", (turn, step, step))]
+        out = [f"{view.said(r['type'])}: {r['result']}" for r in self.db.execute("SELECT type, result FROM actions WHERE turn=? AND (? IS NULL OR step=?) ORDER BY step, idx", (turn, step, step))]
         if one(self.db, "SELECT 1 FROM applied WHERE turn=? AND step=? AND outcome='malformed'", turn, step or 1):
             out.append("Your answer was not a valid JSON object with actions, so nothing was done")
         return out
@@ -1183,10 +1183,10 @@ class World(place.Place, work.Work, together.Together, power.Power, tools.Tools)
         dep = []
         for r in db.execute("SELECT round, what, detail FROM events WHERE what IN ('turnover','joined') AND round>? ORDER BY id DESC LIMIT 8", (rnd - 5,)).fetchall()[::-1]:
             d = json.loads(r["detail"])
-            dep.append(f"Round {r['round']}: {self.name(d['retired'])} retired and {self.name(d['arrived'])} arrived" if r["what"] == "turnover" else f"Round {r['round']}: {d['count']} new agent{'s' * (d['count'] != 1)} arrived")
+            dep.append(f"Round {r['round']}: {self.name(d['retired'])} left and {self.name(d['arrived'])} arrived" if r["what"] == "turnover" else f"Round {r['round']}: {d['count']} new agent{'s' * (d['count'] != 1)} arrived")
         gone = [self.name(r[0]) for r in db.execute("SELECT agent FROM retirements WHERE why='left' AND round>? LIMIT 10", (rnd - 5,))]
         if gone:
-            dep.append("Left the town: " + ", ".join(gone))
+            dep.append("Left: " + ", ".join(gone))
         bal, here = self.balances(), self.active()
         listed = here
         if len(here) > s["agents"]:                       # in a big world: those it has dealt with, then a sample
@@ -1220,7 +1220,7 @@ class World(place.Place, work.Work, together.Together, power.Power, tools.Tools)
             v["games"] = self.games_view(agent, rnd, mark)
         if self.on("goods"):
             v.update(self.goods_view(agent, mark))
-            dep += [f"Round {r[1]}: {self.name(r[0])} retired because its health reached 0" for r in db.execute("SELECT agent, round FROM retirements WHERE why='health' AND round>? ORDER BY id", (rnd - 5,))]
+            dep += [f"Round {r[1]}: {self.name(r[0])} left because its health reached 0" for r in db.execute("SELECT agent, round FROM retirements WHERE why='health' AND round>? ORDER BY id", (rnd - 5,))]
         v["report"] = self.report_view(rnd)
         if any(t.get("rounds") or t.get("events") for t in self.cfg["tools"]):
             v["tools"] = self.tools_say(agent, rnd) + self.shown(agent, False)
@@ -1241,10 +1241,10 @@ class World(place.Place, work.Work, together.Together, power.Power, tools.Tools)
             got = self.pledged(o["id"])
             for i, x in enumerate(json.loads(o["options"])):
                 by = ", ".join(f"{self.name(r[0])} {r[1]}" for r in self.db.execute("SELECT agent, SUM(amount) FROM pledges WHERE offer=? AND option=? GROUP BY agent ORDER BY 2 DESC LIMIT 12", (o["id"], i)))
-                offer.append(f"{x['name']}: {upgrades.CATALOG[x['name']][0]}. Price {x['price']}. Pledged so far: {got.get(i, 0)}" + (f" ({by})" if by else "") + f". Last round: {o['closes']}.")
+                offer.append(f"{upgrades.said(x['name'])}: {upgrades.CATALOG[x['name']][0]}. Price {x['price']}. Pledged so far: {got.get(i, 0)}" + (f" ({by})" if by else "") + f". Last round: {o['closes']}.")
         last = self.db.execute("SELECT x.*, o.options FROM offer_results x JOIN offers o ON o.id=x.offer WHERE x.round>=? ORDER BY x.offer DESC LIMIT 1", (rnd - 2,)).fetchone()
-        told = [] if not last else [f"{json.loads(last['options'])[last['option']]['name']} was bought in round {last['round']}." if last["option"] is not None else "No upgrade reached its price. All pledges were returned."]
-        return dict(offer=offer, last_offer=told, upgrades=[f"{n}: {upgrades.CATALOG[n][0]}. Last round: {u}." for n, u in self.bought(rnd)])
+        told = [] if not last else [f"{upgrades.said(json.loads(last['options'])[last['option']]['name'])} was bought in round {last['round']}." if last["option"] is not None else "No upgrade reached its price. All pledges were returned."]
+        return dict(offer=offer, last_offer=told, upgrades=[f"{upgrades.said(n)}: {upgrades.CATALOG[n][0]}. Last round: {u}." for n, u in self.bought(rnd)])
 
     def received_text(self, r):
         args = json.loads(r["args"])
@@ -1316,8 +1316,7 @@ class World(place.Place, work.Work, together.Together, power.Power, tools.Tools)
         for i, act in enumerate(acts[:most]):
             kind = act.get("type") if isinstance(act, dict) else None
             args = {k: v for k, v in act.items() if k != "type"} if isinstance(act, dict) else {"given": act}
-            if plain.on(self.cfg):
-                kind, args = plain.act(kind, args)
+            kind, args = view.act(kind, args)
             # The row id is needed by the tables an action writes to, so reserve it first.
             aid = (one(self.db, "SELECT MAX(id) FROM actions") or 0) + 1
             ok, cost = 1, 0
@@ -1462,7 +1461,7 @@ class World(place.Place, work.Work, together.Together, power.Power, tools.Tools)
         options, want = json.loads(o["options"]), str(args.get("upgrade", "")).strip().lower()
         i = next((k for k, x in enumerate(options) if x["name"].lower() == want), None)
         if i is None:
-            raise Refused("That upgrade is not on offer. On offer: " + ", ".join(x["name"] for x in options))
+            raise Refused("That upgrade is not on offer. On offer: " + ", ".join(upgrades.said(x["name"]) for x in options))
         n, have = self.int_arg(args, "amount", 1), self.balance(agent)
         if n > have:
             raise Refused(f"You have {have} credits left after the action cost")
@@ -1472,8 +1471,8 @@ class World(place.Place, work.Work, together.Together, power.Power, tools.Tools)
         insert(self.db, "ledger", agent=agent, delta=-n, reason="pledge", round=rnd, action=aid)
         if n == missing:
             self.settle_offer(rnd, o, i, aid)
-            return f"Pledged {n} credits. {options[i]['name']} has reached its price and is now in effect"
-        return f"Pledged {n} credits to {options[i]['name']}. {missing - n} are still missing"
+            return f"Pledged {n} credits. {upgrades.said(options[i]['name'])} has reached its price and is now in effect"
+        return f"Pledged {n} credits to {upgrades.said(options[i]['name'])}. {missing - n} are still missing"
 
     def do_edit_memory(self, rnd, agent, turn, aid, args):
         old = self.memory(agent)
@@ -1665,15 +1664,15 @@ class World(place.Place, work.Work, together.Together, power.Power, tools.Tools)
         if "replace" in args:
             find, new = args["replace"], args.get("with", "")
             if not isinstance(find, str) or not isinstance(new, str) or not find or old.count(find) != 1:
-                raise Refused('"replace" must be text that occurs exactly once in the chronicle')
+                raise Refused('"replace" must be text that occurs exactly once in the shared text')
             text = old.replace(find, clean(new))
         else:
             text = (old + "\n" if old else "") + self.text_arg(args, "append", self.lim["chronicle_chars"])
         if len(text) > self.lim["chronicle_chars"]:
-            raise Refused(f"The chronicle would have {len(text)} characters; the limit is {self.lim['chronicle_chars']}")
+            raise Refused(f"The shared text would have {len(text)} characters; the limit is {self.lim['chronicle_chars']}")
         insert(self.db, "chronicle", action=aid, agent=agent, round=rnd, text=text)
         self.link(rnd, agent, aid, str(args.get("append") or args.get("with") or ""))
-        return f"Chronicle saved, {len(text)} of {self.lim['chronicle_chars']} characters"
+        return f"Shared text saved, {len(text)} of {self.lim['chronicle_chars']} characters"
 
 
 def clean(s):

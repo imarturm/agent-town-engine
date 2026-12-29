@@ -166,24 +166,14 @@ def without(c):
 
 
 def config_of(x):
-    """The settings of a run, as text or as they are. Those from before 27 December 2026 call the preset "town", and the wording from before the plain one too."""
+    """The settings of a run, as text or as they are. Those from before 27 December 2026 call the preset "town", and "wording" chose between two sets of words, of which one is left."""
     c = json.loads(x or "{}") if x is None or isinstance(x, str) else x
-    if isinstance(c, dict) and "town" in c:
-        c = {"preset" if k == "town" else k: v for k, v in c.items()}
-    if isinstance(c, dict) and c.get("wording") == "town":
-        c = {**c, "wording": "old"}
-    if isinstance(c, dict):
-        c = without(c)
-    return c
+    return without({"preset" if k == "town" else k: v for k, v in c.items() if k != "wording"}) if isinstance(c, dict) else c
 
 
-def adopt(data):
-    """The log of a run was called town.db until 27 December 2026."""
-    for f in data.glob("*/town.db"):
-        if not f.with_name("world.db").exists():
-            for end in ("-wal", "-shm", ""):            # the log itself last, so that a crash in between is made good the next time
-                if (x := f.with_name("town.db" + end)).exists():
-                    x.rename(f.with_name("world.db" + end))
+def outdated(db):
+    """Why this run can be read and not continued, or None. Until 24 December 2026 agents were told of a town, with other names for some actions."""
+    return "its agents were told other words than agents are today, so it can be read but not continued. Start a new run with its settings" if (one(db, "SELECT value FROM meta WHERE key='system_prompt'") or "").startswith("You are an AI agent in Agent Town") else None
 
 
 def fit(db):

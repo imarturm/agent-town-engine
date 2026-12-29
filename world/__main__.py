@@ -2,7 +2,7 @@
 import argparse, contextlib, hashlib, json, os, re, shutil, signal, sys, time, urllib.parse
 
 from . import INSTALLED, ME, addon, engine, hub, models, program, providers, remote, sandbox, stream, terminal, trial, wealth
-from .db import adopt, connect, export, insert
+from .db import connect, export, insert
 from . import connect as connect_
 from .engine import Stopped, open_world, run_dir
 
@@ -268,7 +268,7 @@ def tell(name, text, to=None):
 
 
 def main():
-    signal.signal(signal.SIGTERM, lambda *_: sys.exit(143)); adopt(engine.DATA)      # ended from outside, it ends what it started, as with Ctrl+C
+    signal.signal(signal.SIGTERM, lambda *_: sys.exit(143))      # ended from outside, it ends what it started, as with Ctrl+C
     try:
         command()
     except KeyboardInterrupt:
