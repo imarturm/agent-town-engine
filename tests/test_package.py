@@ -1,7 +1,7 @@
 """The engine as a package: built, installed into an empty place that nobody can write to, and used there from start to end with the free mock model. The same through npm/run.js, with a stand-in for uvx."""
 import json, pathlib, re, shutil, subprocess, sys, tempfile, tomllib, unittest
 
-from world import COMMAND, NAME, VERSION
+from model_experiments import COMMAND, NAME, VERSION
 
 HERE = pathlib.Path(__file__).resolve().parent.parent
 UV = shutil.which("uv")
@@ -38,12 +38,12 @@ class Package(unittest.TestCase):
         uv("venv", "-q", "-p", sys.executable, v); uv("pip", "install", "-q", "-p", v / "bin/python", wheel); files = lambda: sorted(str(f) for f in v.rglob("*")); before = files()
         def go(*a, code=0):
             r = subprocess.run([str(v / "bin" / COMMAND), *a], cwd=work, env={"HOME": str(home), "PATH": f"{v / 'bin'}:/usr/bin:/bin", "PYTHONDONTWRITEBYTECODE": "1"}, stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=300)
-            self.assertEqual(r.returncode, code, r.stdout[-800:] + r.stderr[-800:]); self.assertNotIn("python -m world", r.stdout + r.stderr); return r.stdout + r.stderr
-        self.assertIn(f"{COMMAND} examples", go()); self.assertIn(f"{COMMAND} examples", go("experiment", "examples/first.json", code=1)); go("examples")
+            self.assertEqual(r.returncode, code, r.stdout[-800:] + r.stderr[-800:]); self.assertNotIn("python -m model_experiments", r.stdout + r.stderr); return r.stdout + r.stderr
+        self.assertIn(f"{COMMAND} run examples/first.json", go()); self.assertIn("16 of 16", go("run", "examples/first.json")); self.assertIn("examples [FOLDER]", go("help", "more")); go("examples")      # the first line works before any file is put here
         self.assertIn(f"starts with `{COMMAND}`", (work / "AGENTS.md").read_text()); self.assertNotIn(".venv", (work / "AGENTS.md").read_text())
-        self.assertIn("12 of 12", go("experiment", "examples/first.json")); self.assertIn(f"{COMMAND} read", go("list")); go("settings", "credits")
+        self.assertIn("16 of 16", go("run", "examples/first.json")); self.assertIn(f"{COMMAND} show", go("show")); go("help", "credits")
         (work / "AGENTS.md").write_text("mine"); self.assertIn("Left as they were: AGENTS.md", go("examples")); self.assertEqual((work / "AGENTS.md").read_text(), "mine")
-        self.assertTrue((home / ".model-experiments/x-first-usual-1/world.db").exists()); self.assertEqual(files(), before)
+        self.assertTrue((home / ".model-experiments/x-first-usual-1/run.db").exists()); self.assertEqual(files(), before)
 
 
 if __name__ == "__main__":

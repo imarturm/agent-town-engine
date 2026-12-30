@@ -5,7 +5,7 @@ As in negotiation.py, everything special is one tool. It tells each agent its ta
 import pathlib, sys
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[1]))
-from world import experiment
+from model_experiments import experiment
 
 ROUNDS = 10
 PUMPS = '''

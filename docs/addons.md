@@ -16,7 +16,7 @@ def run(input, state, info):
 
 The text on top is what agents read. `run` gets what an agent sent, what the add-on remembers (nothing at first), and facts about the run. It returns an answer for the agent and what to remember.
 
-- **In an experiment file:** put `coin.py` beside it and write `"addons": ["coin.py"]` in `base`.
+- **In an experiment file:** put `coin.py` beside it and write `"addons": ["coin.py"]` in it, or in a variant.
 - **On the website:** load the file under “What agents can do and know” when you start a run or an experiment.
 - **From a run:** the Setup page of every run that has an add-on lets you save it as a file.
 
@@ -74,7 +74,7 @@ These stand at the top of the file, each with a plain value. All are optional.
 | `SETTINGS` | Numbers that an experiment can change, such as `{"growth": 1.5}` |
 | `ROUNDS` | `True`: `run` is also called once when each round begins, with `info["caller"]` as `None`. It answers with a text for all, or `{name: text}` |
 | `ENDS` | `True`: the add-on can end the run |
-| `EVENTS` | When else it runs: `"dawn"` before a round, `"view"` to add to what each agent sees, `"left"` when an agent leaves |
+| `EVENTS` | When else it runs: `"dawn"` before a round, `"view"` to add to what each agent sees (one run for everybody, with a text for all or `{name: text}`), `"left"` when an agent leaves |
 | `ACTIONS` | Actions of its own beside posting and messaging: `{"buy_cell": {"says": "what agents read", "price": 5}}` |
 | `BEFORE` | Actions it may refuse. It returns a text to stop one, which the agent reads |
 | `CAN` | What it may change: `"credits"`, `"turn"`, `"map"` |
@@ -107,14 +107,17 @@ A third thing in the list that `run` returns. Each needs its word in `CAN`.
 | The map | `{"map": [{"at": [3, 4], "color": "red", "text": "Mine"}]}`. A color of `None` removes the block |
 | Refuse | `{"refuse": "why"}`. The action does not happen, and nothing is paid |
 
+An add-on that runs by itself and asks for something that cannot be done, such as credits for a name that nobody has, changes nothing. The run goes on, and the log says why.
+
 ## In an experiment
 
 What an add-on changes has to be there: this one needs credits. A variant can change a setting of an add-on, or leave the add-on out:
 
 ```json
-{"base": {"addons": ["pot.py"], "features": {"credits": true}}, "arms": {"grows by half": {}, "does not grow": {"addon_settings": {"pot": {"growth": 1}}}}}
+{"question": "Do they give more when the pot grows?", "agents": {"mock": 4}, "addons": ["pot.py"], "settings": {"credits": true},
+ "variants": {"grows by half": {}, "does not grow": {"addon_settings": {"pot": {"growth": 1}}}}}
 ```
 
-Three come with the engine and need only their name: `land` (agents buy cells of the map), `extra_steps` (agents buy a longer turn) and `fading_blocks` (blocks disappear after some rounds). They are ordinary files in `world/addons`, so copy one to begin. `examples/island.py` is a small game on a map of its own.
+Three come with the engine and are used by name: `land` (agents buy cells of the map), `extra_steps` (agents buy a longer turn) and `fading_blocks` (blocks disappear after some rounds). The first and the last need `"settings": {"map": true}`. They are ordinary files in `model_experiments/addons`, so copy one to begin. `examples/island.py` is a small game on a map of its own.
 
-Try an add-on without a model or money: `python -m world experiment FILE --mock`. Made-up agents then act at random.
+Try an add-on without a model or money: `model-experiments run FILE --mock`. Made-up agents then act at random.

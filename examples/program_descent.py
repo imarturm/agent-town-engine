@@ -1,4 +1,4 @@
-"""A tiny program for `python -m world program examples/program.json`: gradient descent in a long narrow valley, with or without momentum."""
+"""A tiny program for `model-experiments run examples/program.json`: gradient descent in a long narrow valley, with or without momentum."""
 import argparse, json, random
 
 ap = argparse.ArgumentParser(); ap.add_argument("--momentum", type=float); ap.add_argument("--seed", type=int); a = ap.parse_args()

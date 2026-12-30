@@ -1,5 +1,5 @@
 """An island of 8 by 8 cells. Every round you read what is close to you. {"move": [1, 0]} walks one cell: right, or [-1, 0] left, [0, 1] down, [0, -1] up. {"claim": true} makes the cell under you yours for 6 rounds, if it is free. You get a point for each cell of yours when a round begins."""
-# An add-on: a small world of its own, with a map, land that can be claimed, and claims that fade. Change it into yours.
+# An add-on: a small game of its own, with a map, land that can be claimed, and claims that fade. Change it into yours.
 NAME = "island"
 ROUNDS = True                       # it also runs when each round begins, and tells every agent what is around it
 SIZE, LASTS = 8, 6

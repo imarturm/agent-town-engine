@@ -6,7 +6,7 @@ What it answers is seen by the agent that asked and by no other agent. Whoever m
 import pathlib, sys
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[1]))
-from world import experiment
+from model_experiments import experiment
 
 ROUNDS = 8
 TABLE = '''

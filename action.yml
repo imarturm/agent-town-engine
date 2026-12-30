@@ -14,8 +14,8 @@ inputs:
     description: A key from your account that may start experiments. Keep it in a secret
     required: true
   site:
-    description: The address of the site
-    required: true
+    description: Another address than the website's own
+    default: ""
   private:
     description: "true: only you can see it, until you publish it"
     default: "false"
@@ -38,6 +38,6 @@ runs:
         CODE: ${{ github.server_url }}/${{ github.repository }}/tree/${{ github.sha }}
       run: |
         share=--public; if [ "$PRIVATE" = "true" ]; then share=--private; fi
-        python3 -m world.bring file "$FILE" --question "$QUESTION" --code "$CODE" "$share" | tee "$RUNNER_TEMP/model-experiments.txt"
+        python3 -m model_experiments.bring file "$FILE" --question "$QUESTION" --code "$CODE" "$share" | tee "$RUNNER_TEMP/model-experiments.txt"
         echo "address=$(sed -n 's/^To see at //p' "$RUNNER_TEMP/model-experiments.txt" | tail -1)" >> "$GITHUB_OUTPUT"
         sed -n 's/^To see at \(.*\)/[See these results at Model Experiments](\1)/p' "$RUNNER_TEMP/model-experiments.txt" | tail -1 >> "$GITHUB_STEP_SUMMARY"

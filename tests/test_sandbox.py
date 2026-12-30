@@ -2,8 +2,8 @@
 import base64, functools, os, pathlib, tempfile, time, unittest
 from unittest import mock
 from tests import sealed
-from world import sandbox
-from world.sandbox import run
+from model_experiments import sandbox
+from model_experiments.sandbox import run
 
 SECRET = "canary-7f3a91"
 
@@ -198,7 +198,7 @@ class Works(unittest.TestCase):
                 "print(abs(len(speak('Hello', rate=8000)) * 2 - len(speak('Hello'))) < 3)\nsound(a, 16000); sound(speak('Caf\u00e9 \u2019 yes', rate=22050), 22050)", folder=talk, wall_s=25, load_s=20)
         self.assertEqual((r.error, r.stdout.split()), (None, ["True"] * 8)); self.assertEqual([x[0] for x in r.sounds], [16000, 22050])
         self.assertGreater(len(base64.b64decode(r.sounds[0][1])), 32000)
-        for code, why in (("speak('Hello', 'child')", "the voices are woman"), ("speak('\u4f60\u597d')", "English"), ("speak('...')", "English"), ("speak('hello world. ' * 2000)", "longer than 30 seconds"), ("speak('a' * 100_000)", "longer than 30 seconds"),
+        for code, why in (("speak('Hello', 'child')", "the voices are woman"), ("speak('\u4f60\u597d')", "English"), ("speak('...')", "English"), ("speak('hello run. ' * 2000)", "longer than 30 seconds"), ("speak('a' * 100_000)", "longer than 30 seconds"),
                           ("for i in range(4): sound([0], 8000)", "at most 3 sounds")):
             r = run(code, folder=talk, load_s=10); self.assertIn(why, r.error or "", code)
         self.assertIn("not available", run("speak('Hello')", folder=FOLDER).error)
@@ -214,7 +214,7 @@ class Works(unittest.TestCase):
     def test_numpy(self):
         r = run("import numpy as np\na = np.random.default_rng(1).random((50, 50))\nprint(np.linalg.solve(a, a[0]).shape, abs(np.fft.ifft(np.fft.fft(a[0])) - a[0]).max() < 1e-9, np.random.normal(size=2).shape)", numpy=True)
         self.assertEqual((r.status, r.stdout.strip()), ("ok", "(50,) True (2,)"), r)
-        self.assertIn("ModuleNotFoundError", run("import numpy").error)          # older worlds stay as they were
+        self.assertIn("ModuleNotFoundError", run("import numpy").error)          # older runs stay as they were
 
     def test_common_library(self):
         r = run("import re, json, math, heapq, datetime, statistics, random, hashlib, decimal, collections\n"

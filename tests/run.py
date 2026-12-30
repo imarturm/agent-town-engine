@@ -3,9 +3,10 @@ with a data folder of its own: loading the site anew for every test took most of
 import os, pathlib, subprocess, sys, tempfile, time, traceback, unittest
 
 import tests
-from world import engine
+from model_experiments import engine
 
-AT_ONCE = 5
+AT_ONCE = max(2, (os.cpu_count() or 4) - 2)
+LONG = ("tests.test_pages.", "tests.test_ownjobs.", "tests.test_site_access.")      # these begin first, so that none of them is still going when all others are done
 QUICK = ["test_scripts", "test_queries.Pages", "test_plain", "test_variants", "test_doors"]
 FEW = 5                                                 # so many failed tests are repeated, one after the other
 
@@ -33,7 +34,7 @@ def every(todo, at_once=AT_ONCE):
     todo, going, done = todo[::-1], {}, []
     while todo or going:
         while todo and len(going) < at_once:
-            t, d, out = todo.pop(), tempfile.TemporaryDirectory(prefix="world-test-", ignore_cleanup_errors=True), tempfile.TemporaryFile()
+            t, d, out = todo.pop(), tempfile.TemporaryDirectory(prefix="run-test-", ignore_cleanup_errors=True), tempfile.TemporaryFile()
             sys.stdout.flush(); sys.stderr.flush()
             if not (pid := os.fork()):
                 play(t, d.name, out)
@@ -48,7 +49,7 @@ def main(mods):
     load, t0 = unittest.defaultTestLoader, time.monotonic(); mods = [x for m in mods for x in (QUICK if m == "quick" else [m])]
     todo = list(ids(load.loadTestsFromNames(["tests." + m for m in mods]) if mods else load.discover("tests", top_level_dir=".")))
     tests.sealed()
-    done = every(todo); bad = [d for d in done if d[1]]; again = []
+    done = every(sorted(todo, key=lambda t: not t.id().startswith(LONG))); bad = [d for d in done if d[1]]; again = []
     if 0 < len(bad) <= FEW < len(done):                 # on a busy computer a test that waits for something can be too late. Alone it has to pass
         was = {d[0] for d in bad}; new = {d[0]: d for d in every([t for t in todo if t.id() in was], 1)}; done = [new.get(d[0], d) for d in done]; bad = [d for d in done if d[1]]; again = sorted(was - {d[0] for d in bad})
     for n, _, err, _ in bad:
@@ -65,5 +66,5 @@ def main(mods):
 if __name__ == "__main__":
     if tests.TESTING:
         sys.exit(main(sys.argv[1:]))
-    with tempfile.TemporaryDirectory(prefix="world-test-", ignore_cleanup_errors=True) as d:      # before anything is loaded: the real data is never even named. The last one is for macOS, which stops copies of a process otherwise
+    with tempfile.TemporaryDirectory(prefix="run-test-", ignore_cleanup_errors=True) as d:      # before anything is loaded: the real data is never even named. The last one is for macOS, which stops copies of a process otherwise
         sys.exit(subprocess.run([sys.executable, "-m", "tests.run", *sys.argv[1:]], env={**os.environ, "MODEL_EXPERIMENTS_DATA": d, "MODEL_EXPERIMENTS_TESTS": "1", "OBJC_DISABLE_INITIALIZE_FORK_SAFETY": "YES"}).returncode)

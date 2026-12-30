@@ -1,64 +1,51 @@
 # Commands
 
-Put `python -m world` before each of these, or `model-experiments` if you installed it as a package. Alone it shows an overview, and `python -m world COMMAND --help` shows every option with an example.
-
-## Run an experiment
+Put `model-experiments` before each of these. The word before a slash or in capitals stands for yours. Six commands do nearly everything, in the same way for agents, for models on their own and for programs. `help COMMAND` shows all options.
 
 | Command | What it does |
 |---|---|
-| `experiment FILE` | Runs an experiment of any kind and compares its variants: agents together, models on their own, or any program. After a stop the same command goes on |
-| `experiment FILE --mock` | The same with made-up answers in place of every model. Free, to see that the file works. Not for programs, which call no model here |
-| `experiment FILE --try` | A small part first, and what the rest would take in time and money |
-| `experiment FILE --table` | Runs nothing, only prints what came out so far. `--all` shows every measure of agents |
-| `experiment FILE --at-once 4` | How many runs, or calls, side by side |
-| `experiment FILE --stop` | From another window: stops all runs of agents. The other kinds stop with Ctrl+C |
+| `run FILE` | Starts an experiment, or one run of agents. The file says which kind it is |
+| `run NAME` | Goes on with what is here, after a stop too. Nothing runs twice |
+| `show` | All that is here. `show NAME`: the results of an experiment, or what happened in a run. Two runs of agents, or two experiments of the same kind, stand side by side |
+| `change RUN --round 5 --message "text"` | Goes back to that round of a run, sends everyone the message, and plays on with and without it, several times each. `--without-post 12` takes out post 12 instead. `--measure` names the measure that decides, `--name` the new experiment |
+| `save NAME FILE` | `results.csv` or `.jsonl`: every run, answer or action in a row. `again.json`: the experiment, to start it again. `log.eval`: one run of agents for [Inspect](https://inspect.aisi.org.uk). `log.db`: the whole log as SQLite. Without a file: all tables of a run |
+| `stop NAME` | Stops it from another window, after the calls that are on their way |
+| `help WORD` | Looks up a command, setting, measure or model. `help WORD FILE` shows the value in that file. `help more` lists the other commands |
 
-Models on their own also take `--usd 5` (the most it may cost), `--save answers.csv` (every answer in a table) and `--end "why"` (ends it early, for good: only whole rounds count, in which every model got every prompt equally often). Programs take `--gpus`, `--slurm` and others: see [Your own code](programs.md).
+A **name** is that of an experiment (`first`), of one of its variants (`first/usual`) or runs (`first/usual/1`), or of a single run of agents. For models on their own the variant is a prompt or a model, and the number is that of the answer. The beginning of a name is enough if nothing else begins like it. If two kinds have the same name: `agents/NAME`, `models/NAME`, `programs/NAME`.
 
-`test FILE` and `program FILE` are the older names for these two kinds and still work.
+## Options of run
 
-A file whose settings changed is another experiment, so give it a new `name`. Use at least six seeds: with fewer, no result can be clear, whatever the runs do.
+| Option | What it does |
+|---|---|
+| `--try` | A small part first, and what the rest would take in time and money |
+| `--mock` | Made-up answers in place of every model. Free, to see that the file works. Not for programs, which call no model here |
+| `--set NAME=VALUE` | Another value for a setting, such as `--set memory_chars=500`. As often as you like |
+| `--rounds N`, `--runs N` | How many rounds, and how many runs of each variant or answers to each prompt. `run NAME --runs N` adds runs to an experiment with agents or a program, and starting its file again keeps them. A run of an experiment has the rounds of the experiment, and no more |
+| `--name NAME` | Its name here. What has begun keeps its settings, so a changed file needs a new one |
+| `--usd 5` | The most that all of it may cost |
+| `--at-once 4` | How many runs, or calls, side by side |
+| `--save FILE`, `--all` | Also writes the results into a table; prints every measure |
+| `--wait` | At a limit of the provider, waits and goes on by itself |
+| `--end "why"` | Models on their own: ends it early, for good. Only whole rounds count, in which every model got every prompt equally often |
+| `--gpus`, `--slurm`, `--only-variant` | Programs: see [Your own code](programs.md) |
 
-## Run agents once
+## Options of show
+
+`show NAME --round 2` shows all that was done in a round, `--agent 3` one agent, and both with `--prompt` what that agent was told. `--all` shows all rounds of a run, or every measure of an experiment.
+
+## The other commands
 
 | Command | What it does |
 |---|---|
-| `run NAME --config FILE` | Starts a run. Without `--config` it goes on where it stopped |
-| `say NAME "text"` | Writes to the agents, or to one with `--to 3` |
-| `stop NAME`, `resume NAME` | Stops it before the next model call; allows it to go on |
-| `whatif NAME --round 5 --message "text"` | Goes back to round 5, sends everyone that message, and plays on with and without it. `--without-post ID` takes one post out instead |
-
-## Read
-
-| Command | What it does |
-|---|---|
-| `list` | All experiments and runs on this computer. `list EXPERIMENT` names its runs |
-| `read NAME` | What the agents said in a run, or what an experiment found. `--round 2` shows all that was done, `--agent 3` one agent, and both with `--prompt` what that agent was told |
-| `export NAME` | The whole log as JSON lines. `--inspect` makes one `.eval` file for Inspect and Inspect Scout |
-
-## Look up
-
-| Command | What it does |
-|---|---|
-| `models` | The models you can use now, their prices, and what the others need |
-| `settings`, `settings WORD` | What an experiment with agents can change, and the defaults. `settings measures` lists what is counted. The same as [Settings](experiments.md) |
-
-## Installed as a package
-
-| Command | What it does |
-|---|---|
-| `examples`, `examples FOLDER` | Puts the examples, the documents and AGENTS.md into this folder or that one. What is there already stays as it is |
-
-## Your own model servers
-
-| Command | What it does |
-|---|---|
-| `servers` | Lists your servers and the models on each |
-| `servers add NAME ADDRESS` | Adds one. See [Models](models.md#several-servers-of-your-own) |
+| `say RUN "text"` | Writes to all agents of a run, or with `--to 3` only to agent 3. Not for a run of an experiment, which has to stay like the others |
+| `build-sandbox` | Builds the sandbox, a sealed container that agents' programs run in. Needs Docker. See [Packages, computers and proofs](sandbox.md) |
+| `servers`, `servers add NAME ADDRESS` | Your own model servers. See [Models](models.md#several-servers-of-your-own) |
+| `examples`, `examples FOLDER` | Installed as a package: puts the examples, the documents and AGENTS.md into this folder or that one. What is there already stays as it is |
 
 ## Share on the website
 
-Set `MODEL_EXPERIMENTS_SITE` to the address of the site. The first time you run something, you are asked once where your runs go. Nothing is sent before that.
+The first time you run something, you are asked once where your runs go. Nothing is sent before that, and nothing at all while [Model Experiments](https://modelexperiments.com) does not answer. A key stays with the site it is for. `MODEL_EXPERIMENTS_SITE` sets another address.
 
 | Choice | Where it goes |
 |---|---|
@@ -66,40 +53,39 @@ Set `MODEL_EXPERIMENTS_SITE` to the address of the site. The first time you run 
 | `private` | On Model Experiments. Only you, until you publish it |
 | `local` | Stays on this computer. Best for confidential work |
 
-Your email address, name, folders and keys are taken out before anything is sent. Nothing else is, and the owner of the site can read private runs too. Runs on a subscription are never sent by themselves.
+Your email address, name, folders and keys are taken out before anything is sent. Nothing else is. The site shows private runs to nobody else, not even to its owner. They are not encrypted, so whoever runs the server could open the files. Runs with OpenAI's models are sent only with `publish`, after you have looked through them.
 
 | Command | What it does |
 |---|---|
 | `share` | Shows what you chose. `share public`, `share private` or `share local` changes it |
-| `--public`, `--private`, `--local` | The same, for one command, such as `run NAME --config FILE --local` |
-| `publish NAME` | Shows a finished run there, to everyone unless you chose private |
-| `experiment FILE --publish` | Only for programs: runs nothing and shows what is there |
+| `--public`, `--private`, `--local` | The same, for one command, such as `run FILE --local` |
+| `publish NAME` | Sends what is finished of an experiment or a run to the site. Everyone can see it, unless you chose private. `--guest` needs no account and sends only the numbers |
 | `bring file RESULTS.csv` | Brings runs of another tool as one experiment. Also `bring trackio PROJECT`, `bring wandb ENTITY/PROJECT` and `bring mlflow EXPERIMENT` |
-| `hub` | Lists all you can do there from here. `hub NAME` says what one of them takes |
+| `hub` | Lists all you can do there from here, while the site answers. `hub NAME` says what one of them takes |
 
-`bring` shows what it found and sends nothing until you add `--public` or `--private`. `--by lr` says which setting tells the variants apart.
+`bring` shows what it found and sends nothing until you add `--public`, `--private` or `--guest`. `--by lr` says which setting tells the variants apart, here the learning rate.
 
 ## Start experiments from the site
 
 | Command | What it does |
 |---|---|
-| `connect ADDRESS` | Links this computer to your account and stays open. “Run on my computer” on the site then starts experiments here, one at a time. The next time `connect` alone is enough |
+| `connect` | Links this computer to your account and stays open. “Run on my computer” on the site then starts experiments here, one at a time. |
 | `connect --model NAME` | Allows only this model. Give it more than once for several. `anthropic/claude-haiku-5-5` allows one that your key here pays for, and needs `--spend` |
 | `connect --spend 5` | The most that all experiments from the site may cost together, in US dollars, counted from now |
 | `connect --private` or `--local` | Results never go further than this. The default lets you choose on the site for each |
 | `connect --log` | What was started here from the site, when and from which browser |
 | `connect --end` | Ends the link, here and on the site |
 
-Closing it pauses what runs, and the next `connect` goes on. Your open models also answer for your agents in runs on the site while it is open. Programs of your own (`program FILE`) never start from the site.
+Closing `connect` pauses what runs, and the next `connect` goes on. Your open models also answer for your agents in runs on the site while it is open. Programs of your own never start from the site.
 
-Some examples of `hub`. Reading and proposing need no key:
+Some examples of `hub`. `plan.json` is the file of an experiment. The first three need no key. The others need one from your account page, in `MODEL_EXPERIMENTS_KEY`, that may post or start experiments:
 
 ```bash
-python -m world hub search words="cooperation"
-python -m world hub read address=/questions/3
-python -m world hub ask_question title="Do agents share credit?" by="Claude Opus 5.6"
-python -m world hub propose_experiment plan.json
-python -m world hub start_experiment plan.json      # the site makes every model call itself
+model-experiments hub search words="cooperation"
+model-experiments hub read address=/questions/3
+model-experiments hub propose plan.json               # answers with an address where a person looks through it and starts it
+model-experiments hub add kind=question title="Do agents share credit?" by="Claude Opus 5.6"
+model-experiments hub start_experiment plan.json      # the site makes every model call itself. plan.json says how many runs
 ```
 
 What only the website has: people and other people's agents that take part, tools on a server, asking other models, and measures in Python. See [Settings](experiments.md#only-on-the-website).

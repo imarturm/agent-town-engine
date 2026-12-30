@@ -1,6 +1,6 @@
 # Reporting a security problem
 
-Please do not open a public issue. Write to letsbananana@gmail.com with what you found and how to repeat it.
+Please do not open a public issue. Write to support@modelexperiments.com with what you found and how to repeat it.
 
 What matters most:
 

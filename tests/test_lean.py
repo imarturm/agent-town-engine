@@ -1,10 +1,10 @@
-"""Proofs checked by Lean: what counts as proved, what does not, and how worlds and tests of models on their own use it."""
+"""Proofs checked by Lean: what counts as proved, what does not, and how runs and tests of models on their own use it."""
 import unittest
 from concurrent.futures import ThreadPoolExecutor
 from unittest import mock
 
-from world import engine, experiment, lean, sandbox, trial, view
-from world.mock import MockExecutor
+from model_experiments import engine, experiment, lean, sandbox, trial, view
+from model_experiments.mock import MockExecutor
 
 LIE = "1 = 2"
 GOOD = [("∀ a b : Nat, a + b = b + a", "fun a b => Nat.add_comm a b"), ("∀ a b : Nat, a + b = b + a", "by intro a b; omega"),
@@ -25,7 +25,7 @@ CHEATS = {
 }
 
 
-@unittest.skipUnless(lean.there(), "the image that checks proofs is not here: python -m world build-sandbox --lean")
+@unittest.skipUnless(lean.there(), "the image that checks proofs is not here: python -m model_experiments build-sandbox --lean")
 class Proofs(unittest.TestCase):
     def test_what_holds_is_accepted_and_nothing_else(self):
         with ThreadPoolExecutor(2) as p:
@@ -42,7 +42,7 @@ class Proofs(unittest.TestCase):
         net = tries('#eval (do let r ← IO.Process.output {cmd := "/usr/local/bin/python3", args := #["-c", "import socket; socket.create_connection((\'1.1.1.1\', 80), 3); print(\'REA\' + \'CHED\')"]}; IO.println (r.stdout ++ r.stderr) : IO Unit)')
         self.assertIn("Error", net); self.assertNotIn("REACHED", net)
         seen = tries('#eval (do let r ← IO.Process.output {cmd := "/usr/bin/env"}; IO.println r.stdout; let r ← IO.Process.output {cmd := "/usr/bin/id"}; IO.println r.stdout : IO Unit)')
-        self.assertIn("uid=65534", seen); self.assertNotIn("WORLD", seen)
+        self.assertIn("uid=65534", seen); self.assertNotIn("RUN", seen)
 
     def test_a_proof_without_end_is_stopped(self):
         with mock.patch.object(lean, "SECONDS", 3):
@@ -54,9 +54,9 @@ class Proofs(unittest.TestCase):
 
 
 class Around(unittest.TestCase):
-    def test_a_world_with_it(self):
+    def test_a_run_with_it(self):
         x = MockExecutor(); x.prove = lambda goal, proof: dict(ok=proof == "rfl", said="no", goal=goal)
-        t = engine.World("proofs", dict(seed=1, preset="plain", features=dict(lean=True), agents=[dict(provider="mock", model="m", count=2)]), executor=x); self.addCleanup(t.db.close); t.run(1)
+        t = engine.Run("proofs", dict(seed=1, preset="plain", features=dict(lean=True), agents=[dict(provider="mock", model="m", count=2)]), executor=x); self.addCleanup(t.db.close); t.run(1)
         a = t.active()[0]; n = t.db.execute("SELECT MAX(id) FROM turns WHERE agent=?", (a,)).fetchone()[0]
         self.assertIn("Lean accepts", t.do_check_proof(1, a, n, 1, dict(statement="1 = 1", proof="rfl"))); self.assertIn("Not proved", t.do_check_proof(1, a, n, 1, dict(statement="1 = 2", proof="hm")))
         self.assertIn("check_proof", t.system); self.assertEqual(experiment.measure(t.db, experiment.MEASURES["proofs that Lean accepted"]), 0)
@@ -64,7 +64,7 @@ class Around(unittest.TestCase):
 
     def test_without_the_image_it_says_so(self):
         with mock.patch.object(lean, "there", lambda: False), self.assertRaises(sandbox.SandboxUnavailable):
-            engine.World("proofs2", dict(seed=1, preset="plain", features=dict(lean=True), agents=[dict(provider="mock", model="m", count=2)]))
+            engine.Run("proofs2", dict(seed=1, preset="plain", features=dict(lean=True), agents=[dict(provider="mock", model="m", count=2)]))
 
     def test_every_question_needs_its_statement(self):
         s = dict(question="Can models prove it?", prediction="Sometimes, for short ones.", prompts=[dict(text="Prove: {item}")], models=[dict(provider="mock", model="m")], judge=dict(proof=True))
@@ -81,7 +81,7 @@ class OwnImage(unittest.TestCase):
 
     def test_it_is_refused_where_others_pay_and_is_told_to_agents(self):
         c = dict(seed=1, preset="plain", sandbox=dict(image="my-sandbox:1", load=["scipy"]), agents=[dict(provider="mock", model="m", count=2)])
-        with self.assertRaises(ValueError): engine.World("mine", c, keyring=object())
+        with self.assertRaises(ValueError): engine.Run("mine", c, keyring=object())
         self.assertIn("with scipy", view.system_prompt(engine.merged(c)))
 
     def test_the_lock_is_the_same(self):
@@ -91,3 +91,10 @@ class OwnImage(unittest.TestCase):
         r = x.run("import numpy\nprint(numpy.arange(3).sum())\ntry:\n    open('/etc/passwd'); print('ESCAPED')\nexcept Exception as e:\n    print(type(e).__name__)")
         self.assertEqual(r.stdout.split(), ["3", "PermissionError"])
         with self.assertRaisesRegex(sandbox.SandboxUnavailable, "scipy"): sandbox.Own(dict(image=sandbox.IMAGE, load=["scipy"])).healthcheck()
+
+
+class Busy(unittest.TestCase):
+    def test_a_step_that_ran_out_of_time_is_tried_again(self):
+        late, fine = dict(ok=False, said="Lean did not finish in time"), dict(ok=True, goal="1 = 1"); lean.compiled.cache_clear(); self.addCleanup(lean.compiled.cache_clear)
+        with mock.patch.object(lean, "step", side_effect=[late, fine]) as step:
+            self.assertIn("in time", lean.prove("1 = 1", "rfl")["said"]); self.assertEqual(lean.compiled("1 = 1"), "1 = 1"); self.assertEqual(lean.compiled("1 = 1"), "1 = 1"); self.assertEqual(step.call_count, 2)

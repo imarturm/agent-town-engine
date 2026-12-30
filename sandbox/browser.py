@@ -332,7 +332,7 @@ class Browser:
         self.ask("Emulation.setDeviceMetricsOverride", width=self.w, height=self.h, deviceScaleFactor=1, mobile=False)     # a phone would shrink a page that names no width; the frame in which people see it does not
         if self.touch:
             self.ask("Emulation.setTouchEmulationEnabled", enabled=True)
-        self.ask("Page.addScriptToEvaluateOnNewDocument", source="if (window.name !== 'replay') {" + open("/clock.js").read() + "}")     # a replay that the site checks here (world/site/faithful.py) brings its own
+        self.ask("Page.addScriptToEvaluateOnNewDocument", source="if (window.name !== 'replay') {" + open("/clock.js").read() + "}")     # a replay that the site checks here (model_experiments/site/faithful.py) brings its own
         if self.touch:                                   # else the browser takes a finger for scrolling and tells the page about it by the real clock, so the same steps would not give the same game
             self.ask("Page.addScriptToEvaluateOnNewDocument", source="{ const s = new CSSStyleSheet(); s.replaceSync('* { touch-action: none !important }'); document.adoptedStyleSheets = [s]; }")
         self.ask("Fetch.enable", patterns=[{"urlPattern": "*"}])

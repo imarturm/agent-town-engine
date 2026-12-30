@@ -2,7 +2,7 @@
   "question": "Does momentum help plain gradient descent on a badly scaled problem?",
   "prediction": "Yes. With momentum the loss after 200 steps will be lower for every seed, because the problem is a long narrow valley.",
   "command": ["python3", "program_descent.py", "--momentum", "{momentum}", "--seed", "{seed}"],
-  "arms": {"plain": {"momentum": 0.0}, "momentum": {"momentum": 0.9}},
-  "seeds": 8,
-  "main": "final loss"
+  "variants": {"plain": {"momentum": 0.0}, "momentum": {"momentum": 0.9}},
+  "runs": 8,
+  "measure": "final loss"
 }

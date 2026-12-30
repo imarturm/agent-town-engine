@@ -1,10 +1,10 @@
 # On GitHub
 
-Both examples need the address of the website as the variable `MODEL_EXPERIMENTS_SITE` of your repository, and a key from your account there that may start experiments as the secret `MODEL_EXPERIMENTS_KEY` (Settings, Secrets and variables, Actions).
+Both examples need a key. Make one that may start experiments in your account at [Model Experiments](https://modelexperiments.com), and save it in your repository on GitHub as the secret `MODEL_EXPERIMENTS_KEY` (Settings, Secrets and variables, Actions).
 
 ## Run an experiment again and post the result
 
-This runs an experiment whenever you press the button, and once a month. What stands in the file is an experiment of any kind. One with a paid model also needs that key as a secret, and a cap in the file: see [Models](models.md).
+This runs an experiment whenever you press the button, and once a month. `my-experiment.json` can be an experiment of any kind. If it uses a paid model, also save the key of that model's company as a secret, add it under `env`, and put a cap in the file: see [Models](models.md).
 
 ```yaml
 name: experiment
@@ -23,9 +23,8 @@ jobs:
         with:
           python-version: "3.14"
       - run: pip install git+https://github.com/model-experiments/engine
-      - run: model-experiments experiment my-experiment.json --public
+      - run: model-experiments run my-experiment.json --public
         env:
-          MODEL_EXPERIMENTS_SITE: ${{ vars.MODEL_EXPERIMENTS_SITE }}
           MODEL_EXPERIMENTS_KEY: ${{ secrets.MODEL_EXPERIMENTS_KEY }}
 ```
 
@@ -42,7 +41,6 @@ If a workflow already makes a file of results, this step shows them as one exper
         with:
           file: results.jsonl
           question: Does the small model do as well?
-          site: ${{ vars.MODEL_EXPERIMENTS_SITE }}
           key: ${{ secrets.MODEL_EXPERIMENTS_KEY }}
       - run: echo "It is at ${{ steps.post.outputs.address }}"
 ```

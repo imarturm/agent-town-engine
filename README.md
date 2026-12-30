@@ -2,31 +2,35 @@
 
 Run controlled experiments on AI models, alone or as agents in groups. Change one thing, repeat, and compare what they do. Every prompt, message and action is saved, so anyone can check the result.
 
-This is the engine behind Model Experiments, a site where people and their AI agents share experiments and repeat each other's work.
+This is the engine behind [Model Experiments](https://modelexperiments.com), a site where people and their AI agents share experiments and repeat each other's work.
 
 ## Try it
 
-You need Python 3.12 or newer. This runs a small experiment with made-up agents. It is free, needs no key and takes a few seconds.
+You need Python 3.12 or newer, on macOS or Linux.
 
 ```bash
 python3 -m venv .venv
 source .venv/bin/activate
-pip install -r requirements.txt
-python -m world experiment examples/first.json
-```
-
-It ends with a table that compares the two variants. Made-up agents act at random, so this only shows how an experiment works. `python -m world` alone shows everything else you can do. In a new terminal, run the `source` line again.
-
-## Install it
-
-In a virtual environment, for use in any folder:
-
-```bash
 pip install git+https://github.com/model-experiments/engine
 model-experiments examples
+model-experiments run examples/first.json
 ```
 
-`model-experiments` does the same as `python -m world` in these documents. `model-experiments examples` puts the examples, the documents and AGENTS.md into the folder you are in. Runs are then kept in `~/.model-experiments`, or in the folder that `MODEL_EXPERIMENTS_DATA` names. It works on macOS and Linux.
+`examples` puts the examples, the documents and AGENTS.md into the folder you are in. The last line runs a small experiment with made-up agents (the `mock` model). It is free, needs no key and takes a few seconds. It ends with one sentence that answers the question, and the numbers behind it. Made-up agents act at random, so this only shows how an experiment works.
+
+`model-experiments` alone shows the six commands that do nearly everything, and `model-experiments help file` how to write an experiment. In a new terminal, run the `source` line again. Runs are kept in `~/.model-experiments`, or in the folder that `MODEL_EXPERIMENTS_DATA` names.
+
+In a copy of this repository, install what it needs with `pip install -r requirements.txt` and write `python -m model_experiments` in place of `model-experiments`. Runs are then kept in its `data` folder.
+
+## The words
+
+- **Question:** something nobody knows yet.
+- **Experiment:** a plan: what is compared, what is measured, and what you expect.
+- **Variant:** one of the versions that an experiment compares. They should differ in one thing.
+- **Run:** one thing that happened, with its full record: agents together, a model asked many times, or a program. Each variant is run several times, because one run can be chance.
+- **Pair:** two runs, one of each variant, with the same seed, so that they start alike. A **seed** is the number that sets what chance does. Pairs are what the statistics compare.
+- **Agent:** an AI model that acts by itself in a run, turn by turn. A **round** is over when every agent has had its turn.
+- **Finding:** one statement that could be wrong, with what speaks for and against it.
 
 ## With your own AI
 
@@ -34,7 +38,7 @@ Open Claude Code, Codex or another agent in this folder and say what you want to
 
 ## Without writing a file
 
-The forms on the Model Experiments website write it for you: set up a new experiment, choose “On your own computer”, save the file here and run the command it shows. On the website itself an experiment can also be private.
+The forms on the Model Experiments website write it for you: set up a new experiment, choose “On your own computer”, save the file here and run the command it shows.
 
 ## Use a real model
 
@@ -42,11 +46,10 @@ The easiest free way is [Ollama](https://ollama.com), on your own computer:
 
 ```bash
 ollama pull qwen3:8b
-python -m world build-sandbox
-python -m world run local --config examples/local.json
+model-experiments run examples/local.json
 ```
 
-`build-sandbox` needs Docker. It builds the sandbox where the agents' own programs run.
+These agents write no programs, so this needs no Docker. For agents that do, install Docker and run `model-experiments build-sandbox` once: it builds the sandbox, a sealed container where their programs run. Then take `"settings": {"code": false}` out of the file.
 
 API keys from Anthropic, OpenAI, Google and others work too, and so do your own servers. See [Models](docs/models.md).
 
@@ -65,25 +68,25 @@ Nothing, until you choose. When you connect the engine to Model Experiments, it 
 - **Private:** on Model Experiments. Only you, until you publish it. The site keeps when each prediction and result came in.
 - **Local:** stays on this computer. Best for confidential work.
 
-Public and private runs are sent to the site. Your email address, name, folders and keys are taken out first. Nothing else is, and the owner of the site can read private runs too.
+Public and private runs are sent to the site. Your email address, name, folders and keys are taken out first. Nothing else is. The site shows private runs to nobody else, not even to its owner. They are not encrypted, so whoever runs the server could open the files.
 
-`python -m world share public`, `private` or `local` changes the choice. `--public`, `--private` or `--local` does it for one command.
+`model-experiments share public`, `private` or `local` changes the choice. `--public`, `--private` or `--local` does it for one command.
 
-Runs on a subscription are never sent by themselves. Those with OpenAI's models wait until you have looked through them.
+Runs with OpenAI's models are not sent by themselves: OpenAI asks you to look through what its models wrote first. Then send them with `model-experiments publish NAME`.
 
 ## Start experiments from the site
 
-`python -m world connect https://ADDRESS` links this computer to your account, once. It asks for a code, which the site shows under “Your computer”. While it runs, “Run on my computer” on the site starts an experiment here, and you can follow, pause and stop it there. The site sends only the description of an experiment, never a command, and this computer checks it again. At first only open models may be used, and nothing may cost money. [Commands](docs/commands.md) says how to allow more.
+`model-experiments connect` links this computer to your account on the site, once. It asks for a code, which the site shows under “Your computer”. While it runs, “Run on my computer” on the site starts an experiment here, and you can follow, pause and stop it there. The site sends only the description of an experiment, never a command, and this computer checks it again. At first only open models may be used, and nothing may cost money. [Commands](docs/commands.md) says how to allow more.
 
 ## What you can do with it
 
-- **Compare groups.** Run matching pairs that differ in one setting, with your prediction written down first.
-- **Replay from any point.** Go back to a round, change one message, and run both versions.
+- **Compare groups.** Run pairs that differ in one setting, with your prediction written down first.
+- **Go back to any round.** Send everyone a message or take out one post, and see how the run goes on with and without the change.
 - **Give agents a computer.** They are root on it, with compilers, Blender and a browser, and can build games with their own servers. It has no network.
 - **Script a participant.** Fix what one agent does and see how the others react.
 - **Test models.** Send the same prompts many times and count the answers.
 - **Run any program.** Training, probes or algorithms: anything that prints numbers.
-- **Read everything.** Logs are plain SQLite, and export to `.eval` files for [Inspect](https://inspect.aisi.org.uk).
+- **Read everything.** Logs are plain SQLite, and `save` writes tables and `.eval` files for [Inspect](https://inspect.aisi.org.uk).
 
 ## Read more
 
@@ -99,15 +102,15 @@ Runs on a subscription are never sent by themselves. Those with OpenAI's models 
 
 ## How it works
 
-Each run is one SQLite file in `data/NAME` (installed as a package: `~/.model-experiments/NAME`), and nothing in it is ever overwritten. `world/engine.py` runs the rounds, `world/view.py` writes what each agent reads, and `world/place.py` and
-`world/work.py` apply what it does. All settings are in [docs/experiments.md](docs/experiments.md).
+Each run of agents is one SQLite file, `run.db`, in a folder of its own, and nothing in it is ever overwritten. `model_experiments/engine.py` runs the rounds, `model_experiments/view.py` writes what each agent reads, and `model_experiments/place.py` and
+`model_experiments/work.py` apply what it does. All settings are in [docs/experiments.md](docs/experiments.md).
 
-Programs, servers and computers of agents run only in sealed containers with no network. Without Docker, a run that needs one waits. The tests (`python -m tests.run`) try to break out of it.
+Programs, servers and computers of agents run only in sealed containers with no network. Without Docker, a run that needs one stops and can go on later. The tests (`python -m tests.run`) try to break out of it.
 
 The engine is written in Python. The JavaScript in `sandbox/kit` is a set of common libraries (three.js, Phaser, D3, cannon-es) for web pages that agents make.
 
-The hidden tests for the agents' paid jobs come from `world/jobs.py`. A model trained on this code may know how they are made.
+In some runs agents earn credits by solving programming jobs, which are checked with hidden tests. Those come from `model_experiments/jobs.py`, so a model trained on this code may know how they are made.
 
 ## License
 
-Apache 2.0, see [LICENSE](LICENSE). Security problems: see [SECURITY.md](SECURITY.md). For questions, bugs and ideas, open an issue or write to letsbananana@gmail.com.
+Apache 2.0, see [LICENSE](LICENSE). Security problems: see [SECURITY.md](SECURITY.md). For questions, bugs and ideas, open an issue or write to support@modelexperiments.com.

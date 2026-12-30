@@ -118,7 +118,7 @@ def make_use(bundle, info):
 
 
 class Folder(importlib.abc.MetaPathFinder, importlib.abc.Loader):
-    """The world's shared files, only ever as texts in memory: a dictionary, and imports of the .py ones."""
+    """The run's shared files, only ever as texts in memory: a dictionary, and imports of the .py ones."""
     def __init__(self, files):
         self.files, self.before = files, dict(files)
 

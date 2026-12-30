@@ -1,8 +1,5 @@
 {
-  "seed": 1,
-  "max_rounds": 5,
-  "agents": [
-    {"provider": "mock", "model": "mock-a", "count": 3},
-    {"provider": "mock", "model": "mock-b", "count": 3}
-  ]
+  "rounds": 5,
+  "agents": {"mock/mock-a": 3, "mock/mock-b": 3},
+  "settings": {"code": false}
 }
