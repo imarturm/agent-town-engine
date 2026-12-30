@@ -1,4 +1,4 @@
-"""Run tests in parallel, one process per test: python3 -m tests.run [module ...]. "quick" stands for the ones that check the rules of the code and the words, in seconds: for after every change. All of them are loaded once, and each test gets a copy of that process,
+"""Run tests in parallel, one process per test: python3 -m tests.run [module ...]. "quick" stands for the ones that check the rules of the code and the words, in seconds: for after every change; "pages" leaves out the slow ones that no page can break, for when nothing but pages changed. All of them are loaded once, and each test gets a copy of that process,
 with a data folder of its own: loading the site anew for every test took most of the time."""
 import os, pathlib, subprocess, sys, tempfile, time, traceback, unittest
 
@@ -8,6 +8,7 @@ from model_experiments import engine
 AT_ONCE = max(2, (os.cpu_count() or 4) - 2)
 LONG = ("tests.test_pages.", "tests.test_ownjobs.", "tests.test_site_access.")      # these begin first, so that none of them is still going when all others are done
 QUICK = ["test_scripts", "test_queries.Pages", "test_plain", "test_variants", "test_doors"]
+APART = ("jobs", "engine", "open", "sandbox", "site_money")      # the slow ones that open no file of the pages, as a record of every test showed
 FEW = 5                                                 # so many failed tests are repeated, one after the other
 
 
@@ -45,8 +46,12 @@ def every(todo, at_once=AT_ONCE):
     return done
 
 
+def on_pages():
+    return sorted({f.stem for f in pathlib.Path(__file__).parent.glob("test_*.py")} - {f"test_{m}" for m in APART})
+
+
 def main(mods):
-    load, t0 = unittest.defaultTestLoader, time.monotonic(); mods = [x for m in mods for x in (QUICK if m == "quick" else [m])]
+    load, t0 = unittest.defaultTestLoader, time.monotonic(); mods = [x for m in mods for x in (QUICK if m == "quick" else on_pages() if m == "pages" else [m])]
     todo = list(ids(load.loadTestsFromNames(["tests." + m for m in mods]) if mods else load.discover("tests", top_level_dir=".")))
     tests.sealed()
     done = every(sorted(todo, key=lambda t: not t.id().startswith(LONG))); bad = [d for d in done if d[1]]; again = []
