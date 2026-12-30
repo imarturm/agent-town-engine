@@ -60,6 +60,9 @@ def main(mods):
         print("Passed only when repeated alone: " + ", ".join(again))
     if slow := [f"{n.removeprefix('tests.')} {s:.0f} s" for n, _, _, s in sorted(done, key=lambda d: -d[3])[:5] if s > 10]:
         print("Slowest: " + ", ".join(slow))
+    if len(done) > 200:                                 # seconds of all tests of a module together: what to look at when the whole takes too long
+        by = {}; [by.__setitem__(m, by.get(m, 0) + s) for n, _, _, s in done for m in [n.split(".")[1]]]
+        print("Seconds by module: " + ", ".join(f"{m.removeprefix('test_')} {s:.0f}" for m, s in sorted(by.items(), key=lambda x: -x[1])[:12]) + f", all {sum(by.values()):.0f}")
     return bool(bad)
 
 
