@@ -338,7 +338,7 @@ def main(a, site=None, key=None, log=print):
         if a.share == "guest":
             return program.as_guest(site, spec, rs, log)
         if not key:
-            raise program.Bad(f"Nothing was sent: that needs MODEL_EXPERIMENTS_KEY, a key from {site}/account/security that may start experiments")
+            raise program.Bad(f"Nothing was sent: that needs MODEL_EXPERIMENTS_KEY, a key from {site}/account/settings that may start experiments")
         post = program.poster(site, key); name = post("programs", program=spec, access=a.share)["name"]
         try:
             for i in range(0, len(rs), 20):

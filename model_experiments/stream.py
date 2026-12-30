@@ -68,7 +68,7 @@ def share(to=None, say=print):
 
 def lacks():
     """What is missing before anything can be sent, in words, or nothing."""
-    return "" if key_() else f"a key that may start experiments, from {SITE}/account/security, in MODEL_EXPERIMENTS_KEY"
+    return "" if key_() else f"a key that may start experiments, from {SITE}/account/settings, in MODEL_EXPERIMENTS_KEY"
 
 
 def away():
@@ -100,7 +100,7 @@ Runs with OpenAI’s models are sent only when you say so, after you have looked
     while to not in SHARE:
         to = read("Type public, private or local (Enter: public): ").strip().lower() or "public"
     if to != "local" and not key_():
-        key = read(f"Sending needs a key. Make one at {SITE}/account/security that can start experiments, and paste it here (Enter: not now): ").strip()
+        key = read(f"Sending needs a key. Make one at {SITE}/account/settings that can start experiments, and paste it here (Enter: not now): ").strip()
         if not key:
             say("Nothing is sent. You are asked again next time.")
             return "local"

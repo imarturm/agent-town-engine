@@ -989,7 +989,7 @@ def compare(f, arms=None, seeds=None, *, sweep=None, question=None, prediction=N
     live = None
     if share != "local":
         if not (key := os.environ.get("MODEL_EXPERIMENTS_KEY")):
-            raise Bad(f"To show it, set MODEL_EXPERIMENTS_KEY, a key from {SITE}/account/security that may start experiments")
+            raise Bad(f"To show it, set MODEL_EXPERIMENTS_KEY, a key from {SITE}/account/settings that may start experiments")
         live = Sender(folder, spec, poster(SITE, key), SITE, access=share); live.start(log or (lambda *a, **k: None))
     try:
         rs = run(spec, folder, None, at_once, log=log or (lambda *a, **k: None), done=live.done if live else lambda r: None, one=one)
@@ -1038,7 +1038,7 @@ def main(a, data=None, site=None, key=None, raw=None, here=None):
         live = Sender(folder, spec, poster(site, key), site, idea, "private" if "private" in (a.share, access) else "public") if key and site and a.share != "local" and not only else None
         if a.publish:
             if not live:
-                raise Bad(f"Nothing was sent: that needs MODEL_EXPERIMENTS_KEY, a key from {site or SITE}/account/security that may start experiments")
+                raise Bad(f"Nothing was sent: that needs MODEL_EXPERIMENTS_KEY, a key from {site or SITE}/account/settings that may start experiments")
             live.quietly(over=not missing(spec, folder)); rs = results(spec, folder)
         else:
             if live:

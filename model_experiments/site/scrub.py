@@ -224,6 +224,11 @@ def spec(v):
     return json.dumps(d, ensure_ascii=False) if isinstance(v, str) else d
 
 
+def drawn(x, k, v):
+    """Bytes of a picture, a sound or a film, which the engine writes itself and never an agent. Among so many letters some look like a key by chance, and taking them out breaks the file."""
+    return (k in ("png", "samples") or k == "data" and "fps" in x) and isinstance(v, str) and len(v) % 4 == 0 and re.fullmatch(r"[A-Za-z0-9+/]*={0,2}", v) is not None
+
+
 def clean(x, prints=()):
     if isinstance(x, str):
         return x if type(x) is Own else text(x, prints)
@@ -241,6 +246,8 @@ def clean(x, prints=()):
         for k, v in x.items():
             if k == "key_ref" or k in ("owner", "raw") and isinstance(v, str):
                 continue
+            if drawn(x, k, v):
+                out[k] = v; continue
             if k == "spec":
                 v = spec(v)
             out[text(k, prints) if isinstance(k, str) else k] = settings(v) if k == "settings" and v is not None else "[key]" if isinstance(v, str) and len(v) > 5 and isinstance(k, str) and (re.fullmatch(NAME, k) or type(v) is not Own and re.fullmatch(r"[\w-]{0,40}" + WORD, k) and re.fullmatch(ODD + r"\S{8,}", v)) else clean(v, prints)
