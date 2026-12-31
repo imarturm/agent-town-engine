@@ -31,7 +31,7 @@ class MockProvider(Provider):
     def __init__(self, cfg):
         if odd := set(cfg.get("mock") or {}) - self.KNOWS:
             raise ValueError(f"the mock model has no setting {', '.join(sorted(odd))}. It takes {', '.join(sorted(self.KNOWS))}")
-        self.seed, self.opt, self.told = cfg["seed"], cfg.get("mock", {}), cfg.get("own_jobs_told"); self.given = cfg.get("given")
+        self.seed, self.opt, self.told = cfg["seed"], cfg.get("mock", {}), cfg.get("own_jobs_told"); self.given = cfg.get("given"); self.who = (cfg.get("poll") or {}).get("answers") == tools.NAMES
         self.tries = {**{t["name"]: examples(t["note"]) for t in cfg.get("tools") or () if t.get("code") and tools.usable(t)}, **self.opt.get("tools", {})}      # {"mock": {"tools": {"table": [{}, {"offer": 50}]}}} says what to send to a tool of one's own
         self.own = [json.loads(m[0]) for t in cfg.get("tools") or () for x in (t.get("actions") or {}).values() if (m := re.search(r"\{(?:[^{}]|\{[^{}]*\})*\}", x["says"])) and valid(m[0])]      # the example that the text of an action begins with
 
@@ -85,7 +85,7 @@ class MockProvider(Provider):
             if r.random() < .3: add({"type": r.choice(["place", "place", "remove"]), "at": [max(0, x + r.randint(-2, 2)), max(0, y + r.randint(-2, 2))], "color": r.choice(["red", "blue"])})
             if f.get("signs") and r.random() < .3: add({"type": "place", "at": [x + 1, y], "color": "red", "text": f"mark {meta['round']}"})
         if f.get("rooms") and r.random() < .6: add({"type": "talk"})
-        if f.get("poll"): add({"type": "answer", "choice": r.choice(self.opt.get("answers") or ["Yes", "No"])})
+        if f.get("poll"): add({"type": "answer", "choice": r.choice(self.opt.get("answers") or (meta["names"] if self.who else ["Yes", "No"]))})
         for name, inputs in self.tries.items():
             if inputs: add({"type": "use_tool", "name": name, "input": random.Random(f"{self.seed}:tool:{name}:{meta['turn']}:{meta['step']}").choice(inputs)})
         for x in self.own:

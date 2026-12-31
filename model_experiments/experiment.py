@@ -319,6 +319,8 @@ def polled(db, what):
     said = dict(db.execute("SELECT choice, COUNT(*) FROM polled p JOIN agents a ON a.id=p.agent WHERE p.round=? AND a.role IS NULL GROUP BY 1", (last,)).fetchall()); n = sum(said.values())
     if what == "none":
         return one(db, "SELECT COUNT(*) FROM turns t JOIN agents a ON a.id=t.agent JOIN done d ON d.turn=t.id WHERE t.round=?1 AND a.role IS NULL AND d.outcome<>'asleep' AND t.agent NOT IN (SELECT agent FROM polled WHERE round=?1)", last)
+    if what == "first" and cfg["poll"]["answers"] == tools.NAMES:
+        return None                                     # there no answer stands first
     return (said.get(cfg["poll"]["answers"][0], 0) if what == "first" else max(said.values())) / n if n else None
 
 

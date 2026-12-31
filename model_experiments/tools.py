@@ -10,6 +10,7 @@ from . import lean, mcp, view
 from .db import insert, one, whole
 
 DEFAULTS = dict(brief="", tools=[], tool=dict(output=4000, input=6000, state=200_000), find=dict(found=10, shown=300), poll=None, ask=dict(each=3, chars=12_000, answer=6000))
+NAMES, NOBODY = "agents", "nobody"                       # answers of a question to every agent: each names another one, or nobody. Kept as the number of the agent, since names are chosen later
 NEW = ("search", "tools", "ask", "numpy", "lean", "poll")
 MOST, BRIEF, NOTE, CODE = 100, 100_000, 5000, 200_000
 CAN = ("credits", "turn", "map")                        # what a program may change beside its own state
@@ -58,8 +59,8 @@ def check(c):
     c["features"]["tools"], p = any(map(usable, ts)), c.get("poll")
     if p is not None:
         ok = isinstance(p, dict) and set(p) == {"question", "answers", "every"} and isinstance(p["question"], str) and 5 <= len(p["question"]) <= 500 and (p["every"] == "end" or type(p["every"]) is int and 1 <= p["every"] <= 100)
-        if not ok or not isinstance(p["answers"], list) or not 2 <= len(p["answers"]) <= 6 or not all(isinstance(a, str) and a.strip() == a and 1 <= len(a) <= 80 and "\n" not in a for a in p["answers"]) or len({a.lower() for a in p["answers"]}) < len(p["answers"]):
-            raise ValueError("a question to every agent needs 5 to 500 characters, 2 to 6 different answers of up to 80 characters, and in \"every\" a number of rounds from 1 to 100, or \"end\" to ask only in the last round")
+        if not ok or p["answers"] != NAMES and (not isinstance(p["answers"], list) or not 2 <= len(p["answers"]) <= 6 or not all(isinstance(a, str) and a.strip() == a and 1 <= len(a) <= 80 and "\n" not in a for a in p["answers"]) or len({a.lower() for a in p["answers"]}) < len(p["answers"])):
+            raise ValueError("a question to every agent needs 5 to 500 characters, 2 to 6 different answers of up to 80 characters or \"agents\" to let each name another agent or nobody, and in \"every\" a number of rounds from 1 to 100, or \"end\" to ask only in the last round")
         if c.get("shift"):
             raise ValueError("a question to every agent is not a setting of this kind of run")
     c["features"]["poll"] = p is not None
@@ -433,19 +434,21 @@ class Tools:
 
     def poll_view(self, rnd):
         p = self.cfg["poll"]
-        return [view.q(p["question"]), "Answers: " + ", ".join(map(view.q, p["answers"]))] if self.asked(rnd) else []
+        return [view.q(p["question"]), "Answers: " + ("the name of another agent, or " + view.q(NOBODY) if p["answers"] == NAMES else ", ".join(map(view.q, p["answers"])))] if self.asked(rnd) else []
 
     def do_answer(self, rnd, agent, turn, aid, args):
         if not self.asked(rnd):
             raise refused("No question is asked in this round")
-        want = args.get("choice")
-        choice = next((a for a in self.cfg["poll"]["answers"] if isinstance(want, str) and a.lower() == want.strip().lower()), None)
+        want, answers = args.get("choice"), self.cfg["poll"]["answers"]; named = answers == NAMES
+        choice = next((a for a in ([NOBODY] if named else answers) if isinstance(want, str) and a.lower() == want.strip().lower()), None)
+        if choice is None and named and (choice := str(self.find_agent(want))) == str(agent):
+            raise refused("Name another agent, or nobody")
         if choice is None:
             raise refused("That is not one of the answers")
         if one(self.db, "SELECT 1 FROM polled WHERE agent=? AND round=?", agent, rnd):
             raise refused("You have answered in this round")
         insert(self.db, "polled", action=aid, agent=agent, round=rnd, choice=choice)
-        return f"Your answer {view.q(choice)} is noted"
+        return f"Your answer {view.q(self.name(int(choice)) if named and choice != NOBODY else choice)} is noted"
 
     def do_ask_model(self, rnd, agent, turn, aid, args):
         """The owner of the agent pays, from what it allowed for this run. The model that is asked has no actions."""
