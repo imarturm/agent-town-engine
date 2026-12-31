@@ -22,7 +22,7 @@ def cut(db, rnd):
             db.execute(f'DROP TRIGGER "{t}"')
         return
     if not start or rnd < 2:
-        raise ValueError(f"round {rnd} is not one this run can be taken back to")
+        raise ValueError(f"round {rnd} isn't one this run can be taken back to")
     before = one(db, "SELECT MAX(d.at) FROM done d JOIN turns t ON t.id=d.turn WHERE t.round<?", rnd) or start
     said = {v["text"] for v in json.loads(one(db, "SELECT value FROM meta WHERE key='config'")).get("voice") or [] if v["round"] >= rnd}
     db.execute("CREATE TEMP TABLE later AS SELECT id FROM turns WHERE round>=?", (rnd,))
@@ -77,14 +77,14 @@ def told(db, change):
     """(round, what the change is in words, how many had met it already). Raises ValueError where it cannot be made."""
     if change.get("more"):
         if tools.over(db, json.loads(one(db, "SELECT value FROM meta WHERE key='config'"))):
-            raise ValueError("a tool of its maker ended this run, so it cannot go on")
+            raise ValueError("a tool from its maker ended this run, so it can't continue")
         return (one(db, "SELECT MAX(round) FROM rounds") or 0) + 1, "", 0
     if change.get("post") is not None:
         p = db.execute("SELECT p.*, n.name FROM posts p LEFT JOIN names n ON n.agent=p.agent WHERE p.id=?", (change["post"],)).fetchone()
         if not p:
             raise ValueError("there is no such post")
         if one(db, "SELECT 1 FROM posts WHERE reply_to=? AND round=?", p["id"], p["round"]) or one(db, "SELECT 1 FROM links WHERE kind='repost' AND target=? AND round=?", str(p["id"]), p["round"]):
-            raise ValueError("somebody answered this post or passed it on in the same round, so it cannot be taken out cleanly. Try a message to everyone instead")
+            raise ValueError("somebody answered this post or passed it on in the same round, so it can't be taken out cleanly. Try a message to everyone instead")
         if "steps_seen" in {r[0] for r in db.execute("SELECT name FROM sqlite_master")}:
             met = one(db, "SELECT COUNT(DISTINCT t.agent) FROM turns t LEFT JOIN steps_seen s ON s.turn=t.id WHERE t.round=?1 AND t.agent<>?2 AND (t.seen>=?3 OR s.seen>=?3)", p["round"], p["agent"], p["action"])      # seen counts actions, not posts
         else:
@@ -118,21 +118,21 @@ def price(plan, crowd):
 def look(name, change, rounds=5):
     """What a branch would be: {round, says, met, agents, old, trunk}, and what an agent's turns there would read and write. Changes nothing."""
     if type(rounds) is not int or not 1 <= rounds <= 60:
-        raise ValueError("run on for 1 to 60 rounds")
+        raise ValueError("continue for 1 to 60 rounds")
     db = connect(engine.run_dir(name) / "run.db", readonly=True); fit(db)      # older logs lack some columns
     try:
         old = config_of(one(db, "SELECT value FROM meta WHERE key='config'"))
         if old.get("shift") or old.get("branch") or any(t.get("host") for t in old.get("tools") or []):
-            raise ValueError("this kind of run cannot go on from a round")
+            raise ValueError("this kind of run can't be continued from a round")
         if why := outdated(db):
             raise ValueError(why)
         if one(db, "SELECT 1 FROM agents WHERE unverified=1 OR provider NOT IN (%s) LIMIT 1" % ",".join("?" * (len(CAN) + 1)), *CAN, "script"):
-            raise ValueError("a plan, a person or somebody's own computer answers for an agent here, so its future cannot be run again")
+            raise ValueError("a plan, a person or somebody's own computer answers for an agent here, so what comes next can't be run again")
         rnd, says, met = told(db, change)
         if not change.get("more") and not one(db, "SELECT 1 FROM rounds WHERE round=?", rnd):
-            raise ValueError(f"the change would show from round {rnd} on, and the run never had a round {rnd}. Take an earlier {'post' if change.get('post') is not None else 'round'}")
+            raise ValueError(f"the change would show from round {rnd} on, but the run never got to round {rnd}. Choose an earlier {'post' if change.get('post') is not None else 'round'}")
         if old.get("pace") == "own" and one(db, "SELECT 1 FROM turns t JOIN rounds r ON r.round=? LEFT JOIN done d ON d.turn=t.id WHERE t.round<r.round AND (d.at IS NULL OR d.at>r.at)", rnd):
-            raise ValueError(f"an agent was in the middle of its turn when round {rnd} began, so the run cannot be cut there. Take another round")
+            raise ValueError(f"an agent was in the middle of its turn when round {rnd} began, so the run can't be cut there. Choose another round")
         here = [dict(r) for r in db.execute("SELECT * FROM agents WHERE role IS NULL AND joined_round<=? AND id NOT IN (SELECT agent FROM retirements WHERE round<?)", (rnd, rnd))]
         steps = max(1, (one(db, "SELECT COUNT(*) FROM applied") or 0) / max(1, one(db, "SELECT COUNT(*) FROM turns")))
         read = (one(db, "SELECT AVG(LENGTH(prompt)) FROM (SELECT prompt FROM turns WHERE round<=? ORDER BY id DESC LIMIT 200)", rnd) or 0) + len(one(db, "SELECT value FROM meta WHERE key='system_prompt'") or "")
@@ -162,7 +162,7 @@ def split(name, plan, change, runs, pays, most=None):
             b.execute("UPDATE agents SET provider=?, owner=?, key_ref=? WHERE id=?", (*pays(x), x["id"]))
         b.execute("VACUUM"); b.close()
         if most and trunk.stat().st_size * len(runs) > most:
-            raise ValueError("the log of this run is too long for so many copies. Take fewer")
+            raise ValueError("the log of this run is too long for that many copies. Choose fewer")
         for n in runs:
             to = engine.run_dir(n) / "run.db"
             d = connect(to, readonly=True); cfg = one(d, "SELECT value FROM meta WHERE key='config'"); d.close()

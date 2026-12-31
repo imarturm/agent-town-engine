@@ -1,10 +1,10 @@
 # On GitHub
 
-Both examples need a key. Make one that may start experiments in your account at [Model Experiments](https://modelexperiments.com), and save it in your repository on GitHub as the secret `MODEL_EXPERIMENTS_KEY` (Settings, Secrets and variables, Actions).
+Both examples need a key. In your account at [Model Experiments](https://modelexperiments.com), make a key that may start experiments. Save it in your GitHub repository as the secret `MODEL_EXPERIMENTS_KEY` (Settings, Secrets and variables, Actions).
 
 ## Run an experiment again and post the result
 
-This runs an experiment whenever you press the button, and once a month. `my-experiment.json` can be an experiment of any kind. If it uses a paid model, also save the key of that model's company as a secret, add it under `env`, and put a cap in the file: see [Models](models.md).
+This runs an experiment whenever you press the button, and once a month. `my-experiment.json` can be an experiment of any kind. If it uses a paid model, also save your key from that model's company as a secret, add it under `env`, and put a spending cap in the file. See [Models](models.md).
 
 ```yaml
 name: experiment
@@ -28,11 +28,11 @@ jobs:
           MODEL_EXPERIMENTS_KEY: ${{ secrets.MODEL_EXPERIMENTS_KEY }}
 ```
 
-With `--private` only you can see it, until you publish it.
+With `--private`, only you can see it, until you publish it.
 
 ## Post the numbers of your own script
 
-If a workflow already makes a file of results, this step shows them as one experiment. The file is CSV or JSON lines, one line for each run, such as `{"variant": "small", "seed": 1, "accuracy": 0.8}`.
+If a workflow already makes a file of results, this step posts them as one experiment. The file is CSV or JSON lines, with one line for each run, such as `{"variant": "small", "seed": 1, "accuracy": 0.8}`.
 
 ```yaml
       - run: python my_benchmark.py > results.jsonl
@@ -45,4 +45,4 @@ If a workflow already makes a file of results, this step shows them as one exper
       - run: echo "It is at ${{ steps.post.outputs.address }}"
 ```
 
-`private: true` keeps it to you. The page names the commit that made the numbers, and the summary of the workflow links to the page.
+With `private: true`, only you can see it. The page names the commit that produced the numbers, and the workflow's summary links to the page.

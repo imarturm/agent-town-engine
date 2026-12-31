@@ -34,7 +34,7 @@ def check(c, asked=()):
     if on := [k for k in OFF if c["features"].get(k)]:
         raise ValueError(f"given does not go with {', '.join(on)}, where agents could read the page's source")
     if any(k in asked and asked[k] is False for k in ("pages", "web", "play")):
-        raise ValueError("given needs pages, web and play: agents who cannot open the page have nothing to do")
+        raise ValueError("given needs pages, web and play: agents who can't open the page have nothing to do")
     c["features"].update(pages=True, web=True, play=True); c["play"]["server"] = False
 
 

@@ -11,13 +11,13 @@ model-experiments
 
 With [uv](https://docs.astral.sh/uv/), without installing anything first: `uvx model-experiments`. With Node and uv: `npx model-experiments`.
 
-This runs a small experiment with made-up agents. It is free, needs no key and takes a few seconds:
+This runs a small experiment with made-up agents. It's free, needs no key and takes a few seconds:
 
 ```bash
 model-experiments examples
 model-experiments run examples/first.json
 ```
 
-The first line puts examples, documents and `AGENTS.md` into the folder you are in, so you can also open Claude Code or another agent there and say what you want to find out. Runs are kept in `~/.model-experiments`, or in the folder that `MODEL_EXPERIMENTS_DATA` names. Nothing is sent anywhere until you choose.
+The first line puts examples, documents and `AGENTS.md` into the current folder, so you can also open Claude Code or another agent there and say what you want to find out. Runs are saved in `~/.model-experiments`, or in the folder set in `MODEL_EXPERIMENTS_DATA`. Nothing is sent anywhere until you decide.
 
 It works on macOS and Linux. Documents and source: [github.com/model-experiments/engine](https://github.com/model-experiments/engine).

@@ -21,7 +21,7 @@ def configs(spec):
             raise ValueError(f"{k} is written in {{}}: {says}")
     bad = [x for pair in (spec.get("against") or {}).items() for x in pair if x not in spec["arms"]]
     if bad:
-        raise ValueError(f"against names variants that do not exist: {', '.join(bad)}")
+        raise ValueError(f"against names variants that don't exist: {', '.join(bad)}")
     out = {}
     for seed in spec["seeds"]:                      # seed by seed, so that the arms can be compared early on
         for arm, change in spec["arms"].items():
@@ -48,7 +48,7 @@ def from_file(x, folder=".", name=None):
     if what == "run":
         raise ValueError(f"this file holds the settings of one run, not an experiment. It needs variants, such as {shape.EXAMPLE}")
     if odd := [k for k in x if k not in PARTS]:
-        raise ValueError(f"there is no part {odd[0]}{shape.meant(odd[0], PARTS | set(shape.OLD)) or "."} Settings of all runs stand in base, the older name for settings")
+        raise ValueError(f"there is no part {odd[0]}{shape.meant(odd[0], PARTS | set(shape.OLD)) or "."} Settings for all runs go in base, the older name for settings")
     if (new := shape.is_new({k: 1 for k in told})) and not file_of(x.get("name")):      # as for models on their own and programs. What began, and older files, stay as they are
         if not x.get("question"):
             raise ValueError('several runs make an experiment. Give the file a "question", and "variants" to compare')
@@ -74,7 +74,7 @@ def from_file(x, folder=".", name=None):
         near = difflib.get_close_matches(str(x["main"]), all_, 3, .4); raise ValueError(f"there is no measure “{x['main']}”" + (f". Close to it: {', '.join(near)}" if near else "") + f". All of them: {ME} help measures")
     try_out(own); names = x.get("names", {}); arms = x.get("arms") if isinstance(x.get("arms"), dict) else {}
     if not isinstance(names, dict) or (odd := [k for k, v in names.items() if k not in arms and k not in all_known(x) or not isinstance(v, str) or not (1 if k in arms else 3) <= len(v.strip()) <= 80]):
-        raise ValueError('names gives a variant or a measure of this file the name that people read, up to 80 characters, such as {"score kept by a tool, at the end": "right answers given up"}' + (f". “{odd[0]}” is not right" if isinstance(names, dict) else ""))
+        raise ValueError('names gives a variant or a measure of this file the name that people read, up to 80 characters, such as {"score kept by a tool, at the end": "right answers given up"}' + (f". “{odd[0]}” isn't right" if isinstance(names, dict) else ""))
     had = file_of(x.get("name"))
     if isinstance(x.get("arms"), dict) and isinstance(x.get("base"), dict) and all(isinstance(c, dict) for c in x["arms"].values()):
         whole = {a: added_to(x["base"], c) for a, c in x["arms"].items()}
@@ -82,7 +82,7 @@ def from_file(x, folder=".", name=None):
             x["arms"] = whole
         plain = [json.dumps({**x["base"], **c}, sort_keys=True) for c in x["arms"].values()]
         if len(set(plain)) < len(plain) and not x.get("alike"):
-            raise ValueError('two variants are the same, so nothing is compared. To see how much runs differ by chance alone, write "alike": true beside variants')
+            raise ValueError('two variants are the same, so nothing is compared. To see how much runs differ by chance alone, put "alike": true next to variants')
     x.pop("alike", None)
     if x.get("main") and not x.get("planned") and isinstance(x.get("seeds"), list):
         x["planned"] = had["planned"] if had and had.get("main") == x["main"] and had.get("planned") else len(x["seeds"])      # with more runs than before it stays. So the main measure decides, and after how many runs is fixed before the first
@@ -141,7 +141,7 @@ def try_out(own):
             try:
                 one(db, sql)
             except sqlite3.Error as e:
-                raise ValueError(f"the measure “{m}” does not work: {e}") from None
+                raise ValueError(f"the measure “{m}” doesn't work: {e}") from None
     finally:
         db.close()
 
@@ -196,7 +196,7 @@ def halt(spec):
 
 def halted(spec):
     """The same, said in words."""
-    n = len(halt(spec)); return f"{n} run{'s' * (n != 1)} will stop after the calls that are on their way, and no other starts. Start it again to go on" if n else "Nothing of it was under way"
+    n = len(halt(spec)); return f"{n} run{'s' * (n != 1)} will stop once the current calls are done, and no more will start. Start it again to continue" if n else "None of it was running"
 
 
 def hold(spec):
@@ -210,7 +210,7 @@ def start(spec, at_once=4, more=()):
     """Run them all, at_once at a time. more: words for the command of each run, such as --local. Each is an ordinary run: it survives restarts, has its own off switch, and running this again continues.
     Returns {run: why} for those that did not get to their end."""
     changed(spec); folder = engine.DATA / "experiments"; mark = file_of(spec["name"], spec).with_suffix(".stop")
-    with sandbox.alone(mark.with_suffix(".lock"), "this experiment is running already, in another window or program"):
+    with sandbox.alone(mark.with_suffix(".lock"), "this experiment is already running in another window or program"):
         mark.unlink(missing_ok=True); live = {}
         try:
             return play(spec, folder, mark, at_once, more, live)
@@ -220,7 +220,7 @@ def start(spec, at_once=4, more=()):
             raise
 
 
-OLD = "Its agents were told other words than agents are today, so new runs would not match the ones it has. Start it as a new experiment"      # "wording": "old" in its file marks it
+OLD = "Its agents were given different wording from today's, so new runs wouldn't match the ones it has. Start it as a new experiment"      # "wording": "old" in its file marks it
 
 
 def changed(spec):
@@ -238,7 +238,7 @@ def changed(spec):
             except ValueError as e:
                 had = file_of(spec["name"]) or {}; told = lambda x: {k: v for k, v in x.items() if k not in ("seeds", "planned", "measures", "why", "idea", "names", "title")}
                 says = changes(told(had), told(spec), {**NAMES, "settings": "base"}) if had and told(had) != told(spec) else m[0].strip(" ()") if (m := re.search(r" [(].*?[)]", str(e))) else "its settings"
-                raise ValueError(f"“{spec['name']}” has begun, and its file is not the same any more: {says}. Put that back, or start this one with a name of its own{anew(spec['name'])}") from None
+                raise ValueError(f"“{spec['name']}” has already started, but its file has changed since: {says}. Undo that, or start this one under a new name{anew(spec['name'])}") from None
 
 
 def play(spec, folder, mark, at_once, more, live):
@@ -255,7 +255,7 @@ def play(spec, folder, mark, at_once, more, live):
     while todo or live:
         if mark.exists():
             if todo:
-                line.say(f"The experiment was stopped. {len(todo)} runs did not start")
+                line.say(f"The experiment was stopped. {len(todo)} runs didn't start")
             todo.clear(); hold(spec)                    # also a run that had only just begun
         while todo and len(live) < at_once:
             name, cfg = todo.pop(0)
@@ -269,10 +269,10 @@ def play(spec, folder, mark, at_once, more, live):
             if p.poll() is not None:
                 del live[name]; ended += 1; log = (folder / f"{name}.log").read_text(errors="replace").strip().splitlines()
                 if p.returncode:
-                    failed[name] = log[-1] if log else "it ended without a word"
+                    failed[name] = log[-1] if log else "it ended without a message"
                 line.say(f"{time.strftime('%H:%M:%S')}  {ended} of {of}  {said(cfg)}: " + (failed[name] if name in failed else "finished"))
                 if todo and len(failed) == ended >= at_once and not any(rounds(spec, failed).values()):
-                    line.say(f"None of the first {ended} runs could begin, so the other {len(todo)} were not started."); todo.clear()
+                    line.say(f"None of the first {ended} runs could start, so the other {len(todo)} weren't started."); todo.clear()
         if live and line.there and time.monotonic() > look:
             look = time.monotonic() + 2; at = rounds(spec, live); part = sum(at.get(n, 0) / spec["rounds"] for n in live); took = time.monotonic() - began
             line.show(f"{ended} of {of} runs finished" + (f", {len(live)} under way at round {min(at.get(n, 0) for n in live) + 1} of {spec['rounds']}") + (f", {span(took / (ended + part) * (of - ended - part))} left" if ended + part > .5 else ""))
@@ -384,10 +384,10 @@ def uneven(measure, crews):
     if any(n == 1 for n, _ in crews) and measure.startswith(TOGETHER):
         return f"“{measure}” is about what agents do with each other, so it says nothing about one agent alone."
     if (" per turn" in measure or measure.startswith("turns ")) and len({s for _, s in crews}) > 1:
-        return f"“{measure}” goes by turns, and a turn is not equally long in these variants."
+        return f"“{measure}” is counted per turn, and turns aren't equally long in these variants."
     if measure in TOTALS:
         whole = [n * s for n, s in crews]
-        return f"“{measure}” counts a whole run. " + ("All variants have the same number of steps in all, so that is fair." if len(set(whole)) == 1 else f"In a round the variants have up to {' and '.join(map(str, whole))} steps, so more is to be expected where there are more.")
+        return f"“{measure}” counts a whole run. " + ("All variants have the same total number of steps, so that's fair." if len(set(whole)) == 1 else f"In a round the variants have up to {' and '.join(map(str, whole))} steps, so expect more where there are more steps.")
     return None
 
 
@@ -425,7 +425,7 @@ def compare(spec):
             try:
                 v = measure(db, sql)
             except sqlite3.Error as e:
-                raise ValueError(f"the measure “{m}” does not work: {e}") from None
+                raise ValueError(f"the measure “{m}” doesn't work: {e}") from None
             out[m].setdefault(cfg["experiment"]["arm"], {})[cfg["experiment"]["seed"]] = v
         db.close()
     return out
@@ -506,7 +506,7 @@ def broken_tools(spec):
             for t in cfg["tools"]:
                 idle[t["name"]] = idle.get(t["name"], True) and t["name"] not in used
             db.close()
-    return [f"Careful: {t} failed {k} time{'s' * (k != 1)} in {len(ns)} run{'s' * (len(ns) != 1)}: {why[1]}. The runs went on without it." for t, (k, why, ns) in sorted(broke.items())] + [f"Careful: {t} was never used, so it changed nothing but what agents read." for t, x in sorted(idle.items()) if x and t not in broke]
+    return [f"Careful: {t} failed {k} time{'s' * (k != 1)} in {len(ns)} run{'s' * (len(ns) != 1)}: {why[1]}. The runs continued without it." for t, (k, why, ns) in sorted(broke.items())] + [f"Careful: {t} was never used, so all it changed is what agents read." for t, x in sorted(idle.items()) if x and t not in broke]
 
 
 def table(spec, every=False):
@@ -516,7 +516,7 @@ def table(spec, every=False):
     for m, by in c.items():
         got = {a: [x for x in by.get(a, {}).values() if x is not None] for a in arms}; have = [x for v in got.values() for x in v]
         if not have and m == main and any(by.values()):
-            first = f"No run says anything about {shown(spec, m)}, which was to decide it."; rows.append((False, 0, m, [(a, "no number", "", "", "") for a in arms])); continue
+            first = f"No run says anything about {shown(spec, m)}, which was meant to decide it."; rows.append((False, 0, m, [(a, "no number", "", "", "") for a in arms])); continue
         if fake and m == "seconds for each answer" or not have or not every and m != main and min(have) == max(have) and len(got) == sum(map(bool, got.values())):
             same += bool(have); continue
         lines, xs = [], {x["arm"]: x for x in of(m)}; clear += [shown(spec, m)] * any(x["held"] == "clear" for x in xs.values())
@@ -527,19 +527,19 @@ def table(spec, every=False):
         rows.append((m != main, 0 if every else min([x["p"] for x in xs.values() if x["pairs"]], default=1), m, lines))
     rows.sort(key=lambda r: r[:2]); decides = bool(rows) and not rows[0][0]; seen = rows if every else rows[:1 if decides else SHOWN]; own = {*(spec.get("measures") or ()), *(m for x in configs(spec).values() for m in of_addons(x))}; seen += [r for r in rows if r[2] in own and r not in seen]       # what the file itself counts is always there
     if rows and not decides:
-        first = f"{shown(spec, main)}: no number yet." if main else "No measure was named to decide it. " + (f"Clear among all: {', '.join(clear[:5])}." if clear else "None differs clearly.") if len(arms) > 1 else "One variant, so nothing is compared."
-    out = [first, *broken_tools(spec), *(["The agents are made up, to try this out. They say nothing about any model."] if fake else []), "", spec["question"], f"Predicted: {spec['prediction']}"]
+        first = f"{shown(spec, main)}: no number yet." if main else "No deciding measure was named. " + (f"Clear among all: {', '.join(clear[:5])}." if clear else "None differs clearly.") if len(arms) > 1 else "One variant, so nothing is compared."
+    out = [first, *broken_tools(spec), *(["The agents are made up, for trying this out. They say nothing about any model."] if fake else []), "", spec["question"], f"Predicted: {spec['prediction']}"]
     out += laid([(shown(spec, m) + ("" if other_ else ", which decides it"), lines) for other_, _, m, lines in seen])
     at = rounds(spec); going = [f"{x['arm']}, seed {x['seed']} ({at[n]} of {spec['rounds']} rounds)" for n, cfg in configs(spec).items() if n in at and at[n] < spec["rounds"] for x in [cfg["experiment"]]]
     if rows:
         more = len(rows) - len(seen) + same
         out += ["", *([f"{more} more measure{'s' * (more != 1)}{',' * bool(same)}{f' {same} of them' * (0 < same < more)}{' the same in every run' * bool(same)}: --all"] if more and not every else []), *read_as(arms)]
         if moment(spec):
-            out += ["All runs begin at one moment of one run, so this is about that moment, not", "about agents in general."]
+            out += ["All runs start from one moment of one run, so this is about that moment, not", "about agents in general."]
     if long := longer(spec):
-        out[1:1] = [f"Left out, because played on past round {spec['rounds']}, where all others end: " + "; ".join(f"{n} ({r} rounds)" for n, r in long[:4]) + (f"; and {len(long) - 4} more" if len(long) > 4 else "") + "."]
+        out[1:1] = [f"Left out because they went past round {spec['rounds']}, where all others end: " + "; ".join(f"{n} ({r} rounds)" for n, r in long[:4]) + (f"; and {len(long) - 4} more" if len(long) > 4 else "") + "."]
     if going:
-        out += ["", f"Left out, because not finished: {'; '.join(going[:4])}" + (f"; and {len(going) - 4} more" if len(going) > 4 else "")]
+        out += ["", f"Left out because they aren't finished: {'; '.join(going[:4])}" + (f"; and {len(going) - 4} more" if len(going) > 4 else "")]
     return "\n".join(out)
 
 

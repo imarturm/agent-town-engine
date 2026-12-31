@@ -25,7 +25,7 @@ def settings(**new):
         have = {}
     except (OSError, ValueError) as e:
         if new:                                         # it may hold a key and a link, so nothing is written over it
-            sys.exit(f"{HERE} cannot be read ({e}). Correct it, or move it away to choose anew")
+            sys.exit(f"{HERE} can't be read ({e}). Correct it, or move it away to choose anew")
         have = {}
     if new:
         HERE.parent.mkdir(parents=True, exist_ok=True); have.update(new); part = HERE.with_name(f"{HERE.name}.{os.getpid()}.new")
@@ -38,7 +38,7 @@ def settings(**new):
 SITE = (os.environ.get("MODEL_EXPERIMENTS_SITE") or (settings().get("home") or {}).get("site") or OPENS_AT).rstrip("/")      # the last: where `connect` linked this computer to
 BEFORE = "http://127.0.0.1:8737"                        # where a key was for that was kept without its site
 SHARE, HOW = program.SHARE, f"{ME} share public, private or local"
-ABOUT = "where your runs go: public, private or local. Without a word it shows what you chose"
+ABOUT = "where your runs go: public, private or local. On its own it shows what you chose"
 
 
 def options(p):
@@ -61,7 +61,7 @@ def share(to=None, say=print):
     if to:
         settings(stream=to)
     if not (to := chosen()):
-        return say(f"You have not chosen yet, so nothing is sent. Choose with: {HOW}")
+        return say(f"You haven't chosen yet, so nothing is sent. Choose with: {HOW}")
     no = "" if to == "local" else lacks()
     say(f"You chose {to}. {SHARE[to]}" + (f"\nNothing is sent yet: that needs {no}." if no else "") + f"\nTo change it: {HOW}")
 
@@ -86,14 +86,14 @@ def ask(say=print, read=input):
             say(f"Nothing is sent to Model Experiments, though you chose {to}: that needs {no}"); return "local"
         return at_hand(to, say)
     if not sys.stdin.isatty():                          # a script cannot choose for a person who may have unpublished work here
-        say(f"Nothing is sent to Model Experiments, because you have not chosen yet where your runs go. Choose once: {HOW}")
+        say(f"Nothing is sent to Model Experiments because you haven't chosen where your runs go. Choose once with: {HOW}")
         return "local"
     if away():                                          # nowhere to send them, so nobody is asked
         return "local"
     say("\nWhere should your runs go?\n\n" + "".join(f"  {w:<9}{says}{' Suggested.' if w == 'public' else ''}\n" for w, says in SHARE.items()) + f"""
 Public and private runs are sent to Model Experiments ({SITE}) while they run. Your email address, name, folders and keys are taken out first.
-Nothing else is taken out. The site shows private runs to nobody else, not even to its owner.
-They are not encrypted, so whoever runs the server could open the files.
+Nothing else is taken out. The site doesn't show private runs to anyone else, not even its owner.
+They aren't encrypted, so whoever runs the server could open the files.
 Runs with OpenAI’s models are sent only when you say so, after you have looked through them. You are asked only once. To change it later: {HOW}
 """)
     to = None
@@ -102,7 +102,7 @@ Runs with OpenAI’s models are sent only when you say so, after you have looked
     if to != "local" and not key_():
         key = read(f"Sending needs a key. Make one at {SITE}/account/settings that can start experiments, and paste it here (Enter: not now): ").strip()
         if not key:
-            say("Nothing is sent. You are asked again next time.")
+            say("Nothing is sent. You'll be asked again next time.")
             return "local"
         settings(keys={**(settings().get("keys") or {}), SITE: key})
     settings(stream=to)
@@ -128,7 +128,7 @@ def wanted(a):
 def unsent(a):
     """Answers of the mock model go nowhere, so nobody is asked where. Whoever asked for it reads why."""
     if a.share not in (None, "local"):
-        print(f"--{a.share} was set aside: the mock model makes its answers up, so nothing of it is sent.", flush=True)
+        print(f"--{a.share} was ignored. The mock model makes its answers up, so none of them are sent.", flush=True)
     a.share = "local"
 
 
@@ -241,7 +241,7 @@ class Stream:
                         say(f"Live at {self.link}{self.until}")
                 except Exception as e:
                     if str(e) != told:
-                        told = str(e); say(f"Not shown at Model Experiments: {told}. The run goes on.")
+                        told = str(e); say(f"Not shown at Model Experiments: {told}. The run continues.")
                     if isinstance(e, Refused) and 400 <= e.status < 500 and e.status != 429:
                         self.refused = True
                         return
@@ -260,7 +260,7 @@ class Stream:
                 if first:
                     say(f"To see at {self.link}{self.until}")
         except Exception as e:
-            say(f"The last part was not sent: {e}. Send it with: {ME} publish {self.name}")
+            say(f"The last part wasn't sent: {e}. Send it with: {ME} publish {self.name}")
 
 
 def guard(d):
@@ -359,7 +359,7 @@ def try_out(a, spec, here):
             spec["items"] = trial.from_file(spec["items"], pathlib.Path(here))
         spec = trial.check(trial.as_begun(spec, engine.DATA / "tests"), home=True); name = spec.setdefault("name", trial.named(spec["question"])); folder = engine.DATA / "tests" / name
         if (on("table") or on("stop")) and not (folder / "test.db").exists():
-            raise trial.Bad("This experiment has not begun on this computer")
+            raise trial.Bad("This experiment hasn't been started on this computer")
         if on("stop"):
             return print(trial.halted(folder / "test.db"))
         if on("table"):
@@ -378,7 +378,7 @@ def try_out(a, spec, here):
             trial.check(spec)
         except trial.Bad as e:
             if yes:
-                print(f"It stays on this computer, because the site keeps every answer of an experiment and this one is too large for that ({e}). Its numbers can be added there when it is over."); yes = False
+                print(f"It stays on this computer because the site stores every answer of an experiment, and this one is too large ({e}). You can add its numbers there once it's finished."); yes = False
         if yes and why:
             print(f"Not sent: {why}")
         def begun(d):
@@ -394,11 +394,11 @@ def try_out(a, spec, here):
     except trial.Bad as e:
         sys.exit(str(e)[:1].upper() + str(e)[1:])
     except (trial.providers.LimitReached, trial.providers.Unavailable, sandbox.SandboxUnavailable) as e:
-        sys.exit(f"Paused: {e}. Run the same command again to go on.")
+        sys.exit(f"Paused: {e}. Run the same command again to continue.")
     if a.save:
         trial.save(d, a.save)
     if not over and (folder / "end").exists():
-        print("It was stopped. The same command goes on from here.")
+        print("It was stopped. The same command continues from here.")
     print("\n" + program.fold(trial.printed(d)) + (trial.tried(d, time.monotonic() - began) if a.try_ else "") + f"\n\nEvery call, word for word: {folder / 'test.db'}"); return name
 
 
@@ -410,7 +410,7 @@ def program_too(a, raw, here):
         a.share = shown(a) if a.publish else wanted(a)
     show, key = a.share != "local", key_()
     if show and not a.publish and (a.try_ or a.only_arm is not None or a.only_seed is not None):
-        print("Nothing is sent to Model Experiments while you run only a part. To show what is there, use publish NAME")
+        print("Nothing is sent to Model Experiments while you only run part of it. To show what's there, use publish NAME")
     program.main(a, engine.DATA, SITE, key if show else None, raw, here)
 
 
@@ -424,12 +424,12 @@ def why_not(name):
     return hush(who, f"After the end: {ME} publish {name}")
 
 
-NO_EMAIL = "what ran on a Claude plan can hold your email address, and it was not found on this computer, so it cannot be taken out"
+NO_EMAIL = "what ran on a Claude plan can contain your email address, and it wasn't found on this computer, so it can't be taken out"
 
 
 def hush(who, then):
     if any(c == "claude-plan" for c, _ in who):
-        return f"what ran on a Claude plan is sent only when you say so. {then}" if scrub.knows() else NO_EMAIL
+        return f"what ran on a Claude plan is only sent when you say so. {then}" if scrub.knows() else NO_EMAIL
     if any(c in ("openai", "azure") or re.search(r"(^|[/.])(gpt-(?!oss)|o\d|chatgpt)", m) for c, m in who):
         return f"OpenAI asks you to look through what its models wrote before you publish it. {then}"
     if any(c == "mock" for c, _ in who):

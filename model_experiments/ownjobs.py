@@ -18,7 +18,7 @@ def test(t, what, most):
     try:
         s = json.dumps(t, allow_nan=False, ensure_ascii=False); s.encode()
     except (ValueError, TypeError, RecursionError):     # not a number, half a character, a number too long to print
-        raise ValueError(f"{what} holds something that is no plain JSON value") from None
+        raise ValueError(f"{what} contains something that isn't a plain JSON value") from None
     if len(s) > most:
         raise ValueError(f"{what} is longer than {most:,} characters")
     return {"args": t["args"], "expected": t["expected"]}
@@ -31,7 +31,7 @@ def read(jobs, rounds=None, here=False):
         try:
             jobs = json.loads(jobs) if jobs.strip() else []
         except (ValueError, RecursionError) as e:
-            raise ValueError(f"the jobs are not valid JSON: {str(e)[:120]}") from None
+            raise ValueError(f"the jobs aren't valid JSON: {str(e)[:120]}") from None
     if not isinstance(jobs, list) or len(jobs) > MOST:
         raise ValueError(f"own_jobs is a list of up to {MOST} jobs")
     out = []
@@ -102,7 +102,7 @@ def load(j, name="a job"):
     except (OSError, ValueError):
         x = None
     if x is None:
-        raise ValueError(f"{name}: its hidden tests are not on this computer. Write them again, or leave them out")
+        raise ValueError(f"{name}: its hidden tests aren't on this computer. Write them again, or leave them out")
     if x["visible"] != j["visible"]:                    # otherwise tests that anybody passes would let a stranger try out the hidden ones
         raise ValueError(f"{name}: its hidden tests belong to the listed tests it had. Write them again, or leave them out")
     return x["hidden"]

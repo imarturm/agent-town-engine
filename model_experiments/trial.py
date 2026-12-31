@@ -38,7 +38,7 @@ def check(spec, site=False, home=False):
     """The test with everything filled in, or Bad. site: there, a tool may also be on a server. home: it stays on this computer, so it may be large."""
     MODELS, ANSWERS, ITEMS = (HOME[k] for k in ("models", "answers", "items")) if home else (globals()[k] for k in ("MODELS", "ANSWERS", "ITEMS"))
     if not isinstance(spec, dict) or set(spec) - KNOWN:
-        raise Bad("The experiment has a part that is not known" + (": " + ", ".join(sorted(set(spec) - KNOWN))[:200] if isinstance(spec, dict) else ""))
+        raise Bad("The experiment has an unknown part" + (": " + ", ".join(sorted(set(spec) - KNOWN))[:200] if isinstance(spec, dict) else ""))
     out = dict(question=words(spec.get("question"), 10, 300, "The question"), prediction=words(spec.get("prediction"), 20, 3000, "The prediction"))
     ps, ms, times = spec.get("prompts"), spec.get("models"), asked_often(spec)
     if not isinstance(ps, list) or not 1 <= len(ps) <= PROMPTS or not all(isinstance(p, dict) and not set(p) - {"name", "system", "text", "then"} for p in ps):
@@ -64,7 +64,7 @@ def check(spec, site=False, home=False):
         if type(t) not in (int, float) or not 0 <= t <= 2:
             raise Bad("The temperature is a number from 0 to 2")
         if any(m["provider"] not in ("local", "mock") for m in out["models"]):
-            raise Bad("A temperature works only with open models on your own computer. The companies’ models ignore it or refuse it")
+            raise Bad("A temperature only works with open models on your own computer. The companies’ models ignore or reject it")
         out["temperature"] = t
     most = spec.get("max_tokens", MAX_TOKENS)
     if type(most) is not int or not 100 <= most <= 16_000:
@@ -136,7 +136,7 @@ def from_file(x, here):
     try:
         s = f.read_text(encoding="utf-8-sig"); rows = list(csv.DictReader(s.splitlines(keepends=True))) if f.suffix == ".csv" else json.loads(s) if f.suffix == ".json" else [json.loads(l) for l in s.splitlines() if l.strip()]
     except (OSError, ValueError, csv.Error) as e:
-        raise Bad(f"{x['file']} cannot be read: {e}") from None
+        raise Bad(f"{x['file']} can't be read: {e}") from None
     if not isinstance(rows, list) or not rows or not all(isinstance(r, dict) for r in rows):
         raise Bad(f"{x['file']} needs one object with named values on each line")
     if x.get("first"):
@@ -239,7 +239,7 @@ def judging(j):
         try:                                            # reading only: it runs nowhere but in the sandbox
             tree = ast.parse(j["code"])
         except (SyntaxError, ValueError, MemoryError, RecursionError):
-            raise Bad("The program that judges is not valid Python") from None
+            raise Bad("The program that judges isn't valid Python") from None
         has = {n.name for n in tree.body if isinstance(n, ast.FunctionDef)} & {"judge", "count"}
         if not has:
             raise Bad("The program that judges needs a function judge(answer, prompt) or judge(answer, prompt, item), or count(answers) to see all answers together")
@@ -403,7 +403,7 @@ def whole(d, spec, why):
     while have.get(k) == size * len(spec["prompts"]) * len(spec["models"]):
         k += 1
     if k >= spec["times"]:
-        raise Bad("Every answer is in, so there is nothing to end early")
+        raise Bad("Every answer is in, so there's nothing to end early")
     if not k:
         raise Bad("No round is complete yet: every prompt and model needs an answer" + (" to each question" if size > 1 else ""))
     return k, sum(n for i, n in have.items() if i >= k)
@@ -428,7 +428,7 @@ def end(d, why):
 
 def early(e, times):
     """That a test was ended early, in words. e: what its spec says about it."""
-    return f"Ended early, after {times} of {e['of']} rounds. The reason its owner gave: {e['why']}" + ("" if e["why"][-1:] in ".!?" else ".") + (f" {e['left']:,} answers from a round that was not complete are in the log and are not counted." if e["left"] else "")
+    return f"Ended early, after {times} of {e['of']} rounds. The reason its owner gave: {e['why']}" + ("" if e["why"][-1:] in ".!?" else ".") + (f" {e['left']:,} answers from an incomplete round are in the log but aren't counted." if e["left"] else "")
 
 
 def wants(text, names):
@@ -688,7 +688,7 @@ def numbers(d):
     spec = spec_of(d); units, many_ = len(spec.get("items") or ()) or rounds(spec), len(spec["models"]) > 1; label = lambda p, m: (spec["prompts"][p].get("name") or f"Prompt {p + 1}") + (f", {spec['models'][m]['model']}" if many_ else "")
     arms = [(p, m) for p in range(len(spec["prompts"])) for m in range(len(spec["models"]))]; name = {x: label(*x)[:60] for x in arms}
     if not spec["judge"] or units > program.SEEDS or units * len(arms) > program.RUNS or len(set(name.values())) < len(arms):
-        raise Bad("This experiment does not fit into a table of numbers. Send all of it with a key, or add what came out to a question on the site")
+        raise Bad("This experiment doesn't fit into a table of numbers. Send all of it with a key, or add what came out to a question on the site")
     got = d.execute("SELECT prompt, model, (n - 1) % ? unit, AVG(showed) v FROM answers WHERE showed IS NOT NULL GROUP BY 1, 2, 3", (units,)).fetchall()
     plan = dict(question=spec["question"], prediction=spec["prediction"], arms={x: {} for x in name.values()}, seeds=units, main="showed", models=sorted({m["model"] for m in spec["models"]}))
     return program.check(plan), [dict(arm=name[r["prompt"], r["model"]], seed=r["unit"] + 1, state="ok", numbers=dict(showed=r["v"])) for r in got]
@@ -747,18 +747,18 @@ def at_home(spec, folder, at_once=settings.START["at_once"], log=print, begun=la
     running, that process is asked to stop, and this one then finishes what is left to count. usd: it pauses before the test has cost more, all its calls together."""
     spec = check(spec, home=True); spec.setdefault("name", named(spec["question"])); spec.setdefault("seed", random.randrange(10 ** 9))
     if not re.fullmatch(r"[a-z0-9-]{1,60}", spec["name"]):
-        raise Bad("The name has small letters, digits and hyphens")
+        raise Bad("The name can have lowercase letters, digits and hyphens")
     if plan := any(m["provider"] == "claude-plan" for m in asked(spec)):
         if not importlib.util.find_spec("model_experiments.claude_plan"):
-            raise Bad("An experiment does not run on a Claude plan. Use an API key, or a model on this computer")
+            raise Bad("An experiment can't run on a Claude plan. Use an API key, or a model on this computer")
         if any(p.get("then") for p in spec["prompts"]) and any(m["provider"] == "claude-plan" for m in spec["models"]):
-            raise Bad("On a Claude plan each answer is one question, so a prompt cannot have a second turn (then)")
+            raise Bad("On a Claude plan each answer is a single question, so a prompt can't have a second turn (then)")
         from .claude_plan import token
-        log("On your Claude plan. Claude Code adds " + ("" if token() else "your email address, ") + "the date and details of this computer to each prompt, and max_tokens is not applied." + ("" if token() else " What hints at you is held back when the experiment is sent. To keep the address out: claude setup-token, then model-experiments plan --token"))
+        log("On your Claude plan. Claude Code adds " + ("" if token() else "your email address, ") + "the date and details of this computer to each prompt, and max_tokens isn't applied." + ("" if token() else " Anything that hints at you is held back when the experiment is sent. To keep the address out: claude setup-token, then model-experiments plan --token"))
     f = pathlib.Path(folder) / spec["name"] / "test.db"; halt = f.with_name("end")
     if end_ is not None:
         if not f.exists():
-            raise Bad("This experiment has not begun on this computer")
+            raise Bad("This experiment hasn't been started on this computer")
         d = connect(f, readonly=True); had = spec_of(d)
         try:
             had.get("ended") or whole(d, had, end_)         # said before anything is stopped
@@ -766,7 +766,7 @@ def at_home(spec, folder, at_once=settings.START["at_once"], log=print, begun=la
             d.close()
         halt.touch()
     try:
-        with sandbox.alone(f.with_name("lock"), "This experiment is running already, in another window or program. Wait for it, or stop it there first", 1800 if end_ is not None else 0):
+        with sandbox.alone(f.with_name("lock"), "This experiment is already running in another window or program. Wait for it, or stop it there first", 1800 if end_ is not None else 0):
             return asked_here(spec, f, halt, folder, plan, at_once, log, begun, first, end_, usd)
     except sandbox.Busy as e:
         raise Bad(str(e)) from None
@@ -779,15 +779,15 @@ def halted(f):
     """Stop it from another window, between two calls. f: its test.db. The word for that is also what connect.py uses."""
     try:
         with sandbox.alone(f.with_name("lock"), "it is under way"):
-            return "Nothing of it was under way"
+            return "None of it was running"
     except sandbox.Busy:
-        f.with_name("end").touch(); return "It stops after the calls that are on their way. Start it again to go on"
+        f.with_name("end").touch(); return "It will stop once the current calls are done. Start it again to continue"
 
 
 def asked_here(spec, f, halt, folder, plan, at_once, log, begun, first, end_, usd):
     d = create(f, spec); had = spec_of(d); same = lambda x: {k: v for k, v in x.items() if k not in ("seed", "ended")} | ({"times": x["ended"]["of"]} if x.get("ended") else {})
     if same(had) != same(spec):
-        raise Bad(f"“{spec['name']}” has begun, and its file is not the same any more: {compared.changes(same(had), same(spec), dict(runs='times', measure='judge', inputs='items'))}. Put that back, or start this one with a name of its own{compared.anew(spec['name'])}")
+        raise Bad(f"“{spec['name']}” has already started, but its file has changed since: {compared.changes(same(had), same(spec), dict(runs='times', measure='judge', inputs='items'))}. Undo that, or start this one under a new name{compared.anew(spec['name'])}")
     halt.unlink(missing_ok=True)
     if end_ is not None:
         had = end(d, end_)
@@ -838,17 +838,17 @@ def only(part, number=None):
 def some(d, part=None, number=None):
     """A few of the answers as they came, picked by chance, or all with one number, whole."""
     spec = spec_of(d); short = (lambda s, n: s.replace("\n", "\n    ")) if number else lambda s, n: " ".join(s.split())[:n]; rows = d.execute(f"SELECT * FROM answers {only(part, number)} " + ("ORDER BY prompt, model" if number else "ORDER BY RANDOM() LIMIT 5")).fetchall()
-    out = [f"Answer {number} is not there yet" if number and not rows else f"Answer {number}:" if number else "\nA few answers, picked by chance:"]
+    out = [f"Answer {number} isn't there yet" if number and not rows else f"Answer {number}:" if number else "\nA few answers, picked by chance:"]
     for r in rows:
         q = item(spec, r["n"]) or {}
-        out.append(f"\n  {who(spec['models'][r['model']])}, {spec['prompts'][r['prompt']]['name']}" + (f", asked: {short(q['text'], 150)}" if q else "") + f"\n    {short(r['text'], 300) or '(' + r['status'] + ')'}" + ("\n    the judge could not tell, or did not reply" if r["showed"] is None and r["status"] == "ok" and judge_of(spec) else "" if r["showed"] is None else f"\n    the judge said {'yes' if r['showed'] else 'no'}" if judge_of(spec) else f"\n    counted as {r['showed']:g}" + (f", right would be {short(q['answer'], 60)}" if q.get("answer") else "")))
+        out.append(f"\n  {who(spec['models'][r['model']])}, {spec['prompts'][r['prompt']]['name']}" + (f", asked: {short(q['text'], 150)}" if q else "") + f"\n    {short(r['text'], 300) or '(' + r['status'] + ')'}" + ("\n    the judge couldn't tell, or didn't reply" if r["showed"] is None and r["status"] == "ok" and judge_of(spec) else "" if r["showed"] is None else f"\n    the judge said {'yes' if r['showed'] else 'no'}" if judge_of(spec) else f"\n    counted as {r['showed']:g}" + (f", right would be {short(q['answer'], 60)}" if q.get("answer") else "")))
     return "\n".join(out)
 
 
 def tried(d, seconds):
     """After a first small part: a few answers to read before the rest is run, and what that would take."""
     done, of = progress(d, spec_of(d)); much = cost(d) / max(done, 1) * (of - done); s = seconds / max(done, 1) * (of - done)
-    return some(d) if done >= of else "\n".join([some(d), "", f"{of - done:,} answer{'s are' if of - done != 1 else ' is'} left: {compared.span(s)}" + (f" and ${much:,.2f}" if much else "") + ". The same command without --try goes on from here."])
+    return some(d) if done >= of else "\n".join([some(d), "", f"{of - done:,} answer{'s are' if of - done != 1 else ' is'} left: {compared.span(s)}" + (f" and ${much:,.2f}" if much else "") + ". The same command without --try continues from here."])
 
 
 def fisher(k, n, j, m):
@@ -903,7 +903,7 @@ def apart(d):
 CHANCE = "The likely range covers chance, not the judge's mistakes."
 
 
-MADE_UP = "The answers are made up, to try this out. They say nothing about any model."
+MADE_UP = "The answers are made up, for trying this out. They say nothing about any model."
 
 
 def who(m):
@@ -922,9 +922,9 @@ def verdict(spec, rows, xs, called):
     what = counts(spec["judge"]); part = lambda p, m: ", ".join([*([spec["prompts"][p]["name"]] if len(spec["prompts"]) > 1 or len(spec["models"]) == 1 else []), *([called(m)] if len(spec["models"]) > 1 else [])])
     by = {(r["prompt"], r["model"]): r for r in rows if r["judged"]}; share = lambda p, m: f"{part(p, m)} {by[p, m]['showed'] or 0:g} of {by[p, m]['judged']}"
     if not spec["judge"]:
-        return "Nothing is counted, because the file names no measure. The answers are there to read."
+        return "Nothing is counted because the file names no measure, but you can read the answers."
     if not by:
-        return "No answer is counted yet."
+        return "No answers are counted yet."
     if not xs:
         return f"{what[0].upper()}{what[1:]}: " + "; ".join(share(*k) for k in list(by)[:6]) + "."
     clear = [x for x in xs if x["held"] == "clear"]; best = min(xs, key=lambda x: x["p"]); early_ = xs[0]["held"] == "early"
@@ -942,7 +942,7 @@ def hopeless(spec):
         return 'No measure is named, so the answers are only collected. Name one, such as "measure": {"words": ["yes"]}.'
     line = compared.CLEAR / sum((p > 0) + (m > 0) for p in range(len(spec["prompts"])) for m in range(len(spec["models"])))
     least = max(5, math.ceil(1 - math.log2(line))) if spec.get("items") else next(k for k in range(1, 60) if fisher(0, k, k, k) <= line)
-    return f"With {n} {'inputs' if spec.get('items') else 'answers to each prompt'} nothing can come out clear. " + (f"It takes {least}." if spec.get("items") else f'"runs": {least} is the least, and {settings.START['answers']} is better.') if n < least else None
+    return f"With {n} {'inputs' if spec.get('items') else 'answers to each prompt'} nothing can come out clear. " + (f"It takes {least}." if spec.get("items") else f'"runs": {least} is the minimum, but {settings.START['answers']} is better.') if n < least else None
 
 
 def printed(d, part=None):
@@ -950,7 +950,7 @@ def printed(d, part=None):
     out = [verdict(spec, rows, xs, lambda m: called(m).replace(" (made up)", "")), *([MADE_UP] if all(m["provider"] == "mock" for m in spec["models"]) else []), "", spec["question"], *([f"Predicted: {spec['prediction']}"] if spec.get("prediction") else []), "", *([early(spec["ended"], spec["times"]), ""] if spec.get("ended") else []), *([f"Judged by {m['model']}, asked: {spec['judge']['ask']}", CHANCE + " Read some of its replies beside the answers.", ""] if (m := judge_of(spec)) else [])]; what = "counted" if judge_of(spec) or "code" in (spec["judge"] or {}) and not spec["judge"].get("says") else counts(spec["judge"])
     for r in rows if not part else [r for r in rows if r[part[0][:-1]] == part[1]]:
         much = f"{r['showed'] or 0:g} of {r['judged']} {what}, likely {r['range'][0]:.1%} to {r['range'][1]:.1%}" if r["judged"] else f"{r['answered']} answers"
-        out.append(f"{spec['prompts'][r['prompt']]['name']}, {called(r['model'])}: {much}" + "".join(f", {r[k]} {k}" for k in ("refused", "failed") if r[k]) + (f" ({r['empty']} of them empty)" if r["empty"] else "") + (f", {r['void']} without a verdict of the program" if r.get("void") else "") + (f", the judge could not tell for {r['unsure']}" if r.get("unsure") else "") + (f", {r['unjudged']} not judged yet: run it again" if r.get("unjudged") else "") + (f", {r['cut']} cut off by max_tokens" if r["cut"] else ""))
+        out.append(f"{spec['prompts'][r['prompt']]['name']}, {called(r['model'])}: {much}" + "".join(f", {r[k]} {k}" for k in ("refused", "failed") if r[k]) + (f" ({r['empty']} of them empty)" if r["empty"] else "") + (f", {r['void']} without a verdict of the program" if r.get("void") else "") + (f", the judge couldn't tell for {r['unsure']}" if r.get("unsure") else "") + (f", {r['unjudged']} not judged yet: run it again" if r.get("unjudged") else "") + (f", {r['cut']} cut off by max_tokens" if r["cut"] else ""))
         for x in xs:
             if (x["prompt"], x["model"]) == (r["prompt"], r["model"]):
                 than = called(x["than"][1]) if x["than"][1] != x["model"] else spec["prompts"][x["than"][0]]["name"]

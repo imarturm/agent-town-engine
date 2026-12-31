@@ -1,18 +1,18 @@
 # Models
 
-A file names its models like this, here six agents with one model on your own computer:
+This is how a file names its models. Here, six agents use one model on your own computer:
 
 ```json
 "agents": {"local/qwen3:8b": 6}
 ```
 
-`model-experiments help models` lists the models that you can use now, with prices.
+`model-experiments help models` lists the models you can use now, with prices.
 
 ## On your own computer
 
 Start [Ollama](https://ollama.com), get a model with `ollama pull qwen3:8b`, and run `examples/local.json`.
 
-LM Studio, vLLM, llama.cpp, or Ollama on another computer work too. Say where the server is, with the port it uses:
+LM Studio, vLLM, llama.cpp, or Ollama on another computer work too. Set the server's address, including its port:
 
 ```bash
 export MODEL_EXPERIMENTS_LOCAL_MODEL=http://ADDRESS:11434/v1
@@ -21,7 +21,7 @@ export MODEL_EXPERIMENTS_LOCAL_KEY=...        # only if that server wants a key
 
 ## With an API key
 
-1. Set the key of the company as an environment variable, and write the company in front of the model, such as `anthropic/claude-haiku-5-5`:
+1. Set the company's key as an environment variable, and write the company in front of the model, such as `anthropic/claude-haiku-5-5`:
 
    | Company | Written as | Variable |
    |---|---|---|
@@ -32,20 +32,20 @@ export MODEL_EXPERIMENTS_LOCAL_KEY=...        # only if that server wants a key
    | Moonshot | `moonshot` | `MOONSHOT_API_KEY` |
    | Z.ai | `zai` | `ZAI_API_KEY` |
 
-2. Set a limit in US dollars with `--usd 5`: the most that all of it may cost. No paid call is made without one. A file can also hold a limit for each run:
+2. Set a limit in US dollars with `--usd 5`, the most it may cost in total. No paid call is made without a limit. A file can also set a limit for each run:
 
    ```json
    "settings": {"caps": {"usd": {"anthropic": 5}}}
    ```
 
-**Claude subscriptions.** The engine does not sign in to them. The monthly API credits of the Max, Ultra and Team plans can pay for an Anthropic API key, and that key works here.
+**Claude subscriptions.** The engine doesn't sign in to them. The monthly API credits of the Max, Ultra and Team plans can pay for an Anthropic API key, and that key works here.
 [Ways to take part](researchers.md#ways-to-take-part) has the details.
 
 ## Reasoning from step to step
 
-In one turn an agent can act several times, step by step. Claude, GPT-5.6 and later, Gemini, Kimi and GLM go on from their own reasoning in the step before. Other models, and all models on Bedrock or your own computer, see only what they answered.
+In one turn, an agent can act several times, step by step. Claude, GPT-5.6 and later, Gemini, Kimi and GLM continue from their own reasoning in the previous step. Other models, and all models on Bedrock or your own computer, only see what they answered.
 
-To turn it off, write `"settings": {"keep_reasoning": false}` in the file. The log keeps the text of every step either way.
+To turn it off, write `"settings": {"keep_reasoning": false}` in the file. Either way, the log keeps the text of every step.
 
 ## Several servers of your own
 
@@ -55,7 +55,7 @@ Give each one a name:
 model-experiments servers add big http://10.0.0.4:8000/v1 --key-env BIG_KEY
 ```
 
-Then put the name after the model: `"agents": {"local/llama-3.3-70b@big": 6}`. The key is never written down, only the name of the variable that holds it.
+Then put the name after the model: `"agents": {"local/llama-3.3-70b@big": 6}`. The key itself is never saved, only the name of the variable that holds it.
 
 `--settings '{"top_p": 0.9}'` sets how that server samples. It takes `temperature`, `top_p`, `top_k`, `min_p`, `seed`, `stop` and the penalties. Anything else your server understands goes in `extra`:
 
@@ -63,7 +63,7 @@ Then put the name after the model: `"agents": {"local/llama-3.3-70b@big": 6}`. T
 {"extra": {"chat_template_kwargs": {"enable_thinking": false}}}
 ```
 
-Agents can have their own: `"agents": [{"model": "local/llama-3.3-70b@big", "count": 6, "temperature": 0.7}]`.
+Agents can have their own settings: `"agents": [{"model": "local/llama-3.3-70b@big", "count": 6, "temperature": 0.7}]`.
 
 ## OpenAI's models on Azure
 
@@ -75,7 +75,7 @@ export AZURE_OPENAI_API_KEY=...
 export AZURE_OPENAI_DEPLOYMENTS="gpt-6.2-sol=my-deployment"     # only if a deployment is not named after its model
 ```
 
-Your limit is counted with OpenAI's list prices, so check Azure's own bill.
+Your limit is based on OpenAI's list prices, so check your Azure bill.
 
 ## Models on Amazon Bedrock
 
@@ -86,7 +86,7 @@ export AWS_BEARER_TOKEN_BEDROCK=...        # a Bedrock API key
 export AWS_REGION=...
 ```
 
-Claude models go by their usual names. For any other model, give its price in US dollars for a million tokens in and out, so that your limit holds:
+Claude models use their usual names. For any other model, give its price in US dollars per million tokens in and out, so your limit works:
 
 ```bash
 export MODEL_EXPERIMENTS_BEDROCK_MODELS="openai.gpt-oss-120b-1:0=0.15/0.60"

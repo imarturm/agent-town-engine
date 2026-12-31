@@ -157,7 +157,7 @@ def crew(x, model=None):
             raise Bad(f'agents is {x}, so "model" has to say which one: "agents": {x}, "model": "mock". Or in one: "agents": {{"mock": {x}}}')
         x = {model: x} if isinstance(model, str) else [{**one_model(model), "count": x}]
     elif model is not None:
-        raise Bad('agents names the models already, so "model" beside it is one too many')
+        raise Bad('agents names the models already, so "model" isn’t needed as well')
     if isinstance(x, dict) and "model" in x:
         x = [x]
     xs = [{"model": k, **(v if isinstance(v, dict) else {"count": v})} for k, v in x.items()] if isinstance(x, dict) else [{"model": a, "count": 1} if isinstance(a, str) else a for a in x] if isinstance(x, list) else None
@@ -218,7 +218,7 @@ def of_agents(x):
             if k in ("max_rounds", "seed"):
                 wrong.append(f"{k} is written {'rounds' if k == 'max_rounds' else 'seeds, as a list'} in this file"); continue
             try:
-                setting(k, x[k]); wrong.append(f'{k} is a setting, so it stands in "settings": {{"settings": {{"{k}": {said(x[k])}}}}}')
+                setting(k, x[k]); wrong.append(f'{k} is a setting, so it goes in "settings": {{"settings": {{"{k}": {said(x[k])}}}}}')
             except Bad:
                 wrong.append(f"there is no part {k}" + meant(k, known)); lost = lost or not meant(k, known)
         raise Bad(joined([*wrong, *[f"a whole file: {EXAMPLE}"] * lost]))
@@ -237,7 +237,7 @@ def of_agents(x):
         raise Bad(f'variants has a name for each, with what it changes, such as {{"with": {{}}, "without": {{"messages": false}}}}, and here it is {said(arms)}')
     if isinstance(x.get("main"), dict):
         if len(x["main"]) != 1:
-            raise Bad('measure names one number that decides. Others stand in "measures"')
+            raise Bad('measure names one number that decides. Others go in "measures"')
         x["measures"] = {**x["main"], **(x.get("measures") or {})}; x["main"] = next(iter(x["main"]))
     who = base.get("agents") or changes(next(iter(arms.values()))).get("agents")      # whose number a variant keeps that names only a model
     return {**x, "base": base, "arms": {a: changes(c, who) for a, c in arms.items()}, "rounds": rounds, "seeds": x["seeds"] if x.get("seeds") is not None else enough(x, LOOKED)}, False
@@ -248,7 +248,7 @@ def changes(c, who=None):
     if not isinstance(c, dict):
         return c
     if "rounds" in c or "runs" in c:
-        raise Bad("rounds and runs are the same for all variants, so they stand at the top of the file")
+        raise Bad("rounds and runs are the same for all variants, so they go at the top of the file")
     c = dict(c); more = {k: c.pop(k) for k in ("addons",) if k in c}
     if {"agents", "model"} & set(c):
         more["agents"] = with_model(who, c.pop("model")) if who and "agents" not in c else crew(c.pop("agents", 1), c.pop("model", None))
@@ -280,7 +280,7 @@ def asks(ps):
 def of_models(x):
     x = renamed(x, MODELS)
     if "variants" in x or "arms" in x:
-        raise Bad('models on their own are compared by their prompts and by their models, so "variants" is not needed')
+        raise Bad('models on their own are compared by their prompts and by their models, so "variants" isn’t needed')
     if "agents" in x:
         raise Bad('"prompts" is for models on their own, and "agents" for agents together. Keep one')
     if isinstance(x.get("settings"), dict):
@@ -289,7 +289,7 @@ def of_models(x):
         raise Bad('the file needs "model", such as "model": "mock" (made up, free) or "model": "anthropic/claude-haiku-5-5"')
     if "model" in x:
         if "models" in x:
-            raise Bad("model and models are two names for one thing. Keep one")
+            raise Bad("model and models mean the same thing. Keep one")
         x["models"] = [x.pop("model")]
     if isinstance(x.get("models"), (str, dict)):
         x["models"] = [x["models"]]
@@ -314,7 +314,7 @@ def read(x, folder=".", name=None):
         if isinstance(q, bool) or not n.isascii() or not n.isdigit():
             raise Bad(f"about is the question that it tests, such as /questions/12, and here it is {said(q)}")
         if x.get("idea") not in (None, int(n)):
-            raise Bad("about and idea are two names for one thing. Keep about")
+            raise Bad("about and idea mean the same thing. Keep about")
         x["idea"] = int(n)
     if kind(x) == "agents" and (odd := next(((k, n[0]) for k in x if k not in AGENTS | {*OLD} and (n := difflib.get_close_matches(str(k), ("prompts", "command", "sweep"), 1, .75))), None)):
         raise Bad(f"there is no part {odd[0]}. Did you mean {odd[1]}?")      # the part that says which kind it is
@@ -444,4 +444,4 @@ def load(path):
     try:
         return json.loads(text)
     except json.JSONDecodeError as e:
-        raise Bad(f"{path} is not valid JSON: {e.msg} in line {e.lineno}, column {e.colno}") from None
+        raise Bad(f"{path} isn't valid JSON: {e.msg} in line {e.lineno}, column {e.colno}") from None

@@ -19,7 +19,7 @@ SETTINGS = set(engine.DEFAULTS) | {"agents", "actors", "script", "mock"}      # 
 PLAN = {"name", "question", "prediction", "rounds", "seeds", "run", "base", "arms", "against", "idea", "main", "planned", "repeats"}
 ID, NAME = r"[0-9a-f]{12}", r"[A-Za-z0-9_-]{1,60}"
 ENDED = ("done", "stopped", "refused")                  # an experiment that never goes on
-UNLINKED = "The link to the computer was ended"
+UNLINKED = "The link to the computer was removed"
 
 
 # ---------- what may come here. The site asks the same before it takes a press ----------
@@ -40,9 +40,9 @@ def plan(b):
         raise ValueError(f"an experiment has up to {MOST_RUNS} runs here")
     for c in (base, *arms.values()):
         if odd := set(c) - SETTINGS:
-            raise ValueError(f"{', '.join(sorted(map(str, odd)))}: such a setting works only in a file that you start yourself")
+            raise ValueError(f"{', '.join(sorted(map(str, odd)))}: this only works in a file that you start yourself")
         if any(not isinstance(t, dict) or "server" in t for t in c.get("tools") or []):
-            raise ValueError("a tool on a server works only on the site")
+            raise ValueError("a tool on a server only works on the site")
         if any(not isinstance(j, dict) or isinstance(j.get("hidden"), dict) for j in c.get("own_jobs") or []):
             raise ValueError("its jobs have hidden tests, which stay on the site")
     experiment.configs(b)
@@ -52,18 +52,18 @@ def plan(b):
 def settled(kind, b):
     """The description of an experiment as it may run here, or ValueError that says in words why not. Nothing in it names a file, a program or an address."""
     if kind == "program":
-        raise ValueError("a program of your own starts only from the command line, because the site never starts commands on your computer")
+        raise ValueError("your own program only starts from the command line, because the site never runs commands on your computer")
     if kind not in KINDS or not isinstance(b, dict):
-        raise ValueError("this is not an experiment")
+        raise ValueError("this isn't an experiment")
     try:
         if kind == "experiment":
             return plan(b)
         more = {k: b[k] for k in ("idea", "held", "parent") if b.get(k) is not None}
         if type(more.get("idea", 0)) is not int or any(not isinstance(more.get(k, ""), str) or len(more.get(k, "")) > 500 for k in ("held", "parent")) or not isinstance(b.get("items") or [], list):
-            raise ValueError("the inputs stand in the experiment itself, not in a file")
+            raise ValueError("the inputs must be in the experiment itself, not in a file")
         return {**trial.check({k: v for k, v in b.items() if k not in ("idea", "held", "parent", "access", "seed", "name")}), **more}
     except (TypeError, KeyError, AttributeError, RecursionError, OverflowError) as e:
-        raise ValueError(f"its settings do not fit together ({type(e).__name__})") from None
+        raise ValueError(f"its settings don't fit together ({type(e).__name__})") from None
 
 
 def asked(kind, b):
@@ -96,11 +96,11 @@ def refuses(kind, b, usd, share, may):
         if p == "mock" or p == "local" and (m in may["models"] or may["any"] and not re.search(r"cloud(@|$)", m, re.I)):
             continue
         if p == "claude-plan" or not {p, f"{p}/{m}"} & set(may["paid"]):
-            return f"Your computer does not allow {m}{'' if p == 'local' else f' from {p}'}. " + (f"Models are allowed on the computer itself: {ME} connect --model " + (m if p == "local" else f"{p}/{m} --spend 5") if p != "claude-plan" else "A subscription cannot run it")
+            return f"Your computer doesn't allow {m}{'' if p == 'local' else f' from {p}'}. " + (f"Models are allowed on the computer itself: {ME} connect --model " + (m if p == "local" else f"{p}/{m} --spend 5") if p != "claude-plan" else "A subscription can't run it")
     if (most := worst(kind, b, usd)) > may["left"] + 1e-9:
         return f"It may cost up to ${most:,.2f}, and your computer allows ${may['left']:,.2f} more. The limit is set on the computer itself: {ME} connect --spend DOLLARS"
     if OPEN.index(share) > OPEN.index(may["share"]):
-        return f"On your computer you chose that results are {may['share']} at most. It is changed there: {ME} connect --public"
+        return f"On your computer you chose that results are {may['share']} at most. Change that there: {ME} connect --public"
     return None
 
 
@@ -252,7 +252,7 @@ class Linked:
         if r["state"] == "refused":
             return out
         if r["share"] == "local":                       # then the site learns that it runs, and nothing that came out
-            return {**out, "says": "It did not run through. The reason stands in the log on your computer." if r["state"] == "broke" else ""}
+            return {**out, "says": "It didn't finish. The reason is in the log on your computer." if r["state"] == "broke" else ""}
         if r["state"] == "running" or "of" not in r or not r.get("told"):
             done, of = j.progress(); j.r.update(done=done, of=of, page=j.page())
             if r["state"] == "running":
@@ -262,7 +262,7 @@ class Linked:
     def new(self, x):
         """Something that was just pressed. It is written down before anything else happens."""
         if not (isinstance(x, dict) and re.fullmatch(ID, str(x.get("id"))) and x.get("want") in ("go", "pause", "stop") and type(x.get("press")) is int and x.get("share") in OPEN and type(x.get("usd")) in (int, float) and 0 <= x["usd"] <= 10_000):
-            raise ValueError("The site sent something that is not an experiment")
+            raise ValueError("The site sent something that isn't an experiment")
         kind, b, no, name = x.get("kind"), x.get("plan"), None, ""
         try:
             b = settled(kind, b); name = f"{trial.named(b['question'])[:40].strip('-')}-{x['id']}"; b = {**b, "name": name}      # a name that no other experiment here has
@@ -279,7 +279,7 @@ class Linked:
     def quiet(kind, b, share):
         """Why its results are not sent while it runs, though they may be."""
         why = None if share == "local" else stream.hush(asked(kind, b), f"After the end, on this computer: {ME} publish NAME" if kind == "experiment" else "Then run its file again on this computer with --reviewed")
-        return f"Its results are not sent: {why}" if why else ""
+        return f"Its results aren't sent: {why}" if why else ""
 
     def watch(self):
         """What became of those under way."""
@@ -294,7 +294,7 @@ class Linked:
                 state = {"stop": "stopped", "pause": "paused"}[want]
             else:
                 state = "waiting" if j.r.get("halted") or "running already" in j.last(runs=False) else "broke"      # “Go on” can come while it still pauses
-            j.keep(state=state, cost=j.cost(), told=False, tried=time.time(), **({"says": f"It broke off: {j.last()}"} if state == "broke" else {})); note(f"{'paused' if state == 'broke' else state}  {j.id}" + (f"  {j.last()}" if state == "broke" else ""))
+            j.keep(state=state, cost=j.cost(), told=False, tried=time.time(), **({"says": f"It stopped early: {j.last()}"} if state == "broke" else {})); note(f"{'paused' if state == 'broke' else state}  {j.id}" + (f"  {j.last()}" if state == "broke" else ""))
 
     def turn(self):
         """One call to the site, and what follows from it."""
@@ -362,8 +362,8 @@ ABOUT = "link this computer to your account once. While this runs, “Run on my 
 
 
 def options(p):
-    p.add_argument("address", nargs="?", help="another address than the site's own"); p.add_argument("--model", action="append", metavar="NAME", help="allow only these models: the name of one on this computer, or COMPANY/MODEL for one that your key pays for. Without it: every open model here, and none that costs money")
-    p.add_argument("--spend", type=float, metavar="DOLLARS", help="the most that all experiments from the site may cost together from now on"); program.choice(p); p.add_argument("--new", action="store_true", help="ask for a new code"); p.add_argument("--log", action="store_true", help="show what was started here from the site, when and from where"); p.add_argument("--end", action="store_true", help="end the link, here and at the site")
+    p.add_argument("address", nargs="?", help="a different address from the site's own"); p.add_argument("--model", action="append", metavar="NAME", help="allow only these models: the name of one on this computer, or COMPANY/MODEL for one that your key pays for. Without it: every open model here, and none that costs money")
+    p.add_argument("--spend", type=float, metavar="DOLLARS", help="the most that all experiments from the site can cost together from now on"); program.choice(p); p.add_argument("--new", action="store_true", help="ask for a new code"); p.add_argument("--log", action="store_true", help="show what was started here from the site, when and from where"); p.add_argument("--end", action="store_true", help="remove the link, here and on the site")
 
 
 def address(s):
@@ -379,14 +379,14 @@ def linked():
 
 def end(have):
     if not have:
-        sys.exit("This computer is not linked")
+        sys.exit("This computer isn't linked")
     stream.settings(home=None)                          # first here: a link that runs in another window sees it and stops
     try:
         Hub(have["code"], have["site"], timeout=30).post("home/work", end=True)
     except (Refused, OSError) as e:
         if getattr(e, "status", 0) != 401:
-            return print(f"Ended here. The site did not hear of it ({e}), so disconnect the computer there too: {have['site']}/account/computer")
-    print("The link is ended, here and at the site.")
+            return print(f"Removed here, but the site couldn't be told ({e}), so disconnect the computer there too: {have['site']}/account/computer")
+    print("The link is removed, here and on the site.")
 
 
 def settle(a, have):
@@ -401,7 +401,7 @@ def settle(a, have):
             sys.exit(str(e))
         code = (os.environ.get("MODEL_EXPERIMENTS_CODE") or getpass.getpass(f"Your code from {site}/account/computer (it stays hidden): ")).strip(); have = dict(site=site, code=code)
         if not code.startswith("home-"):
-            sys.exit(f"This is not a code for a computer. Get one at {site}/account/computer")
+            sys.exit(f"This isn't a code for a computer. Get one at {site}/account/computer")
     if a.model:
         have = {**have, "models": a.model, "here": sorted(here() & {*a.model}) if any("/" in m for m in a.model) else []}
     if a.spend is not None:
@@ -415,13 +415,13 @@ def settle(a, have):
 
 def main(a):
     if a.log:
-        f = folder() / "log.txt"; return print(f.read_text().rstrip() if f.exists() else "Nothing was started here from the site yet.")
+        f = folder() / "log.txt"; return print(f.read_text().rstrip() if f.exists() else "Nothing has been started here from the site yet.")
     have = linked()
     if a.end:
         return end(have)
     have = settle(a, have)
     try:
-        with sandbox.alone(folder() / "lock", "This computer is linked already, in another window. Stop it there first"):
+        with sandbox.alone(folder() / "lock", "This computer is already linked in another window. Stop it there first"):
             hold(have)
     except sandbox.Busy as e:
         sys.exit(str(e))
@@ -441,16 +441,16 @@ def hold(have):
                 if first:
                     first = False; stream.settings(home=have); may = me.may(); threading.Thread(target=me.answer, daemon=True).start()
                     print(f"Linked to {me.site}. Leave this open: “Run on my computer” there starts experiments here.\nModels: " + (", ".join(have.get("models") or []) or f"every open model on this computer ({', '.join(may['models'][:8]) or 'none is running now; start Ollama or LM Studio'}), none that costs money")
-                          + (f"\nMoney: ${may['left']:,.2f} of ${may['limit']:,.2f} left" if may["limit"] else "") + f"\nResults: {'they stay here' if may['share'] == 'local' else 'you choose on the page where they go' + (', but never to everyone' if may['share'] == 'private' else '')}\nChange it with --model, --spend, --public, --private or --local. End the link with --end.", flush=True)
+                          + (f"\nMoney: ${may['left']:,.2f} of ${may['limit']:,.2f} left" if may["limit"] else "") + f"\nResults: {'they stay here' if may['share'] == 'local' else 'you choose on the page where they go' + (', but never to everyone' if may['share'] == 'private' else '')}\nChange it with --model, --spend, --public, --private or --local. Remove the link with --end.", flush=True)
                 if told:
                     told = None; print("Connected again.", flush=True)
             except Refused as e:
                 if e.status == 401 and first:
-                    sys.exit(f"The site does not accept this code. Get a new one at {me.site}/account/computer, then: {ME} connect --new")
+                    sys.exit(f"The site doesn't accept this code. Get a new one at {me.site}/account/computer, then: {ME} connect --new")
                 if e.status == 401:
                     if linked().get("code") == me.code:
                         stream.settings(home=None)
-                    me.close("The link was ended, so nothing from the site runs here any more"); sys.stdout.flush(); os._exit(1)      # an answer on its way would hold up the end
+                    me.close("The link was removed, so nothing from the site runs here anymore"); sys.stdout.flush(); os._exit(1)      # an answer on its way would hold up the end
                 if str(e) != told:
                     told = str(e); print(f"The site said: {plain(told)}", flush=True)
             except (OSError, ValueError, KeyError) as e:      # what runs goes on; nothing new starts
@@ -459,6 +459,6 @@ def hold(have):
             for _ in range(EVERY if not told else 3 * EVERY):
                 time.sleep(1)
                 if not first and linked().get("code") != me.code:
-                    me.close("The link was ended on this computer, so nothing from the site runs here any more"); os._exit(0)
+                    me.close("The link was removed on this computer, so nothing from the site runs here anymore"); os._exit(0)
     except KeyboardInterrupt:
-        me.close(f"This computer is no longer connected. What was running is paused, and goes on when you start this again: {ME} connect"); sys.stdout.flush(); os._exit(0)
+        me.close(f"This computer is no longer connected. What was running is paused, and continues when you start this again: {ME} connect"); sys.stdout.flush(); os._exit(0)

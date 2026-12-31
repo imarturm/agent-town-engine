@@ -23,7 +23,7 @@ UNTIL = "Only you can see it, until you publish it on its page there."
 
 def until(was, now=None):
     """What to add to an address: that only its owner sees it, and that who may see something is changed on its page once it is there. was: how it was sent the first time."""
-    return ("\n" + UNTIL if was == "private" else "\nIt is there for everyone already, since it was sent before. Its page can change that." if was == "public" and now == "private" else "")
+    return ("\n" + UNTIL if was == "private" else "\nIt's already public there, because it was sent before. You can change that on its page." if was == "public" and now == "private" else "")
 
 
 ROWS = 60                                                # variants, where the numbers are only brought: a benchmark has many models
@@ -56,7 +56,7 @@ NAMES = dict(variants="arms", runs="seeds", measure="main", why="note")      # t
 def renamed(x, names):
     """A file with the names that are kept. Two names for one thing in one file could mean two things, so that is refused."""
     if both := [(new, old) for new, old in names.items() if new in x and old in x]:
-        raise Bad(f"{both[0][0]} and {both[0][1]} are two names for one thing. Keep {both[0][0]}")
+        raise Bad(f"{both[0][0]} and {both[0][1]} mean the same thing. Keep {both[0][0]}")
     return {names.get(k, k): v for k, v in x.items()}
 
 
@@ -77,7 +77,7 @@ def check(spec):
     """The experiment with everything filled in, or Bad. The site checks with this too, so it says the same there."""
     if not isinstance(spec, dict) or set(spec) - SPEC:
         odd = min(set(spec) - SPEC, key=str) if isinstance(spec, dict) else ""; near = difflib.get_close_matches(str(odd), SPEC | set(NAMES), 1)
-        raise Bad(f"The experiment has a part that is not known: {str(odd)[:60]}" + (f". Did you mean {near[0]}?" if near else "") if odd else "The file holds one experiment, in {}")
+        raise Bad(f"The experiment has an unknown part: {str(odd)[:60]}" + (f". Did you mean {near[0]}?" if near else "") if odd else "The file holds one experiment, in {}")
     out = dict(question=words(spec.get("question"), 10, 300, "The question"))
     if spec.get("prediction") or spec.get("command"):   # only numbers from work that was over already come without one, and then nothing counts as named beforehand
         out["prediction"] = words(spec.get("prediction"), 20, 3000, "The prediction")
@@ -115,7 +115,7 @@ def check(spec):
     if spec.get("main"):
         out.update(main=words(spec["main"], 1, 60, "The number that decides it"), planned=spec.get("planned", len(seeds)))
         if type(out["planned"]) is not int or not 1 <= out["planned"] <= SEEDS:
-            raise Bad("planned is after how many seeds it is decided")
+            raise Bad("planned is the number of seeds after which it is decided")
     for k, most, what in (("code", 500, "The address of the code"), ("note", 3000, "The note")):
         if spec.get(k):
             out[k] = words(spec[k], 1, most, what)
@@ -137,7 +137,7 @@ def check(spec):
             raise Bad("An address in uses begins with https://")
     if spec.get("name"):
         if not isinstance(spec["name"], str) or not re.fullmatch(r"[a-z0-9-]{1,60}", spec["name"]):
-            raise Bad("The name has small letters, digits and hyphens")
+            raise Bad("The name can have lowercase letters, digits and hyphens")
         out["name"] = spec["name"]
     return out
 
@@ -164,13 +164,13 @@ def result(r, spec):
     if not isinstance(ns, dict) or len(ns) > NUMBERS or not all(isinstance(k, str) and 0 < len(k) <= 60 for k in ns):
         raise Bad(f"A run has up to {NUMBERS} numbers, each with a name of up to 60 characters")
     if odd := [k for k, v in ns.items() if not real(v)]:
-        raise Bad(f"“{odd[0]}” is not a plain number below 1e30")
+        raise Bad(f"“{odd[0]}” isn't a plain number below 1e30")
     if not isinstance(cs, dict) or len(cs) > CURVES or not all((k in ns or k in (r.get("broken") or [])) and isinstance(c, list) and len(c) <= POINTS and all(isinstance(p, list) and len(p) == 2 and real(p[0]) and real(p[1]) for p in c) for k, c in cs.items()):
         raise Bad(f"A run has up to {CURVES} curves of up to {POINTS} points")
     out = dict(arm=r["arm"], seed=r["seed"], state=r["state"], numbers=ns, curves=cs)
     if r.get("broken"):                                 # numbers whose last value was none: a training run that diverged, for example
         if not isinstance(r["broken"], list) or len(r["broken"]) > NUMBERS or not all(isinstance(k, str) and 0 < len(k) <= 60 and k not in ns for k in r["broken"]):
-            raise Bad("Broken numbers are named, and have no value")
+            raise Bad("Broken numbers are listed by name and have no value")
         out["broken"] = r["broken"]
     if real(r.get("seconds")) and r["seconds"] >= 0:
         out["seconds"] = round(r["seconds"], 1)
@@ -279,7 +279,7 @@ def run_one(spec, folder, here, arm, seed, gpus=(), stop=None, live=None):
         try:
             p = subprocess.Popen(command, cwd=here, env=env, stdin=subprocess.DEVNULL, stdout=out, stderr=subprocess.STDOUT, start_new_session=True)
         except OSError as e:
-            out.write(f"It could not be started: {e}\n".encode()); code, why = 127, "it could not be started"
+            out.write(f"It couldn't be started: {e}\n".encode()); code, why = 127, "it couldn't be started"
         else:
             while True:
                 try:
@@ -385,8 +385,8 @@ class Under:
 def halted(folder):
     """Stop what is under way, from another window. A run that is cut off begins again the next time, or goes on from what it saved."""
     if not Under.there(folder):
-        return "Nothing of it was under way"
-    (folder / "stop").touch(); return "It stops now, and finished runs are kept. Start it again to go on"
+        return "None of it was running"
+    (folder / "stop").touch(); return "It's stopping now, and finished runs are kept. Start it again to continue"
 
 
 def run(spec, folder, here, at_once=None, only=None, log=print, done=lambda r: None, gpus=(), live=None, one=run_one):
@@ -423,7 +423,7 @@ def run_(spec, folder, here, at_once, only, log, done, gpus, live, one, stop):
             if tried[-1] is False and tried.count(False) == 1 and (last := said_last(place(folder, spec, *x) / "output.txt")):
                 log(f"    Its last line: {last}")
             if not had and not any(tried) and len(tried) == len(spec["arms"]) < len(todo) and not stop.is_set():
-                stop.set(); log("Stopped: the first run of every variant failed. Correct the program or the file, and start it again.")
+                stop.set(); log("Stopped: the first run of every variant failed. Fix the program or the file, then start it again.")
         done(r)
     pool = concurrent.futures.ThreadPoolExecutor(n); going = [pool.submit(go, x) for x in todo]
     try:
@@ -435,7 +435,7 @@ def run_(spec, folder, here, at_once, only, log, done, gpus, live, one, stop):
     finally:
         pool.shutdown(wait=True, cancel_futures=True)
     if stop.stop.exists():
-        log("It was stopped. The same command goes on from here.", flush=True)
+        log("It was stopped. The same command continues from here.", flush=True)
     return results(spec, folder)
 
 
@@ -562,7 +562,7 @@ def hopeless(spec, looked, such="final loss"):
 
 def reason(x, looked=1):
     """Why a p below .05 is not called clear."""
-    return f"one of {looked} measures" if not x["named"] and looked > 1 else "one of several comparisons" if x["line"] < CLEAR else "it did not hold on the first runs alone"
+    return f"one of {looked} measures" if not x["named"] and looked > 1 else "one of several comparisons" if x["line"] < CLEAR else "it didn't hold on the first runs alone"
 
 
 def sentence(m, xs, middle, looked=1, show=None):
@@ -570,7 +570,7 @@ def sentence(m, xs, middle, looked=1, show=None):
     show = show or short; xs = [x for x in xs if x["pairs"]]; val = lambda a: f"{a} {show(middle[a])}"
     if not xs:
         have = [a for a, v in middle.items() if v is not None]
-        return f"{m}: " + ", ".join(map(val, have)) + (". There is nothing yet to compare it with." if len(middle) > 1 else ".") if have else f"No run says anything about {m} yet."
+        return f"{m}: " + ", ".join(map(val, have)) + (". There's nothing to compare it with yet." if len(middle) > 1 else ".") if have else f"No run says anything about {m} yet."
     of = lambda x: f"{x['pairs']} {'runs of each' if x['split'] else 'pair' + 's' * (x['pairs'] != 1)}, p = {x['p']:.2g}"
     clear = [x for x in xs if x["held"] == "clear"]; rest = [x for x in xs if x["held"] != "clear"]
     if clear:
@@ -678,13 +678,13 @@ def printed(spec, rs, every=False):
     """What came out: the sentence that answers the question, the number that decides it, and the others. every: all of them."""
     mine = [r for r in rs if r["arm"] in spec["arms"]]; ok = [r for r in mine if r["state"] == "ok"]; all_, main = measures(spec, rs), spec.get("main"); shown = all_ if every else all_[:1] if main in all_ else all_[:SHOWN]; looked = max(1, len(all_)); out = []
     if ok and main and main not in all_:
-        first = f"No run printed “{main}”, which was to decide it. They printed: {', '.join(all_) or 'nothing else'}."
+        first = f"No run printed “{main}”, which was meant to decide it. They printed: {', '.join(all_) or 'nothing else'}."
     elif not ok:
         first = "No run is finished yet, so there is nothing to compare."
     elif main or len(all_) == 1:
         first = verdicts(spec, rs, all_[0])[0]
     else:
-        clear = [m for m in all_ if verdicts(spec, rs, m)[1]]; first = "No measure was named to decide it. " + (f"Clear among all {len(all_)}: {', '.join(clear[:5])}." if clear else f"None of the {len(all_)} differs clearly.")
+        clear = [m for m in all_ if verdicts(spec, rs, m)[1]]; first = "No deciding measure was named. " + (f"Clear among all {len(all_)}: {', '.join(clear[:5])}." if clear else f"None of the {len(all_)} differs clearly.")
     for m in shown:
         lines = []
         for a in spec["arms"]:
@@ -768,10 +768,10 @@ class Sender:
             first = "name" not in self.at; self.send(over)
             if first or over:
                 more = len({*self.spec["seeds"]} - {*(self.at.get("seeds") or self.spec["seeds"])})
-                log(f"To see at {self.link}" + until(self.at.get("access"), self.more["access"]) + (f"\nRuns that were added later stay here ({more} of each variant): there it keeps the number it was sent with." if more else ""), flush=True)
+                log(f"To see at {self.link}" + until(self.at.get("access"), self.more["access"]) + (f"\nRuns added later stay here ({more} of each variant), because the number there is fixed when it's first sent." if more else ""), flush=True)
         except Exception as e:
             if not self.told or over:
-                self.told = True; log(f"Not shown at Model Experiments: {e}. The runs go on, and the same command sends them later.", flush=True)
+                self.told = True; log(f"Not shown at Model Experiments: {e}. The runs continue, and the same command sends them later.", flush=True)
 
 
 class Stay(urllib.request.HTTPRedirectHandler):
@@ -845,8 +845,8 @@ fold = str                                              # how long lines are sho
 def fault(e):
     """What was wrong with what somebody typed, in one sentence."""
     if isinstance(e, OSError) and e.filename:
-        return f"The file {e.filename} cannot be read: {e.strerror}"
-    return f"The file is not valid JSON: {e.msg} in line {e.lineno}, column {e.colno}" if isinstance(e, json.JSONDecodeError) else str(e)[:1].upper() + str(e)[1:]
+        return f"The file {e.filename} can't be read: {e.strerror}"
+    return f"The file isn't valid JSON: {e.msg} in line {e.lineno}, column {e.colno}" if isinstance(e, json.JSONDecodeError) else str(e)[:1].upper() + str(e)[1:]
 
 
 def choice(p, words=tuple(SHARE)):
@@ -860,12 +860,12 @@ def choice(p, words=tuple(SHARE)):
 def options(p):
     p.add_argument("file"); p.add_argument("--at-once", type=int, help="how many runs side by side: 1, or as many as there are places on the GPUs")
     p.add_argument("--gpus", help="the GPUs to use, such as 0,1,2,3, or all: each run gets its own"); p.add_argument("--gpus-each", type=int, default=1, help="how many of them each run needs")
-    p.add_argument("--slurm", nargs="?", const="", metavar="OPTIONS", help='print a job for a cluster with everything that is still missing, such as --slurm="--gpus=1 --time=2:00:00" > job.sh')
-    p.add_argument("--job", type=int, help="run only the run of this number, counted from 0 (what the job for a cluster does)"); p.add_argument("--publish", action="store_true", help="run nothing, only show at Model Experiments what is there")
-    p.add_argument("--only-variant", "--only-arm", dest="only_arm", help="run this variant alone, for a job on a cluster"); p.add_argument("--only-seed", type=int, help="run this seed alone")
+    p.add_argument("--slurm", nargs="?", const="", metavar="OPTIONS", help='print a job for a cluster with everything still missing, such as --slurm="--gpus=1 --time=2:00:00" > job.sh')
+    p.add_argument("--job", type=int, help="run only the run of this number, counted from 0 (what the job for a cluster does)"); p.add_argument("--publish", action="store_true", help="run nothing, only show what's there at Model Experiments")
+    p.add_argument("--only-variant", "--only-arm", dest="only_arm", help="run only this variant, for a job on a cluster"); p.add_argument("--only-seed", type=int, help="run only this seed")
     choice(p)
-    p.add_argument("--try", dest="try_", action="store_true", help="first only one seed, and say how long the rest would take")
-    p.add_argument("--table", action="store_true", help="run nothing, only print what is there"); p.add_argument("--all", action="store_true", help="every measure"); p.add_argument("--save", metavar="FILE", help="every run as a table, .csv or .jsonl")
+    p.add_argument("--try", dest="try_", action="store_true", help="run only one seed first, and say how long the rest would take")
+    p.add_argument("--table", action="store_true", help="run nothing, only print what's there"); p.add_argument("--all", action="store_true", help="every measure"); p.add_argument("--save", metavar="FILE", help="every run as a table, .csv or .jsonl")
     p.add_argument("--stop", action="store_true", help="stop it, from another window")
 
 
@@ -899,7 +899,7 @@ def settle(folder, spec, name, look=False):
             if not look:
                 f.write_text(json.dumps(had, indent=1, ensure_ascii=False))
         elif had != spec:
-            raise Bad(f"“{name}” has begun, and its file is not the same any more: {changes(had, spec)}. Put that back, or start this one with a name of its own{anew(name)}")
+            raise Bad(f"“{name}” has already started, but its file has changed since: {changes(had, spec)}. Undo that, or start this one under a new name{anew(name)}")
         return had
     if not look:
         folder.mkdir(parents=True, exist_ok=True); new = folder / f"experiment.{os.getpid()}.new"; new.write_text(json.dumps(spec, indent=1, ensure_ascii=False)); new.replace(f)
@@ -911,7 +911,7 @@ def changes(had, new, names=NAMES):
     def flat(x, at=""):
         return {k2: v2 for k, v in x.items() for k2, v2 in (flat(v, f"{at}{names.get(k, k)}.") if isinstance(v, dict) and v else {at + names.get(k, k): v}).items()}
     names = {old: now for now, old in names.items()}; a, b = flat(had), flat(new); say = lambda v: "nothing" if v is None else s if len(s := json.dumps(v, ensure_ascii=False)) <= 60 else s[:57] + "..."; xs = [f"{k} was {say(a.get(k))} and is {say(b.get(k))}" for k in dict.fromkeys([*a, *b]) if a.get(k) != b.get(k)]
-    return "; ".join(xs[:4]) + (f"; and {len(xs) - 4} more" if len(xs) > 4 else "") or "its variants stand in another order"
+    return "; ".join(xs[:4]) + (f"; and {len(xs) - 4} more" if len(xs) > 4 else "") or "its variants are in a different order"
 
 
 def as_begun(x, programs):
@@ -971,7 +971,7 @@ def compare(f, arms=None, seeds=None, *, sweep=None, question=None, prediction=N
         code = None
     was = folder / "function.txt"
     if code and was.exists() and was.read_text() != code and results(spec, folder):
-        raise Bad(f"{called} was changed since the runs in {folder}. Old and new runs do not mix: give this a new name")
+        raise Bad(f"{called} has changed since the runs in {folder}. Old and new runs can't be mixed, so give this a new name")
     if code:
         was.write_text(code)
 
@@ -1012,7 +1012,7 @@ def main(a, data=None, site=None, key=None, raw=None, here=None):
         name = spec.setdefault("name", named(spec["question"], otherwise="program"))
         folder = pathlib.Path(data or here / "data").resolve() / "programs" / name
         if (a.table or a.stop) and not (folder / "experiment.json").exists():
-            raise Bad("This experiment has not begun on this computer")
+            raise Bad("This experiment hasn't been started on this computer")
         if a.stop:
             return print(halted(folder))
         spec = settle(folder, spec, name, a.table)
@@ -1049,13 +1049,13 @@ def main(a, data=None, site=None, key=None, raw=None, here=None):
                 if live:
                     live.finish(not missing(spec, folder))
     except KeyboardInterrupt:
-        sys.exit("\nStopped. The same command goes on from here.")
+        sys.exit("\nStopped. The same command continues from here.")
     except (Bad, OSError, ValueError) as e:
         sys.exit(fault(e))
     rest = missing(spec, folder); took = [r["seconds"] for r in rs if r.get("seconds") is not None]
     if a.try_ and rest and took:
         s = statistics.mean(took) * len(rest) / max(a.at_once or 1, len(places(a.gpus, a.gpus_each)))
-        print(f"\n{len(rest)} run{'s are' if len(rest) != 1 else ' is'} left: {span(s)}. The same command without --try goes on from here.")
+        print(f"\n{len(rest)} run{'s are' if len(rest) != 1 else ' is'} left: {span(s)}. The same command without --try continues from here.")
     if a.save:
         save(spec, rs, a.save)
     print("\n" + fold(printed(spec, rs, getattr(a, "all", False))) + f"\n\nWhat each run printed: {folder}")

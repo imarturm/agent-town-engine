@@ -85,7 +85,7 @@ def my_servers(a):
         if not isinstance(more, dict):
             sys.exit('--settings is a JSON object, such as {"temperature": 0, "extra": {"chat_template_kwargs": {"enable_thinking": false}}}')
         if odd := sorted(set(more) - Local.takes):
-            sys.exit(f"--settings takes {', '.join(sorted(Local.takes))}, and not {odd[0]}. What else your server understands stands in extra: " + json.dumps({"extra": {odd[0]: more[odd[0]]}}))
+            sys.exit(f"--settings takes {', '.join(sorted(Local.takes))}, and not {odd[0]}. Put anything else your server understands in extra: " + json.dumps({"extra": {odd[0]: more[odd[0]]}}))
         have = servers({**have, a.name: {"url": a.url, **({"key_env": a.key_env} if a.key_env else {}), **({"settings": more} if more else {})}})
     elif a.do == "remove":
         if a.name not in have:
@@ -95,7 +95,7 @@ def my_servers(a):
         try:
             o = Local({}).more[k][1]; ms = sorted(o.listed(o._send("GET", "/models", None, 0, remote.Secret(os.environ.get(v.get("key_env") or "") or "EMPTY")))); said = ", ".join(f"{m}@{k}" for m in ms[:8]) + (f" and {len(ms) - 8} more" if len(ms) > 8 else "")
         except (providers.Down, providers.LimitReached) as e:
-            said = f"does not answer now ({e})"
+            said = f"doesn't answer now ({e})"
         print(f"{k}  {v['url']}  {said}")
     if not have:
         print(f"No servers yet. Add one: {ME} servers add NAME http://ADDRESS:8000/v1")
@@ -202,7 +202,7 @@ def what_if(a):
         if a.measure and a.measure not in (all_ := experiment.all_known({"base": json.loads((run_dir(a.name) / "config.json").read_text())})):
             raise ValueError(f"there is no measure “{a.measure}”{shape.meant(a.measure, all_) or "."} All of them: {ME} help measures")
         if a.title and not file.exists() and terminal.find(a.title):
-            raise ValueError(f"“{a.title}” is here already. Take another name")
+            raise ValueError(f"“{a.title}” already exists here. Choose another name")
         if not 1 <= a.each <= 50:
             raise ValueError("--each takes 1 to 50 runs on each side")
         plan = whatif.look(a.name, change, a.rounds)
@@ -234,18 +234,18 @@ def what_if(a):
             raise
         file.parent.mkdir(parents=True, exist_ok=True); file.write_text(json.dumps(spec, indent=2))
     print(f"{spec['question']}\n{2 * a.each} runs go on from the start of round {plan['round']} to the end of round {plan['last']}, about {2 * a.each * plan['calls']} model calls in all."
-          + (f"\n{plan['met']} of {len(plan['agents'])} agents had already met the post in its own round, and remember it on both sides." if plan["met"] else ""), flush=True)
+          + (f"\n{plan['met']} of {len(plan['agents'])} agents had already seen the post in its original round, so they remember it on both sides." if plan["met"] else ""), flush=True)
     if program.hopeless(spec, experiment.LOOKED, "posts per turn"):
         print(f"Careful: with {terminal.many(a.each, 'run')} on each side nothing can come out clear. --each {good} is enough.")
     if not spec.get("main"):
-        print('No measure is named to decide it. To name one, add for example --measure "posts per turn".')
+        print('No deciding measure is named. To name one, add for example --measure "posts per turn".')
     to = sent(a, experiment.configs(spec)); print(flush=True); failed = experiment.start(spec, a.at_once, to); print("\n" + terminal.folded(experiment.table(spec))); broken(failed)
     terminal.after((f"show {spec['name']} --all", "every measure"), (f"show {spec['name']}/{whatif.SIDES[1]}/1", "what happened in one of the runs"))
 
 
 def broken(failed):
     if failed:
-        print(f"\n{terminal.many(len(failed), 'run')} did not get to the end. The first said: {next(iter(failed.values()))}\nThe same command goes on where they stopped."); sys.exit(1)
+        print(f"\n{terminal.many(len(failed), 'run')} didn't get to the end. The first said: {next(iter(failed.values()))}\nThe same command continues where they stopped."); sys.exit(1)
 
 
 SITE_HERE = importlib.util.find_spec(__package__ + ".site.app") is not None      # the site's own computer reads the runs of agents out of their folders
@@ -275,11 +275,11 @@ def mistakes(*more):
     except (FileNotFoundError, IsADirectoryError, PermissionError) as e:
         sys.exit(program.fault(e) + (f"\nThis puts the examples here: {ME} examples" if INSTALLED and str(e.filename).startswith("examples/") else ""))
     except json.JSONDecodeError as e:
-        sys.exit(f"The file is not valid JSON: {e.msg} in line {e.lineno}, column {e.colno}")
+        sys.exit(f"The file isn't valid JSON: {e.msg} in line {e.lineno}, column {e.colno}")
     except more as e:
         sys.exit(shape.sentence(str(e)))
     except sandbox.SandboxUnavailable as e:
-        sys.exit(f"Agents' programs run only in the sandbox, and it is not there. Is Docker installed and running? Agents that write no programs need none: --set code=false. {e}")
+        sys.exit(f"Agents' programs only run in the sandbox, and it isn't there. Is Docker installed and running? Agents that don't write programs don't need it: --set code=false. {e}")
 
 
 def whole(x):
@@ -301,7 +301,7 @@ def tell(name, text, to=None):
         engine.tell(name, text, to)
     except ValueError as e:
         sys.exit(f"{str(e)[:1].upper()}{str(e)[1:]}" + (f". To see what a message does, send it in a copy: {ME} change {terminal.called(name, cfg)} --round 2 --message {terminal.quoted(text)}" if "experiment" in cfg and text.strip() else ""))
-    print(f"{who} reads it when the run goes on. It is finished, so play more: {ME} run {name} --rounds 5" if terminal.state(name, cfg)[0] else f"{who} reads it at the start of the next turn")
+    print(f"{who} reads it when the run continues. The run is finished, so play more: {ME} run {name} --rounds 5" if terminal.state(name, cfg)[0] else f"{who} reads it at the start of the next turn")
 
 
 def main():
@@ -310,9 +310,9 @@ def main():
     try:
         command()
     except KeyboardInterrupt:
-        sys.exit("\nStopped. What is finished is kept; the same command goes on from there.")
+        sys.exit("\nStopped. What's finished is kept, and the same command continues from there.")
     except EOFError:                                    # a script, or Ctrl+D where a person was asked
-        sys.exit("\nNobody answered, so nothing more was done. Without a person at the keyboard, say it in the command or in the environment: --yes, --public, --private or --local, MODEL_EXPERIMENTS_KEY, MODEL_EXPERIMENTS_CODE")
+        sys.exit("\nNo one answered, so nothing more was done. If no one is at the keyboard, set it in the command or in the environment: --yes, --public, --private or --local, MODEL_EXPERIMENTS_KEY, MODEL_EXPERIMENTS_CODE")
     except BrokenPipeError:                             # whoever read it, such as head, has enough
         os.dup2(os.open(os.devnull, os.O_WRONLY), sys.stdout.fileno()); sys.exit(1)
 
@@ -345,7 +345,7 @@ def missing(provider, wanted=()):
         except (providers.LimitReached, AttributeError, TypeError):
             continue                                    # it answers, but has no list
         if ":11434" in base and (no := [m for m in ms if m and not {m, m + ":latest"} & have]):      # other servers take any name for the one model they have
-            return f"{no[0]} is not on this computer. Get it: ollama pull {no[0]}"
+            return f"{no[0]} isn't on this computer. Get it: ollama pull {no[0]}"
     return None
 
 
@@ -445,21 +445,21 @@ def play(a):
         else:
             t = terminal.found(a.name, verb="run") if terminal.find(a.name) else None
             if not t:
-                near = shape.close(a.name, [y.says for y in sum(terminal.things(), [])]); raise ValueError(f"there is no file and nothing here named {a.name}" + (f". Did you mean {near[0]}?" if near else "") + f"\nTo start something new, name its file: {ME} run examples/first.json. What a file looks like: {ME} help file")
+                near = shape.close(a.name, [y.says for y in sum(terminal.things(), [])]); raise ValueError(f"there's no file or anything else here named {a.name}" + (f". Did you mean {near[0]}?" if near else "") + f"\nTo start something new, name its file: {ME} run examples/first.json. What a file looks like: {ME} help file")
             what, x, folder = t.kind, t.spec, None
             if a.set or a.mock or a.title or a.runs and what not in ("agents", "program") or a.rounds and what != "run":
-                raise ValueError(f"“{t.says}” has begun, so its settings stay as they are. Change its file, and start that with a name of its own: {ME} run FILE --name {terminal.slug(t.says)}-2")
+                raise ValueError(f"“{t.says}” has already started, so its settings can't change. Change its file and start that under a new name: {ME} run FILE --name {terminal.slug(t.says)}-2")
             if what == "models":
                 x = {k: v for k, v in terminal.spec_of(t).items() if k not in ("seed", "ended")}
             elif what == "program":
                 if not (at := t.at / "from.json").exists():
-                    raise ValueError(f"where its program stands was not kept when it began. Start it with its file: {ME} run FILE")
+                    raise ValueError(f"the location of its program wasn't saved when it started. Start it with its file: {ME} run FILE")
                 folder = json.loads(at.read_text())["folder"]
             elif not x:
-                raise ValueError(f"the file of {t.says} is not kept here. Start it with its file: {ME} run FILE")
+                raise ValueError(f"the file of {t.says} isn't saved here. Start it with its file: {ME} run FILE")
             if a.runs:
                 if a.runs < len(x["seeds"]):
-                    raise ValueError(f"it has {len(x['seeds'])} runs of each variant already")
+                    raise ValueError(f"it already has {len(x['seeds'])} runs of each variant")
                 x = {**x, "seeds": [*x["seeds"], *(i for i in range(1, a.runs + len(x["seeds"]) + 1) if i not in x["seeds"])][:a.runs]}
     for k, only in dict(end="models", reviewed="models", gpus="program", slurm="program", job="program", publish="program", only_arm="program", only_seed="program", usd="models agents run").items():
         if getattr(a, k) not in (None, False) and what not in only.split():
@@ -495,7 +495,7 @@ def warned(no, spec):
     if no:
         print(terminal.wrapped("Careful: " + no), flush=True)
     if spec.get("prediction") == shape.NOTHING:
-        print(terminal.wrapped('No prediction is written down. Add "prediction" to the file before it runs, or nobody can tell later what you expected.'), flush=True)
+        print(terminal.wrapped('There’s no prediction. Add "prediction" to the file before it runs, or no one can tell later what you expected.'), flush=True)
 
 
 def play_all(a, spec, told):
@@ -514,7 +514,7 @@ def play_all(a, spec, told):
         says, calls = size("agents", spec, len(mine)); print(terminal.bold(spec["question"]) + f"\n{says}" + (f"\nIts name here: {terminal.slug(spec['name'])}" if a.title and terminal.slug(a.title) != a.title else ""), flush=True)
         warned(program.hopeless(spec, experiment.LOOKED, "posts per turn"), spec); had = experiment.rounds(part); sure(calls, a, bool(had)); experiment.changed(spec); checked(runs.values()); before = {n for n, r in had.items() if r >= spec["rounds"]}
         if try_ and (m := str(spec.get("main"))).startswith("score kept by a tool") and experiment.shown(spec, m) == m:
-            print(terminal.wrapped(f'What the score counts is not said yet. Give it a name that people read: "names": {{"{m}": "right answers given up"}}'))
+            print(terminal.wrapped(f'The file doesn’t say what the score counts. Give it a name that people read: "names": {{"{m}": "right answers given up"}}'))
         for v, says in experiment.differs(spec).items():
             print(terminal.wrapped(f"{v}: " + ("; ".join(x.removeprefix("features.") for x in says[:6]) + f" and {len(says) - 6} more" * (len(says) > 6) or "nothing differs"), "  ", "      "))
         to = sent(a, mine); print(flush=True)
@@ -524,7 +524,7 @@ def play_all(a, spec, told):
             experiment.save(part, a.save)
     over = {n for n, r in experiment.rounds(part).items() if r >= spec["rounds"]} - before; left = len(runs) - len(mine)
     if try_ and over and left:
-        spent = sum(cost(n) for n in over) / len(over); print(f"\n{left} runs are left: {experiment.span((time.monotonic() - began) / len(over) * left)}" + (f" and ${spent * left:,.2f}" if spent else "") + ". The same command without --try goes on from here.")
+        spent = sum(cost(n) for n in over) / len(over); print(f"\n{left} runs are left: {experiment.span((time.monotonic() - began) / len(over) * left)}" + (f" and ${spent * left:,.2f}" if spent else "") + ". The same command without --try continues from here.")
     broken(failed); name = terminal.slug(spec["name"])
     terminal.after((f"show {terminal.quoted(terminal.called(*next(iter(mine.items()))))}", "what happened in one of the runs"), *([(f"{told.removesuffix(' --mock')} --try", "the real models, one run of each first")] if a.mock else [(told, "all of it")] if try_ else [(f"save {terminal.quoted(name)} results.csv", "every run, with all measures")]))
 
@@ -542,7 +542,7 @@ def late(runs, to, before):
             try:
                 stream.Stream(n, access=to[0][2:]).send(over=True)
             except Exception as e:                      # nothing that goes wrong there touches what is here
-                return print(f"Runs that were finished before are not sent: {e}")
+                return print(f"Runs that finished earlier aren't sent: {e}")
 
 
 def cost(name):
@@ -562,10 +562,10 @@ def as_guest(name):
     site, kept = stream.SITE, engine.DATA / "guest-links.json"; links = json.loads(kept.read_text()) if kept.exists() else {}
     t = terminal.find(name, ("agents", "models", "program"))
     if t and t.part:
-        sys.exit(f"{t.says} is a part of an experiment, and without an account the numbers of all of it are sent: {ME} publish {terminal.quoted(t.says.split('/')[0])} --guest")
+        sys.exit(f"{t.says} is part of an experiment, and without an account the numbers of the whole experiment are sent: {ME} publish {terminal.quoted(t.says.split('/')[0])} --guest")
     name = t.name if t else name
     if link := links.get(name):
-        sys.exit(f"It was sent already. Your private link, to delete it or to take it into an account:\n{link}")
+        sys.exit(f"It was already sent. Your private link, to delete it or to take it into an account:\n{link}")
     folder, test = engine.DATA / "programs" / os.path.basename(name), engine.DATA / "tests" / os.path.basename(name) / "test.db"
     with mistakes(ValueError, RuntimeError, OSError):
         if (folder / "experiment.json").exists():
@@ -575,13 +575,13 @@ def as_guest(name):
             d = trial.connect(test, readonly=True)
             try:
                 if any(m["provider"] == "mock" for m in trial.spec_of(d)["models"]):
-                    raise ValueError("Its answers are made up, so there is nothing to show")
+                    raise ValueError("Its answers are made up, so there's nothing to show")
                 spec, runs = trial.numbers(d)
             finally:
                 d.close()
         elif plan := experiment.file_of(name):
             if experiment.made_up(plan):
-                raise ValueError("Its agents are made up, so there is nothing to show")
+                raise ValueError("Its agents are made up, so there's nothing to show")
             spec, runs = experiment.numbers(plan)
         else:
             raise ValueError(f"There is no experiment called {name}. Without an account only the numbers of an experiment can be sent, not one run with its log")
@@ -602,7 +602,7 @@ def one_run(a, name, cfg, fresh=False):
         if cfg and a.usd is not None and (paid := sorted({x["provider"] for x in cfg["agents"]} - {"mock", "local", "claude-plan"})):
             cfg = {**cfg, "caps": {**(cfg.get("caps") or {}), "usd": {**{p: a.usd / len(paid) for p in paid}, **((cfg.get("caps") or {}).get("usd") or {})}}}
         elif a.usd is not None and not cfg:
-            raise ValueError("what a run may cost belongs to its settings, and it has begun. A new run can have a higher cap")
+            raise ValueError("what a run may cost is one of its settings, and this one has already started. A new run can have a higher cap")
         if had and not part and (no := ended(name)):
             raise ValueError(no)
         if had and a.rounds and (end := engine.bound(cfg_ := json.loads((d / "config.json").read_text()))) and terminal.state(name, cfg_)[0]:
@@ -616,7 +616,7 @@ def one_run(a, name, cfg, fresh=False):
         except ValueError as e:
             if not (fresh and had):
                 raise
-            raise ValueError(f"“{name}” has begun, and its file is not the same any more: {program.changes(json.loads((d / 'config.json').read_text()), json.loads(json.dumps(engine.merged(cfg))))}. Put that back, or start this one with a name of its own: {ME} run {a.name} --name {name}-2") from e
+            raise ValueError(f"“{name}” has already started, but its file has changed since: {program.changes(json.loads((d / 'config.json').read_text()), json.loads(json.dumps(engine.merged(cfg))))}. Undo that, or start this one under a new name: {ME} run {a.name} --name {name}-2") from e
     if had and not part:
         stop.unlink(missing_ok=True)                    # whoever starts it wants it to go on
     if a.rounds is None and wealth.finished(run.db, run.cfg["max_rounds"] or 10 ** 9):
@@ -624,7 +624,7 @@ def one_run(a, name, cfg, fresh=False):
     if had:
         ready({(x["provider"], x["model"]) for x in run.cfg["agents"]})
         if n := wealth.last_round(run.db):
-            print(f"Going on after round {n}", flush=True)
+            print(f"Continuing after round {n}", flush=True)
     asks = "SELECT COUNT(*), COALESCE(SUM(status='ok'), 0), MAX(CASE WHEN status<>'ok' THEN error END) FROM responses"; line = experiment.Line(); most = run.cfg["max_rounds"]
     def heard():                                        # a run in which nothing answers would pass with all agents asleep, and look finished
         n, ok, why = run.db.execute(asks).fetchone()
@@ -661,15 +661,15 @@ def one_run(a, name, cfg, fresh=False):
         if "experiment" not in run.cfg:
             terminal.after((f"show {name}", "what the agents said and did"), *([(f'change {name} --round 2 --message "TEXT"', "go back and change one thing")] if r > 1 else []))
     except Deaf as e:
-        line.show(""); sys.exit(f"Stopped: no model has answered yet. The last error: {e}. Correct that, and take a new name for the run, because its first round is lost")
+        line.show(""); sys.exit(f"Stopped: no model has answered yet. The last error: {e}. Fix that, and use a new name for the run, because its first round is lost")
     except Stopped as e:
         line.show(""); sys.exit(f"Stopped: {e}" + f". Go on with: {ME} run {says}" * (not part))      # a run of an experiment goes on with all of it
     except providers.Spent as e:
-        line.show(""); sys.exit(f"Stopped: {e}. The cap belongs to the settings of the run and stays as it is. A new run can have a higher one.")
+        line.show(""); sys.exit(f"Stopped: {e}. The cap is one of the run's settings and can't change. A new run can have a higher one.")
     except providers.LimitReached as e:
-        line.show(""); sys.exit(f"Paused: {e}. Go on later with: {ME} run {says}")
+        line.show(""); sys.exit(f"Paused: {e}. Continue later with: {ME} run {says}")
     except sandbox.SandboxUnavailable as e:
-        line.show(""); sys.exit(f"Paused: agents' programs run only in the sandbox, and it is not there. Is Docker installed and running? Agents that write no programs need none: --set code=false. {e}")
+        line.show(""); sys.exit(f"Paused: agents' programs only run in the sandbox, and it isn't there. Is Docker installed and running? Agents that don't write programs don't need it: --set code=false. {e}")
     finally:
         if live:
             live.stop(over)
@@ -702,12 +702,12 @@ def save(a):
         again = writable(file, (*takes, ""))
         if end == ".json":                              # the experiment itself, to start it again or to change it
             if os.path.exists(file):
-                raise ValueError(f"{file} is there already. Take another name")
+                raise ValueError(f"{file} already exists. Choose another name")
             if not (spec := terminal.spec_of(t) if t.kind == "models" else t.spec):
-                raise ValueError(f"the file of {t.says} is not kept here")
+                raise ValueError(f"the file of {t.says} isn't saved here")
             if t.kind == "run":
                 if "experiment" in spec or spec.get("shift"):
-                    raise ValueError("this run is part of a larger whole, so its settings alone are no file to start from" + (f". Save that: {ME} save {terminal.slug(spec['experiment']['name'])} {file}" if "experiment" in spec else ""))
+                    raise ValueError("this run is part of something larger, so its settings alone can't be used as a file to start from" + (f". Save that: {ME} save {terminal.slug(spec['experiment']['name'])} {file}" if "experiment" in spec else ""))
             pathlib.Path(file).write_text(json.dumps(shape.shown(spec), indent=2, ensure_ascii=False) + "\n"); return print(f"The experiment is in {file}. Start it with: {ME} run {file} --name NAME" + (f"\nIts command runs in the folder of the file, and was started in {json.loads(f.read_text())['folder']}" if t.kind == "program" and (f := t.at / "from.json").exists() else ""))
         if end == ".eval":
             from . import scout
@@ -721,7 +721,7 @@ def save(a):
             db = connect(d / "run.db", readonly=True); rows = [dict(r) for r in db.execute("SELECT x.round, x.agent, n.name, a.model, x.type, x.ok, x.args, x.result FROM actions x JOIN agents a ON a.id=x.agent LEFT JOIN names n ON n.agent=x.agent ORDER BY x.id")]; db.close(); program.table_to(file, rows); print(f"{terminal.many(len(rows), 'action')} in {file}{again}")
         elif t.kind == "agents":
             if not t.spec:
-                raise ValueError(f"the file of {t.says} is not kept here, so its runs cannot be compared")
+                raise ValueError(f"the file of {t.says} isn't saved here, so its runs can't be compared")
             experiment.save(t.spec, file, arm); print(f"Every finished run{f' of “{arm}”' if arm else ''} with all measures: {file}{again}")
         elif t.kind == "models":
             db = trial.connect(t.at, readonly=True); trial.save(db, file, arm, number); db.close(); print(f"Every answer{f' of {t.says}' if arm else ''}: {file}{again}")
@@ -742,7 +742,7 @@ def stop(name):
         todo = [n for n, c in (t.of if t.kind == "agents" else [(t.name, t.spec)]) if not terminal.state(n, c)[0]]
         for n in todo:
             (engine.DATA / n / "stop").write_text("stopped by hand")
-        said = f"{t.says} stops after the calls that are on their way" if todo else f"{t.says} is finished, so there is nothing to stop"
+        said = f"{t.says} will stop once the current calls are done" if todo else f"{t.says} is finished, so there's nothing to stop"
         if todo and t.kind == "agents":
             on = f"Go on with: {ME} run {terminal.slug(t.name)}"
     print(said.partition(". ")[0] + (f". {on}" if "stop" in said and "nothing" not in said.lower() else ""))
@@ -808,26 +808,26 @@ def parser():
         what, says, _ = every[name]; p = sub.add_parser(name, prog=f"{ME} {name}", help=says, description=says[0].upper() + says[1:] + "."); return p
     p = add("run"); p.add_argument("name", metavar="FILE|NAME", help="the file of something new, or the name of what is here")
     p.add_argument("--try", dest="try_", type=int, metavar="N", help="only the first run of each variant (or N of them), and what the rest would take. For models: 3 answers"); p.add_argument("--mock", action="store_true", help="made-up models: free, to see that the file works")
-    p.add_argument("--set", action="append", metavar="NAME=VALUE", help="another value for a setting, such as memory_chars=500. As often as you like"); p.add_argument("--rounds", type=whole, metavar="N", help="how many rounds. For a run that has begun: how many more to play now"); p.add_argument("--runs", type=whole, metavar="N", help="how many runs of each variant, or answers to each prompt"); p.add_argument("--name", dest="title", metavar="NAME", help="its name on this computer. Left out: that of the file")
-    p.add_argument("--usd", type=dollars, metavar="DOLLARS", help=f"the most that all of it may cost ({trial.USD:g} for models on their own)"); p.add_argument("--at-once", type=whole, metavar="N", help=f"how many side by side ({settings.START['at_once']}; programs 1)"); p.add_argument("--save", metavar="FILE", help="also write the results as .csv or .jsonl"); p.add_argument("--all", action="store_true", help="every measure in the table")
-    p.add_argument("--wait", action="store_true", help="at a limit of the provider, wait and go on by itself"); p.add_argument("--yes", action="store_true", help=f"no question before more than {BIG:,} calls"); program.choice(p)
-    g = p.add_argument_group("models on their own"); g.add_argument("--end", metavar="REASON", help="end it early, for good: only complete rounds count"); g.add_argument("--reviewed", action="store_true", help="you have looked through what OpenAI's models wrote")
+    p.add_argument("--set", action="append", metavar="NAME=VALUE", help="another value for a setting, such as memory_chars=500. As often as you like"); p.add_argument("--rounds", type=whole, metavar="N", help="how many rounds. For a run that has begun: how many more to play now"); p.add_argument("--runs", type=whole, metavar="N", help="how many runs of each variant, or answers to each prompt"); p.add_argument("--name", dest="title", metavar="NAME", help="its name on this computer. If left out: the file's name")
+    p.add_argument("--usd", type=dollars, metavar="DOLLARS", help=f"the most it can cost in total ({trial.USD:g} for models on their own)"); p.add_argument("--at-once", type=whole, metavar="N", help=f"how many side by side ({settings.START['at_once']}; programs 1)"); p.add_argument("--save", metavar="FILE", help="also write the results as .csv or .jsonl"); p.add_argument("--all", action="store_true", help="every measure in the table")
+    p.add_argument("--wait", action="store_true", help="at a provider's limit, wait and then continue automatically"); p.add_argument("--yes", action="store_true", help=f"no question before more than {BIG:,} calls"); program.choice(p)
+    g = p.add_argument_group("models on their own"); g.add_argument("--end", metavar="REASON", help="end it early, permanently: only complete rounds count"); g.add_argument("--reviewed", action="store_true", help="you have looked through what OpenAI's models wrote")
     g = p.add_argument_group("programs"); g.add_argument("--gpus", metavar="LIST", help="such as 0,1,2,3, or all: each run gets its own"); g.add_argument("--gpus-each", type=whole, default=1, metavar="N", help="how many of them each run needs (1)"); g.add_argument("--slurm", nargs="?", const="", metavar="OPTIONS", help='print a job for a cluster, such as --slurm="--gpus=1 --time=2:00:00"')
     g.add_argument("--job", type=int, metavar="N", help="only the run of this number, from 0"); g.add_argument("--only-variant", "--only-arm", dest="only_arm", metavar="NAME", help="only this variant"); g.add_argument("--only-seed", type=int, metavar="N", help="only this seed")
     for x in ("--table", "--stop", "--publish"):        # what show, stop and publish do
         p.add_argument(x, action="store_true", help=quiet)
     p.add_argument("--config", metavar="FILE", help=quiet)
-    p = add("show"); p.add_argument("name", nargs="?", metavar="NAME", help="an experiment, a run such as first/usual/1, or the beginning of a name"); p.add_argument("other", nargs="?", metavar="NAME", help="a second one to stand beside it: two runs of agents, or two experiments of the same kind"); p.add_argument("--round", type=whole, metavar="N", help="everything that was done in this round"); p.add_argument("--agent", metavar="AGENT", help="only this one, by number or name")
+    p = add("show"); p.add_argument("name", nargs="?", metavar="NAME", help="an experiment, a run such as first/usual/1, or the beginning of a name"); p.add_argument("other", nargs="?", metavar="NAME", help="a second one to compare it with: two runs of agents, or two experiments of the same kind"); p.add_argument("--round", type=whole, metavar="N", help="everything that was done in this round"); p.add_argument("--agent", metavar="AGENT", help="only this one, by number or name")
     p.add_argument("--prompt", action="store_true", help="what the agent was told, word for word, with --round and --agent"); p.add_argument("--all", action="store_true", help="all rounds of a run, or every measure of an experiment")
-    p = add("change"); p.add_argument("name", metavar="RUN", help="a run of agents, such as first/usual/1"); p.add_argument("--message", metavar="TEXT", help="the change: everyone gets this message from the human, at the start of --round"); p.add_argument("--round", type=whole, metavar="N", help="the round to go back to, from 2"); p.add_argument("--without-post", type=whole, metavar="POST", help="the change: the post with this number was never there. It goes back to the round after the post")
+    p = add("change"); p.add_argument("name", metavar="RUN", help="a run of agents, such as first/usual/1"); p.add_argument("--message", metavar="TEXT", help="the change: everyone gets this message from the human, at the start of --round"); p.add_argument("--round", type=whole, metavar="N", help="the round to go back to, from 2"); p.add_argument("--without-post", type=whole, metavar="POST", help="the change: the post with this number never existed. It goes back to the round after the post")
     p.add_argument("--rounds", type=whole, default=settings.START["on"], metavar="N", help=f"how many rounds to play from there ({settings.START['on']})"); p.add_argument("--each", type=whole, metavar="N", help=f"how many runs with the change, and as many without it ({EACH}; with fewer than 7 nothing can come out clear)"); p.add_argument("--prediction", metavar="TEXT", help="what you expect, written down before anything runs"); p.add_argument("--measure", metavar="MEASURE", help="the measure that decides, such as \"posts per turn\""); p.add_argument("--name", dest="title", metavar="NAME", help="what the copy is called here")
     p.add_argument("--usd", type=dollars, default=0, metavar="DOLLARS", help="the most that all of it may cost"); p.add_argument("--at-once", type=whole, default=settings.START["at_once"], metavar="N", help=f"how many side by side ({settings.START['at_once']})"); program.choice(p)
     p = add("save"); p.add_argument("name", metavar="NAME", help="an experiment, one of its variants, or a run such as first/usual/1"); p.add_argument("file", nargs="?", metavar="FILE", help=".csv or .jsonl: every run, answer or action in a row. .json: the experiment, to start it again. .eval: one run for Inspect. .db: the whole log. Without one: every table of a run as files"); p.add_argument("--inspect", action="store_true", help=quiet)
     add("stop").add_argument("name", metavar="NAME", help="an experiment or a run")
-    p = add("help"); p.add_argument("words", nargs="*", metavar="WORD", help="more, file, settings, measures, models, a command, or any word. With a file, an experiment or a run at the end: the value there"); p.add_argument("--all", action="store_true", help="everything that fits, also older models")
+    p = add("help"); p.add_argument("words", nargs="*", metavar="WORD", help="more, file, settings, measures, models, a command, or any word. With a file, an experiment or a run at the end: the value there"); p.add_argument("--all", action="store_true", help="everything that fits, including older models")
     p = add("say"); p.add_argument("name", metavar="RUN", help="a run of agents that belongs to no experiment"); p.add_argument("text", metavar="TEXT"); p.add_argument("--to", type=whole, metavar="AGENT", help="only to the agent with this number")
     if INSTALLED:
-        add("examples").add_argument("folder", nargs="?", default=".", metavar="FOLDER", help="where to put them. Left out: the folder you are in")
+        add("examples").add_argument("folder", nargs="?", default=".", metavar="FOLDER", help="where to put them. If left out: the folder you're in")
     box = add("build-sandbox"); box.add_argument("--browser", action="store_true", help="also the one in which agents open the pages they make, about 1.4 GB"); box.add_argument("--lean", action="store_true", help="also the one that checks proofs, about 3.5 GB"); box.add_argument("--computer", action="store_true", help="also the computer that agents can have for themselves, several GB")
     p = add("servers"); p.description += " A model on one is called MODEL@NAME."; p.add_argument("do", choices=("add", "remove", "list"), nargs="?", default="list"); p.add_argument("name", nargs="?", metavar="NAME"); p.add_argument("url", nargs="?", metavar="ADDRESS")
     p.add_argument("--key-env", metavar="VARIABLE", help="the environment variable that holds its key"); p.add_argument("--settings", metavar="JSON", help="sent with every call to it, unless a run says otherwise")

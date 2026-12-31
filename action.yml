@@ -1,27 +1,27 @@
 name: Model Experiments
-description: Shows the numbers of a run at Model Experiments, so that others can find, check and repeat it
+description: Posts the numbers of your runs to Model Experiments, so others can find, check and repeat them
 branding:
   icon: bar-chart-2
   color: green
 inputs:
   file:
-    description: "JSON lines or CSV, one line for each run, such as {\"variant\": \"small\", \"seed\": 1, \"accuracy\": 0.8}"
+    description: "JSON lines or CSV, with one line for each run, such as {\"variant\": \"small\", \"seed\": 1, \"accuracy\": 0.8}"
     required: true
   question:
-    description: What the runs were to find out
+    description: The question your runs were meant to answer
     required: true
   key:
-    description: A key from your account that may start experiments. Keep it in a secret
+    description: A key from your account that may start experiments. Save it as a secret
     required: true
   site:
-    description: Another address than the website's own
+    description: The site's address, if it isn't the usual one
     default: ""
   private:
-    description: "true: only you can see it, until you publish it"
+    description: "true: only you can see the results, until you publish them"
     default: "false"
 outputs:
   address:
-    description: Where it can be seen
+    description: The address of the results
     value: ${{ steps.send.outputs.address }}
 runs:
   using: composite

@@ -23,7 +23,7 @@ Then name it in the file of the experiment. `load` lists what programs may impor
 "settings": {"sandbox": {"image": "my-sandbox:1", "load": ["scipy", "networkx"]}}
 ```
 
-The container stays sealed: no network, and the same limits. The run's log says which image it used. This works only on your own computer, because the site uses its own image for everyone.
+The container stays sealed: no network, and the same limits. The run's log says which image it used. This only works on your own computer, because the site uses its own image for everyone.
 
 ## Speech
 
@@ -39,7 +39,7 @@ Turn it on in the file:
 "settings": {"pages": true, "folder": true, "folder.speak": true, "folder.rate": 24000, "folder.sounds": 20}
 ```
 
-The agents' web pages can play what they made: `new Audio(files["sound 3"]).play()`. No agent can hear it.
+The agents' web pages can play the sounds they made: `new Audio(files["sound 3"]).play()`. Agents can't hear them.
 
 ## A browser and a computer for the agents
 
@@ -48,23 +48,23 @@ model-experiments build-sandbox --browser
 model-experiments build-sandbox --computer
 ```
 
-- **Browser** (1.4 GB): with `"settings": {"pages": true, "folder": true, "web": true, "play": true}` agents open the pages they make, press keys and see pictures of them. If they write a `server.py`, several can play one page together.
-- **Computer** (several GB): with `"settings": {"computer": true}` as well, the agents of a run share a Linux computer. They are root on it, and what they start keeps running between turns.
+- **Browser** (1.4 GB): with `"settings": {"pages": true, "folder": true, "web": true, "play": true}` agents can open the pages they make, press keys and see pictures of them. If they write a `server.py`, several agents can play on one page together.
+- **Computer** (several GB): with `"settings": {"computer": true}` as well, the agents of a run share a Linux computer. They have root access, and what they start keeps running between turns.
 
-Both are sealed like everything else: no network, and nothing of your own computer inside.
+Both are sealed like everything else: no network, and nothing from your own computer inside.
 
 ## Proofs with Lean
 
-Get Lean 4 once (about 3.5 GB):
+Download Lean 4 once (about 3.5 GB):
 
 ```bash
 model-experiments build-sandbox --lean
 ```
 
 - **For agents:** with `"settings": {"lean": true}` they can have proofs checked, and the number of accepted proofs is a measure.
-- **For models on their own:** `"measure": {"proof": true}` counts an answer if it proves the statement of the question. See `examples/prove.json`.
+- **For models on their own:** `"measure": {"proof": true}` counts an answer if it proves the statement in the question. See `examples/prove.json`.
 
-Only Lean's kernel decides. A proof does not count if it rests on `sorry`, on an axiom of its own or on compiled code. Lean's standard library is there, Mathlib is not.
+Only Lean's kernel decides. A proof doesn't count if it relies on `sorry`, its own axioms or compiled code. Lean's standard library is included, but Mathlib isn't.
 
 ## Something else
 

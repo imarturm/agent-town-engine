@@ -36,7 +36,7 @@ def trackio(project):
     try:
         cols = {r[1] for r in d.execute("PRAGMA table_info(metrics)")}
         if not {"run_name", "step", "metrics"} <= cols:
-            raise program.Bad(f"{f} is not a file of Trackio, or of a version that is not known here")
+            raise program.Bad(f"{f} isn't a Trackio file, or comes from an unknown version")
         key = "run_id" if "run_id" in cols else "run_name"; runs = {}
         for i, name, step, m in d.execute(f"SELECT {key}, run_name, step, metrics FROM metrics ORDER BY id"):
             runs.setdefault(i, dict(name=name, settings={}, rows=[]))["rows"].append((step, flat(json.loads(m))))
@@ -65,7 +65,7 @@ def asker():
         except (OSError, netrc.NetrcParseError):
             pass
     if not key:
-        raise program.Bad("You are not signed in to Weights & Biases here. Run: wandb login")
+        raise program.Bad("You aren't signed in to Weights & Biases here. Run: wandb login")
     head = {"Content-Type": "application/json", "Authorization": "Basic " + base64.b64encode(f"api:{key}".encode()).decode()}
 
     def ask(query, **given):
@@ -74,11 +74,11 @@ def asker():
             with urllib.request.build_opener(Stay).open(r, timeout=60) as x:
                 v = json.load(x)
         except urllib.error.HTTPError as e:
-            raise program.Bad(f"Weights & Biases answered {e.code}" + (". Its key was not accepted" if e.code in (401, 403) else "")) from None
+            raise program.Bad(f"Weights & Biases answered {e.code}" + (". Its key wasn't accepted" if e.code in (401, 403) else "")) from None
         except (OSError, ValueError):
-            raise program.Bad("Weights & Biases could not be asked") from None
+            raise program.Bad("Weights & Biases couldn't be reached") from None
         if v.get("errors") or not v.get("data"):
-            raise program.Bad("Weights & Biases refused the question: " + str((v.get("errors") or [{}])[0].get("message", "no answer"))[:200])
+            raise program.Bad("Weights & Biases refused the request: " + str((v.get("errors") or [{}])[0].get("message", "no answer"))[:200])
         return v["data"]
     return ask
 
@@ -96,7 +96,7 @@ def wandb(path, curves=(), ask=None):
     while True:
         p = ask(RUNS, project=project, entity=entity, cursor=cursor, n=PAGE)["project"]
         if not p:
-            raise program.Bad(f"Weights & Biases knows no project {path} that you may open")
+            raise program.Bad(f"Weights & Biases has no project {path} that you can open")
         for e in p["runs"]["edges"]:
             n = e["node"]; load = lambda s: json.loads(s) if isinstance(s, str) and s else s or {}
             said = {k: v["value"] if isinstance(v, dict) and "value" in v else v for k, v in load(n["config"]).items() if k != "_wandb"}
@@ -123,7 +123,7 @@ def mlflow(name, curves=(), ask=None):
     elif at.startswith("sqlite:///"):
         got = mlflow_file(name, pathlib.Path(at[len("sqlite:///"):]))
     elif "://" in at and not at.startswith("file://"):
-        raise program.Bad(f"MLflow keeps its runs at {at.split('://')[0]}://, which is not read directly. Start its server with mlflow server, and set MLFLOW_TRACKING_URI to the address of that")
+        raise program.Bad(f"MLflow keeps its runs at {at.split('://')[0]}://, which can't be read directly. Start its server with mlflow server, and set MLFLOW_TRACKING_URI to its address")
     else:
         got = mlflow_folder(name, pathlib.Path(urllib.parse.unquote(urllib.parse.urlsplit(at).path) if at.startswith("file:") else at))
     above = {r["above"] for r in got}; out = []
@@ -162,7 +162,7 @@ def mlflow_file(name, f):
             runs[r]["rows"].append((k, math.nan if none else v, s, t))
         return list(runs.values())
     except sqlite3.DatabaseError as e:
-        raise program.Bad(f"{f} is not a file of MLflow, or of a version that is not known here: {e}") from None
+        raise program.Bad(f"{f} isn't an MLflow file, or comes from an unknown version: {e}") from None
     finally:
         d.close()
 
@@ -207,7 +207,7 @@ def mlflow_asker(base):
                 return {}
             raise program.Bad(f"The MLflow server answered {e.code}" + (". Set MLFLOW_TRACKING_TOKEN, or MLFLOW_TRACKING_USERNAME and MLFLOW_TRACKING_PASSWORD" if e.code in (401, 403) else "")) from None
         except (OSError, ValueError):
-            raise program.Bad(f"The MLflow server at {urllib.parse.urlsplit(base).hostname} could not be asked") from None
+            raise program.Bad(f"The MLflow server at {urllib.parse.urlsplit(base).hostname} couldn't be reached") from None
     return ask
 
 
@@ -251,7 +251,7 @@ def table(file, by=()):
     try:
         rs = list(csv.DictReader(lines, delimiter=max("\t;,", key=lines[0].count) if lines else ",")) if f.suffix.lower() in (".csv", ".tsv") else json.loads(s) if s.lstrip().startswith("[") else [json.loads(l) for l in s.splitlines() if l.strip()]
     except ValueError as e:
-        raise program.Bad(f"{f.name} cannot be read: {e}") from None
+        raise program.Bad(f"{f.name} can't be read: {e}") from None
     if not rs or not all(isinstance(r, dict) for r in rs):
         raise program.Bad(f"{f.name} has no runs: it needs a line for each, such as {{\"variant\": \"small\", \"seed\": 1, \"accuracy\": 0.8}}")
     rs = [{k: number(v) for k, v in flat(r).items() if k is not None} for r in rs]
@@ -282,7 +282,7 @@ def made(run, only=()):
 def experiment(runs, question, by=(), only=(), code=None, note=None):
     """(the experiment, its runs, what to tell). Runs are of one variant if the settings in by are the same, or else if they are in one group, or have one name."""
     if not runs:
-        raise program.Bad("There are no runs in it")
+        raise program.Bad("It has no runs")
     lack = [k for k in by if not any(k in r["settings"] for r in runs)]
     if lack:
         raise program.Bad(f"No run has a setting called {lack[0]}. There are: {', '.join(sorted({k for r in runs for k in r['settings']}))[:400]}")
@@ -301,7 +301,7 @@ def experiment(runs, question, by=(), only=(), code=None, note=None):
         used.add((arm, seed)); numbers, curves, broken = made(r, only)
         out.append(dict(arm=arm, seed=seed, state=r.get("state", "ok") if numbers or broken else "failed", numbers=numbers, curves=curves, **({"broken": broken} if broken else {})))
     if unnamed and len(arms) > 1 and len(runs) > len(arms):      # runs with one seed are compared as a pair, so it has to be said how they came to it
-        told.append(f"{unnamed} of {len(runs)} runs name no seed that is a whole number, so they are numbered in their order, and the first of each variant are compared with each other")
+        told.append(f"{unnamed} of {len(runs)} runs don't name a whole number as their seed, so they're numbered in order, and the first of each variant are compared with each other")
     words, many = {}, [r["name"] for r in runs if sum(step is None for step, _ in r["rows"]) > 1]      # a number that is not read is named
     for r in runs:
         for _, m in r["rows"]:
@@ -314,14 +314,14 @@ def experiment(runs, question, by=(), only=(), code=None, note=None):
     if any(len({k[:60] for _, m in r["rows"] for k, v in m.items() if type(v) in (int, float) and (not only or k in only)}) > program.NUMBERS for r in runs):
         told.append(f"A run keeps {program.NUMBERS} numbers, and some have more: choose them with --only")
     if len(arms) > 1 and len(arms) == len(runs) and not by:
-        told.append("Every run is a variant of its own. To compare settings, name them, such as --by lr")
+        told.append("Every run is its own variant. To compare settings, name them, such as --by lr")
     spec = program.check({k: v for k, v in dict(question=question, arms=arms, seeds=list(dict.fromkeys(r["seed"] for r in out)), code=code, note=note).items() if v})
     return spec, [program.result(r, spec) for r in out], told
 
 
 def options(p):
     p.add_argument("source", choices=("trackio", "wandb", "mlflow", "file")); p.add_argument("what", help="the project, ENTITY/PROJECT, the experiment, or the file")
-    p.add_argument("--question", help="what these runs were to find out"); p.add_argument("--by", default="", metavar="SETTINGS", help="the settings that set the variants apart, such as lr,width")
+    p.add_argument("--question", help="what these runs were meant to find out"); p.add_argument("--by", default="", metavar="SETTINGS", help="the settings that set the variants apart, such as lr,width")
     p.add_argument("--only", default="", metavar="NUMBERS", help="only these numbers, such as loss,accuracy"); p.add_argument("--curves", default="", metavar="NUMBERS", help="wandb and a server of MLflow: also the curves of these numbers")
     p.add_argument("--code", help="the address of the code, beginning with https://"); p.add_argument("--note"); program.choice(p, ("public", "private")).add_argument("--guest", dest="share", action="store_const", const="guest", help=program.GUEST)
 
@@ -351,4 +351,4 @@ def main(a, site=None, key=None, log=print):
 
 
 if __name__ == "__main__":
-    ap = argparse.ArgumentParser(description="Bring runs that another tool kept to Model Experiments."); options(ap); main(ap.parse_args())
+    ap = argparse.ArgumentParser(description="Bring runs from another tool to Model Experiments."); options(ap); main(ap.parse_args())

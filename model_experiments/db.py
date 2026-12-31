@@ -173,7 +173,7 @@ def config_of(x):
 
 def outdated(db):
     """Why this run can be read and not continued, or None. Until 24 December 2026 agents were told of a town, with other names for some actions."""
-    return "its agents were told other words than agents are today, so it can be read but not continued. Start a new run with its settings" if (one(db, "SELECT value FROM meta WHERE key='system_prompt'") or "").startswith("You are an AI agent in Agent Town") else None
+    return "its agents were given different wording from today's, so it can be read but not continued. Start a new run with its settings" if (one(db, "SELECT value FROM meta WHERE key='system_prompt'") or "").startswith("You are an AI agent in Agent Town") else None
 
 
 def fit(db):

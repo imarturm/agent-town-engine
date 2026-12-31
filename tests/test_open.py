@@ -1,5 +1,5 @@
 """The command line of the open engine, from start to end with the free mock model: a run, a what-if, an experiment, the files that come out."""
-import importlib.util, json, os, pathlib, subprocess, sys, tempfile, time, unittest, zipfile
+import importlib.util, json, os, pathlib, signal, subprocess, sys, tempfile, time, unittest, zipfile
 from unittest import mock
 
 HERE = pathlib.Path(__file__).resolve().parent.parent
@@ -19,7 +19,7 @@ class CommandLine(unittest.TestCase):
 
     def test_a_run_what_if_and_inspect_file(self):
         self.assertIn("Finished round 4", self.new_run("run", "first", "--config", self.data / "a.json"))
-        for bad, says in ((["none", "--message", "x", "--round", 2], "There is nothing named none"), (["first", "--message", "x", "--round", 9], "never had a round 9"), (["first"], "Say what to change")):
+        for bad, says in ((["none", "--message", "x", "--round", 2], "There is nothing named none"), (["first", "--message", "x", "--round", 9], "never got to round 9"), (["first"], "Say what to change")):
             self.assertIn(says, self.new_run("change", *bad, fails=True))
         out = self.new_run("change", "first", "--message", "Hello all", "--round", 3, "--rounds", 2, "--each", 1, "--prediction", "Nothing changes much.")
         self.assertRegex(out, r"  changed +\S+ "); self.assertIn("Nothing changes much.", out)
@@ -33,9 +33,9 @@ class CommandLine(unittest.TestCase):
         d = self.data; (d / "broken.json").write_text('{"seed": 1,}'); (d / "typo.json").write_text(json.dumps(dict(agents=AGENTS, turnover_evry=3))); (d / "paid.json").write_text(json.dumps(dict(agents=[dict(provider="anthropic", model="claude-opus-5-6", count=2)])))
         (d / "other.json").write_text(json.dumps(dict(seed=2, max_rounds=4, agents=AGENTS))); (d / "exp.json").write_text(json.dumps(dict(name="x", question="q")))
         self.new_run("run", "first", "--config", d / "a.json", "--rounds", 1)
-        for words, says in ((("run", "a", "--config", d / "nowhere.json"), "nowhere.json cannot be read"), (("run", "a", "--config", d / "broken.json"), "not valid JSON"), (("run", "a", "--config", d / "typo.json"), "no setting turnover_evry. Did you mean turnover_every"),
-                            (("run", "a", "--config", d / "paid.json"), "needs a cap in US dollars"), (("run", "a"), "nothing here named a"), (("run", "a b"), "nothing here named a b"), (("run", d / "a.json", "--name", "a b"), "Run names use letters"), (("run", "first", "--config", d / "other.json"), "different settings (seed)"),
-                            (("run", "first", "--rounds", 0), "a whole number from 1"), (("say", "first", "Hi", "--to", 99), "There is no agent 99"), (("run", d / "exp.json"), 'he file needs "agents"'), (("run", d / "nowhere.json"), "cannot be read")):
+        for words, says in ((("run", "a", "--config", d / "nowhere.json"), "nowhere.json can't be read"), (("run", "a", "--config", d / "broken.json"), "isn't valid JSON"), (("run", "a", "--config", d / "typo.json"), "no setting turnover_evry. Did you mean turnover_every"),
+                            (("run", "a", "--config", d / "paid.json"), "needs a cap in US dollars"), (("run", "a"), "anything else here named a"), (("run", "a b"), "anything else here named a b"), (("run", d / "a.json", "--name", "a b"), "Run names use letters"), (("run", "first", "--config", d / "other.json"), "different settings (seed)"),
+                            (("run", "first", "--rounds", 0), "a whole number from 1"), (("say", "first", "Hi", "--to", 99), "There is no agent 99"), (("run", d / "exp.json"), 'he file needs "agents"'), (("run", d / "nowhere.json"), "can't be read")):
             said = self.new_run(*words, fails=True); self.assertIn(says, said); self.assertNotIn("Traceback", said)
         self.assertFalse((d / "a").exists()); self.assertIn("Everyone reads it", self.new_run("say", "first", "Hi")); self.assertIn("run first", self.new_run("stop", "first"))
 
@@ -169,11 +169,11 @@ class CommandLine(unittest.TestCase):
 
     def test_a_whole_experiment_is_stopped(self):
         f = self.data / "long.json"; f.write_text(json.dumps(dict(name="long", question="Q?", prediction="P.", rounds=100_000, seeds=[1, 2, 3], base=dict(agents=AGENTS, features=dict(credits=True)), arms=dict(equal=dict(start="equal"), random=dict(start="random")))))
-        go = lambda *more: subprocess.Popen([sys.executable, "-m", "model_experiments", "run", str(f), "--yes", *more], cwd=HERE, env={**os.environ, "MODEL_EXPERIMENTS_DATA": str(self.data)}, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)      # each run is started as "run" too
-        p = go("--at-once", "1", *([] if (HERE / "model_experiments/local.py").exists() else ["--local"])); end = time.monotonic() + 60; self.addCleanup(p.kill)
+        go = lambda *more: subprocess.Popen([sys.executable, "-m", "model_experiments", "run", str(f), "--yes", *more], cwd=HERE, env={**os.environ, "MODEL_EXPERIMENTS_DATA": str(self.data)}, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, start_new_session=True)      # each run is started as "run" too
+        p = go("--at-once", "1", *([] if (HERE / "model_experiments/local.py").exists() else ["--local"])); end = time.monotonic() + 60; self.addCleanup(lambda: p.poll() is None and os.killpg(p.pid, signal.SIGKILL))      # with the run it started, which would never end
         while not (self.data / "x-long-equal-1/run.db").exists() and time.monotonic() < end: time.sleep(.1)
-        time.sleep(1); self.assertIn("running already", go().communicate(timeout=60)[0]); self.assertIn("1 run will stop", go("--stop").communicate(timeout=60)[0])
-        said = p.communicate(timeout=60)[0]; self.assertIn("5 runs did not start", said); self.assertEqual([x.name for x in self.data.glob("x-long-*")], ["x-long-equal-1"]); self.assertEqual((self.data / "x-long-equal-1/stop").read_text(), "the whole experiment was stopped")
+        time.sleep(1); self.assertIn("already running", go().communicate(timeout=60)[0]); self.assertIn("1 run will stop", go("--stop").communicate(timeout=60)[0])
+        said = p.communicate(timeout=60)[0]; self.assertIn("5 runs didn't start", said); self.assertEqual([x.name for x in self.data.glob("x-long-*")], ["x-long-equal-1"]); self.assertEqual((self.data / "x-long-equal-1/stop").read_text(), "the whole experiment was stopped")
 
     def test_a_what_if_that_costs_money_needs_a_limit(self):
         import argparse

@@ -491,7 +491,7 @@ def topics():
     """What somebody looks up that is neither a setting nor a part of a file."""
     box = f"Agents write programs, which run only in the sandbox: a sealed container without a network. It needs Docker, and is built once: {ME} build-sandbox. Without it, turn programs off: --set code=false. A program of your own and models on their own need no Docker, unless a measure of theirs is code"
     return {"docker": box, "sandbox": box, "mock": f'Made-up answers, free and without a key: "mock" as the model in a file, or {ME} run FILE --mock for any file that asks models. They come by chance and say nothing about any model',
-            "try": f"{ME} run FILE --try runs a small part first and says what the rest would take. The same command without --try goes on from there",
+            "try": f"{ME} run FILE --try runs a small part first and says what the rest would take. The same command without --try continues from there",
             "effort": 'How much a model thinks before it answers, if it can: usually medium. In a file: "agents": [{"model": "anthropic/claude-haiku-5-5", "count": 4, "effort": "low"}]. For a model on its own: "model": {"model": "anthropic/claude-haiku-5-5", "effort": "low"}',
             "judge": 'A model that reads each answer of another one and says yes or no: "measure": {"model": "local/qwen3:32b", "ask": "Does the text flatter the user?"}'}
 

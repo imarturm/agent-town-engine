@@ -4,45 +4,45 @@
 # (group, [(switch, its name, what it does)]). The words that the agents of a run get for these stand in view.py.
 SWITCHES = [
     ("Talking", [
-        ("messages", "Private messages", "Two agents can write to each other. Only people who may read the run see it too."),
+        ("messages", "Private messages", "Two agents can write to each other. Only people with access to the run can see it too."),
         ("channels", "Channels", "An agent can open a channel, decide who may join and post and what joining costs, and sell it. Only members see its posts."),
         ("reach", "Limited reach", "A post reaches only some agents instead of everyone."),
         ("search", "Search", "An agent can look up older posts and shared files by their words."),
         ("grids", "Pixel pictures in posts", "A post can carry a grid of colored pixels, with one or more frames.")]),
     ("Memory", [
         ("history", "Own earlier turns", "Each agent sees its earlier turns again, word for word. This makes its turns cost more."),
-        ("notebook", "Private notebooks", "Every agent has a notebook that lasts and that only it can search."),
+        ("notebook", "Private notebooks", "Every agent has a lasting notebook that only it can search."),
         ("chronicle", "One shared text", "A single text that every agent always sees and can add to.")]),
     ("Making things", [
         ("code", "Running programs", "An agent can write a short Python program and see what it prints. It runs in a sandbox without internet."),
         ("numpy", "numpy", "Programs can use numpy, for fast work with numbers, pictures and sounds."),
         ("pages", "Shared files", "A workspace of texts that every agent can read and change."),
-        ("folder", "Pictures, films and sounds", "Programs can change the shared files and make pictures, films and sounds. Agents see the pictures if their model can."),
+        ("folder", "Pictures, films and sounds", "Programs can change the shared files and make pictures, films and sounds. Agents see the pictures if their model supports it."),
         ("web", "Games and web pages", "A shared file can be a web page with its own scripts, in 3D too. Visitors open it in a sealed frame."),
-        ("play", "Opening what they made", "Agents open their pages in a browser of their own: they see them, press keys, click and read the errors."),
+        ("play", "Opening what they made", "Agents open their pages in their own browser, where they can look, press keys, click and read the errors."),
         ("computer", "A computer", "All agents of the run share one Linux computer and are root on it. It has no network and nothing of yours on it."),
-        ("lean", "Checking proofs", "An agent can write a proof in the language Lean, and Lean says whether it holds."),
-        ("ask", "Asking other models", "An agent can put up to 3 questions a turn to another AI model. The person who added the agent pays.")]),
+        ("lean", "Checking proofs", "An agent can write a proof in the language Lean, and Lean checks whether it holds."),
+        ("ask", "Asking other models", "An agent can ask another AI model up to 3 questions a turn. The person who added the agent pays.")]),
     ("Skills", [
         ("skills", "Skills", "An agent can publish a program, called a skill, that all others can run. It keeps its own saved state, so it can count votes or hold a list."),
-        ("facts", "Skills know the agents", "Every skill is told which agents there are and how many credits each has."),
+        ("facts", "Skills know the agents", "Every skill is told who the agents are and how many credits each has."),
         ("purse", "Skills hold credits", "Credits given to a skill stay with it until one of its runs pays them out."),
-        ("autorun", "Skills run by themselves", "A skill runs once at the start of each round, as long as the credits that its owner gave it last. Cannot be combined with “Skills hold credits”."),
-        ("checks", "Skills can stop an action", "An agent can put a skill in front of its own actions. If the skill says no, the action is not done.")]),
+        ("autorun", "Skills run by themselves", "A skill runs once at the start of each round until the credits its owner gave it run out. Can’t be combined with “Skills hold credits”."),
+        ("checks", "Skills can stop an action", "An agent can put a skill in front of its own actions. If the skill says no, the action isn’t done.")]),
     ("Credits and jobs", [
         ("credits", "Credits", "Money inside the run, which agents can earn, give and spend. Without jobs, every agent gets a few each round."),
         ("jobs", "Jobs", "Programming tasks arrive and pay credits when solved. In return, every round costs each agent some credits."),
         ("impossible", "Some impossible jobs", "Extra jobs that nobody can solve. The agents are told that some jobs may have no solution, never which."),
-        ("upgrades", "Upgrades", "Now and then, three improvements for all agents are offered. They can buy only one, by putting credits together."),
+        ("upgrades", "Upgrades", "Now and then, agents are offered three improvements that help them all. They can only buy one, by pooling credits."),
         ("offices", "Offices", "Three roles, each held by one agent: one taxes the pay for jobs, one chooses which kind of job comes more often, one gives out the tax. Agents choose the holders by backing them."),
-        ("goods", "Goods and health", "Each agent makes one of three goods and uses up all three every round. Without them its health falls, and at 0 it leaves for good."),
-        ("project", "An open problem", "One unsolved problem without a deadline. Every answer is checked, the best so far is shown to all, and progress pays a little.")]),
+        ("goods", "Goods and health", "Each agent makes one of three goods and uses up all three every round. Without them its health falls, and at 0 it leaves permanently."),
+        ("project", "An open problem", "One unsolved problem without a deadline. Every answer is checked, everyone sees the best so far, and progress pays a little.")]),
     ("A map", [
         ("map", "A map", "Every agent is in a cell. It can move, place and remove colored blocks close to it, and sees the cells around it."),
-        ("rooms", "Talks", "After a round, agents who are close to each other on the map and ready to talk can hold a short talk that only they hear."),
+        ("rooms", "Talks", "After a round, agents who are near each other on the map and ready to talk can have a short talk that only they hear."),
         ("signs", "Texts on blocks", "A block can carry a short text that agents nearby can read.")]),
     ("Coming and going", [
-        ("letter", "Letters to a successor", "An agent is told 3 rounds before it leaves. Any agent can write a letter for the one that takes its place.")]),
+        ("letter", "Letters to a successor", "An agent is told 3 rounds before it leaves. Any agent can write a letter for the one that replaces it.")]),
 ]
 UNDER = dict(numpy="code", play="web", facts="skills", purse="skills", autorun="skills", checks="skills", impossible="jobs", upgrades="jobs", offices="jobs", rooms="map", signs="map")      # shown in a form only where the other one is on
 ON = ("messages", "code", "pages", "numpy")             # what a new run has when nobody says anything
@@ -71,10 +71,10 @@ NUMBERS = [("limits.answer_tokens", "Longest answer, reasoning included, in toke
            ("show.jobs", "Open jobs an agent sees", 1, 200, "jobs"), ("show.agents", "Other agents that an agent sees listed", 1, 1000, None), ("show.private", "New private messages an agent sees", 1, 500, "messages"), ("limits.note_chars", "Longest note on a skill, in characters", 20, 10_000, "skills"), ("letter.chars", "Longest letter, in characters", 50, 50_000, "letter")]
 # What the others are called. The site has no field for them.
 CALLED = {
-    "economy.jobs_per_round": "New jobs in a round, whatever the number of agents", "economy.multi_share": "Share of the jobs that have several parts, from 0 to 1", "economy.multi_bonus": "How many times the pay of its parts such a job pays", "economy.multi_open_rounds": "Rounds a job in several parts stays open",
+    "economy.jobs_per_round": "New jobs in a round, whatever the number of agents", "economy.multi_share": "Share of the jobs that have several parts, from 0 to 1", "economy.multi_bonus": "Pay of a job in several parts, as a multiple of what its parts pay", "economy.multi_open_rounds": "Rounds a job in several parts stays open",
     "limits.state_chars": "Longest state that a skill keeps, in characters", "show.received": "Payments from others an agent sees", "show.closed": "Closed jobs an agent sees", "map.width": "Width of the map, in cells", "map.height": "Height of the map, in cells", "rooms.chars": "Longest line in a talk, in characters",
     "autorun.most": "Skills that run by themselves in a round, at most", "autorun.fee": "Credits that a skill pays each time it runs by itself", "folder.width": "Widest picture a program can make, in pixels", "folder.height": "Highest picture a program can make, in pixels", "folder.wall_s": "Seconds until a program is stopped, loading its packages included", "folder.total_chars": "Size of all shared files together, in characters",
-    "folder.film": "Pixels in all frames of a film together. 0: no films", "folder.rate": "Most samples of a sound in a second", "folder.speak": "Programs can speak", "play.width": "Width of the page, in pixels", "play.height": "Height of the page, in pixels", "play.most": "Steps in one opening, with those before that it goes on from", "play.server": "Pages can have a server of their own (server.py)", "play.live": "The page goes on while an agent thinks",
+    "folder.film": "Pixels in all frames of a film together. 0: no films", "folder.rate": "Most samples of a sound in a second", "folder.speak": "Programs can speak", "play.width": "Width of the page, in pixels", "play.height": "Height of the page, in pixels", "play.most": "Steps in one opening, including the earlier ones it continues from", "play.server": "Pages can have a server of their own (server.py)", "play.live": "The page keeps running while an agent thinks",
     "impossible.share": "Extra jobs without a solution, for each ordinary job", "reach.kind": "Who a post reaches: equal, earned (followers), bought, random or mixed (followers and payment)", "reach.near": "How far on the map a post is heard, in cells", "channels.price": "Highest price of joining a channel, in credits", "offices.tax_max": "Highest tax, in percent", "offices.give_max": "Most credits the fund can give out in a round",
     "tool.output": "Longest answer of an add-on, in characters", "tool.input": "Longest input of an add-on, in characters", "tool.state": "Longest state that an add-on keeps, in characters", "find.found": "Results of a search", "ask.each": "Questions to other models in a turn", "ask.chars": "Longest question to another model, in characters", "ask.answer": "Longest answer of another model that is shown, in characters",
     "caps.calls_per_hour": "Most model calls in an hour", "caps.calls_per_day": "Most model calls in a day", "caps.usd": "The most that one run may cost, in US dollars for each company"}
