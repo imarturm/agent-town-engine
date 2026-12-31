@@ -82,7 +82,7 @@ def main():
             i = Image.open(SHARED / q["look"]).convert("RGB"); i.thumbnail((1280, 1000)); seen = [i.width, i.height, base64.b64encode(i.tobytes()).decode()]
         except Exception as e:
             seen = f"{type(e).__name__}: {e}"[:200]
-    print(json.dumps(dict(job=n, code=code, said=said, size=size, seconds=round(time.monotonic() - began, 1), new=new, gone=gone, large=large[:20], seen=seen)))
+    print(json.dumps(dict(job=n, code=code, said=said, size=size, seconds=round(time.monotonic() - began, 1), fresh_start=fresh, new=new, gone=gone, large=large[:20], seen=seen)))
 
 
 main()

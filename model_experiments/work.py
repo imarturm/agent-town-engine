@@ -374,6 +374,8 @@ class Work(goods.Goods):
             said.insert(0, f"It is still running after {r.get('seconds', 0):.0f} seconds, and goes on. What it prints is in /var/lib/shared/{r.get('job')}.log")
         else:
             said.insert(0, f"It ended with code {r['code']} after {r.get('seconds', 0):.1f} seconds")
+        if r.get("anew") and one(self.db, "SELECT 1 FROM actions WHERE type='shell' AND ok=1 AND id<? LIMIT 1", aid):
+            said.append("The computer had been started anew since the last command: only the shared files are still there, and nothing from before is running")
         out = self.clean(r["said"])
         return ". ".join(said + [(f"The last {len(out)} characters it printed: " if r.get("size", 0) > len(r["said"].encode()) else "Printed ") + view.q(out) if out.strip() else "Printed nothing"])
 

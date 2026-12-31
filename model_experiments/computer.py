@@ -119,7 +119,7 @@ def checked(o, output):
     if isinstance(seen, list):
         seen = seen if len(seen) == 3 and all(type(x) is int and 0 < x <= 1280 for x in seen[:2]) and isinstance(seen[2], str) else None
     return dict(job=whole(o.get("job")), code=o.get("code") if type(o.get("code")) is int else None, said=str(o.get("said") or "")[-output:], size=whole(o.get("size")) or 0, seconds=o["seconds"] if type(o.get("seconds")) in (int, float) else 0,
-                stopped=o.get("stopped") is True, new={k: v for k, v in o["new"].items() if isinstance(v, str)} if isinstance(o.get("new"), dict) else {}, gone=[x for x in o["gone"] if isinstance(x, str)] if isinstance(o.get("gone"), list) else [],
+                stopped=o.get("stopped") is True, anew=o.get("fresh_start") is True, new={k: v for k, v in o["new"].items() if isinstance(v, str)} if isinstance(o.get("new"), dict) else {}, gone=[x for x in o["gone"] if isinstance(x, str)] if isinstance(o.get("gone"), list) else [],
                 large=[str(x)[:200] for x in o["large"][:20]] if isinstance(o.get("large"), list) else [], seen=seen if isinstance(seen, list) else str(seen)[:200] if seen else None)
 
 
