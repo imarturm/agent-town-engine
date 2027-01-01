@@ -96,6 +96,8 @@ These go at the top of the file, each with a plain value. All are optional.
 | `map` | `width`, `height`, `reach`, `sight`, where agents are (`at`), and `blocks` as `[x, y, color, text, by, round]` |
 | `left`, `heir` | Who left, and who takes over |
 
+Agents join and choose their names during round 1. A game that gives out roles should do it from round 2 on. Or keep each agent's place in `agents`, which doesn't change when it takes a name.
+
 ## What it can change
 
 A third item in the list that `run` returns. Each needs its word in `CAN`.
